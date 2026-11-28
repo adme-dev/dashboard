@@ -20,7 +20,7 @@ const folders = (await import('~~/server/api/agency/banner-studio/folders/index.
 const CLIENT = '22222222-2222-4222-8222-222222222222'
 const user = { id: 'tina', role: 'creative', permissionGroups: ['CREATIVE'] }
 const project = { id: 'project', clientId: CLIENT, createdBy: 'another-designer', name: 'Existing client banner' }
-const event = (query = {}) => ({ query }) as unknown as H3Event
+const event = (query = {}) => ({ query, context: {} }) as unknown as H3Event
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -72,6 +72,18 @@ describe('automatic creative team Banner Studio access', () => {
     await expect(detail(event())).resolves.toMatchObject({ clientId: null, createdBy: 'another-designer' })
     await folders(event())
     expect(m.rows).toHaveBeenCalledWith(expect.stringContaining('FROM banner_folders'))
+  })
+
+  it('reads the ordered folder tree and the current designer’s pins in one library query', async () => {
+    const tree = [{ id: 'folder', name: 'Designs', parentId: null }]
+    m.fresh.mockImplementation(async (sql: string) => {
+      if (sql.includes('json_agg(f ORDER BY')) return { folders: tree, pins: { folder: true } }
+      if (sql.includes("rpg.permission_group = 'CREATIVE'")) return { allowed: true }
+      return null
+    })
+    await expect(folders(event({ view: 'library' }))).resolves.toEqual({ folders: tree, pinnedIds: ['folder'], canManage: true })
+    expect(m.fresh).toHaveBeenCalledWith(expect.stringContaining('FROM team_members WHERE id = $1'), [user.id])
+    expect(m.rows).not.toHaveBeenCalled()
   })
 
   it('does not grant access to social accounts or finance', async () => {

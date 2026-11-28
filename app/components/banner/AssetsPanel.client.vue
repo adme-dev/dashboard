@@ -6,10 +6,19 @@ import { refDebounced } from '@vueuse/core'
 import { apiErrorDescription } from '~/utils/apiError'
 import { bannerAssetLayer, type BannerMediaType } from '~/utils/banner-media'
 import { startBannerMediaDrag, endBannerMediaDrag } from '~/utils/banner-media-drag'
+import { safeMediaUrl } from '~/utils/safe-url'
+import MediaGeneratedThumbnail from '~/components/media/MediaGeneratedThumbnail.vue'
+import { bannerMusicGenres, bannerMusicMoods, type BannerMusicGenre, type BannerMusicMood, type BannerMusicVocals } from '~~/shared/bannerAudioFilters'
 import { motorstackBrandId as kitMotorStackBrand } from '~~/shared/bannerBrandGuides'
 import { LAYER_IMPORT_MIME_TYPES } from '~~/shared/bannerLayerImport'
 
-const props = withDefaults(defineProps<{ mediaType?: BannerMediaType, selectionOnly?: boolean, motorstackBrandId?: string, inlineMotorstack?: boolean }>(), { mediaType: 'all', selectionOnly: false })
+const props = withDefaults(defineProps<{
+  mediaType?: BannerMediaType
+  selectionOnly?: boolean
+  motorstackBrandId?: string
+  inlineMotorstack?: boolean
+  visible?: boolean
+}>(), { mediaType: 'all', selectionOnly: false, visible: true })
 const emit = defineEmits<{ select: [asset: BannerAsset], browseMotorstack: [] }>()
 const { addLayer, addMediaToLayouts, activeFormat, activeLayers, currentSlide, state } = useBannerStudio()
 const replacementBrand = props.selectionOnly && props.mediaType === 'image' ? useBannerProjectBrand() : undefined
@@ -22,6 +31,7 @@ const apiFetch = $fetch as <T = unknown>(request: string, options?: {
   body?: unknown
   query?: Record<string, unknown>
   headers?: Record<string, string>
+  signal?: AbortSignal
 }) => Promise<T>
 
 const searchQuery = ref('')
@@ -82,12 +92,82 @@ function applySuggestionToSearch(keyword: string) {
 
 const pageSize = 12
 const page = ref(0)
+const studioPage = ref(0)
 const search = refDebounced(searchQuery, 250)
-watch([search, () => props.mediaType], () => { page.value = 0 }, { flush: 'sync' })
-const query = computed(() => ({ mediaType: props.mediaType, search: search.value.trim(), limit: pageSize + 1, offset: page.value * pageSize }))
+const audioMode = computed(() => props.mediaType === 'audio')
+const audioCategories = [
+  { label: 'All tracks', value: 'all' },
+  { label: 'Music', value: 'music' },
+  { label: 'Voiceovers', value: 'voiceover' },
+  { label: 'Uploads', value: 'uploads' }
+] as const
+const audioCategory = ref<(typeof audioCategories)[number]['value']>('all')
+const genre = ref<BannerMusicGenre | ''>('')
+const mood = ref<BannerMusicMood | ''>('')
+const vocals = ref<BannerMusicVocals | ''>('')
+const maxDuration = ref<number | ''>('')
+const addAcrossSlides = ref(false)
+const musicMode = computed(() => audioMode.value && audioCategory.value === 'music')
+const musicFilters = computed(() => {
+  if (!musicMode.value) return {}
+  return {
+    genre: genre.value || undefined,
+    mood: mood.value || undefined,
+    vocals: vocals.value || undefined,
+    maxDuration: maxDuration.value || undefined
+  }
+})
+const hasMusicFilters = computed(() => musicMode.value && !!(genre.value || mood.value || vocals.value || maxDuration.value))
+const showUploads = computed(() => audioMode.value && (audioCategory.value === 'all' || audioCategory.value === 'uploads'))
+const showStudioTracks = computed(() => audioMode.value ? audioCategory.value !== 'uploads' : props.mediaType === 'all' && !props.selectionOnly)
+watch([search, audioCategory, musicFilters, () => props.mediaType, () => state?.project?.id, () => state?.project?.clientId], () => {
+  page.value = 0
+  studioPage.value = 0
+}, { flush: 'sync' })
+
+function clearMusicFilters() {
+  genre.value = ''
+  mood.value = ''
+  vocals.value = ''
+  maxDuration.value = ''
+}
+const query = computed(() => ({
+  mediaType: props.mediaType,
+  search: search.value.trim(),
+  limit: pageSize + 1,
+  offset: page.value * pageSize,
+  ...(audioMode.value ? { audioUploadsOnly: 'true' } : {})
+}))
 const { data: assetsData, error: assetsError, status: assetsStatus, refresh: refreshAssets } = useFetch<{ assets: BannerAsset[] }>('/api/agency/banner-studio/assets', { query, deep: false })
 const assets = computed(() => (assetsData.value?.assets || []).slice(0, pageSize))
 const hasNext = computed(() => (assetsData.value?.assets.length || 0) > pageSize)
+const previewVideoId = ref<string>()
+const previewVideo = computed(() => assets.value.find(asset => asset.id === previewVideoId.value))
+const failedVideoPosters = reactive(new Set<string>())
+watch(previewVideo, (asset) => {
+  if (!asset) previewVideoId.value = undefined
+})
+watch([page, search, () => props.visible, () => props.mediaType, () => state?.project?.id, () => state?.project?.clientId], () => {
+  previewVideoId.value = undefined
+})
+
+function openVideoPreview(asset: BannerAsset) {
+  if (!props.visible || !safeMediaUrl(asset.url)) return
+  pauseDesign()
+  previewVideoId.value = asset.id
+}
+
+function insertPreviewVideo() {
+  const asset = previewVideo.value
+  previewVideoId.value = undefined
+  if (asset) handleAssetClick(asset)
+}
+
+function videoPoster(asset: BannerAsset) {
+  const poster = safeMediaUrl(asset.thumbnailUrl)
+  if (poster && !failedVideoPosters.has(poster)) return poster
+}
+
 async function showNewestAssets() {
   if (page.value) page.value = 0
   else await refreshAssets()
@@ -99,7 +179,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function handleAssetClick(asset: BannerAsset) {
+function handleAssetClick(asset: BannerAsset, acrossSlides = audioMode.value && addAcrossSlides.value) {
   if (props.selectionOnly) {
     emit('select', asset)
     return
@@ -111,58 +191,140 @@ function handleAssetClick(asset: BannerAsset) {
       toast.add({ title: 'Image added', description: `${asset.name} · ${count} ${count === 1 ? 'layout' : 'layouts'}`, color: 'success' })
       return
     }
-    addLayer({ ...bannerAssetLayer(asset, activeFormat.value), startTime: 0, endTime: currentSlide.value?.duration || state.duration })
+    const timing = acrossSlides && asset.mimeType?.startsWith('audio/')
+      ? { audioAcrossSlides: true }
+      : { startTime: 0, endTime: currentSlide.value?.duration || state.duration }
+    addLayer({ ...bannerAssetLayer(asset, activeFormat.value), ...timing })
     toast.add({ title: 'Media added', description: asset.name, color: 'success' })
   } catch (error) {
     toast.add({ title: 'Could not add media', description: error instanceof Error ? error.message : 'Choose another file.', color: 'error' })
   }
 }
 
-// Audio Studio — owned, generated audio (voiceover + music) reusable as a layer.
-const voiceoverData = ref<{ assets: AudioAsset[] }>({ assets: [] })
-const musicData = ref<{ assets: AudioAsset[] }>({ assets: [] })
+type StudioTrack = Pick<AudioAsset, 'id' | 'kind' | 'title' | 'streamUrl' | 'durationSec' | 'isInstrumental'>
+const studioData = shallowRef<StudioTrack[]>([])
+const studioLoading = ref(false)
+const studioError = ref('')
+const studioRefresh = ref(0)
+const addingTrack = ref<string | null>(null)
+const renamingUpload = ref<BannerAsset>()
+const uploadName = ref('')
+const savingUploadName = ref(false)
+const uploadNameError = ref('')
+const studioEndpoint = '/api/agency/banner-studio/assets/audio-studio'
+const studioQuery = computed(() => {
+  if (!showStudioTracks.value || !state?.project?.id) return null
+  const kind = audioMode.value && (audioCategory.value === 'music' || audioCategory.value === 'voiceover') ? audioCategory.value : undefined
+  return { projectId: state.project.id, kind, search: search.value.trim().slice(0, 255), ...musicFilters.value, limit: pageSize + 1, offset: studioPage.value * pageSize }
+})
+watch([studioQuery, studioRefresh, () => state?.project?.clientId], async ([nextQuery], _, onCleanup) => {
+  studioData.value = []
+  studioError.value = ''
+  studioLoading.value = !!nextQuery
+  if (!nextQuery) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const result = await apiFetch<{ assets: StudioTrack[] }>(studioEndpoint, { query: nextQuery, signal: controller.signal })
+    if (!controller.signal.aborted) studioData.value = result.assets
+  } catch (error) {
+    if (!controller.signal.aborted) studioError.value = apiErrorDescription(error, 'Try loading the audio library again.')
+  } finally {
+    if (!controller.signal.aborted) studioLoading.value = false
+  }
+}, { immediate: true })
+const hasNextStudio = computed(() => studioData.value.length > pageSize)
+const audioTracks = computed(() => {
+  const studio = studioData.value.slice(0, pageSize).map((track) => {
+    const kind = track.kind === 'music' ? 'Music' as const : 'Voiceover' as const
+    return {
+      id: `studio:${track.id}`,
+      name: track.title?.trim() || kind,
+      url: safeMediaUrl(track.streamUrl),
+      kind,
+      detail: track.kind === 'music' && track.isInstrumental != null ? (track.isInstrumental ? 'Instrumental' : 'Vocals') : undefined,
+      durationSec: track.durationSec,
+      add: () => addStudioTrack(track.id)
+    }
+  })
+  if (!showUploads.value || assetsError.value || assetsStatus.value === 'pending') return studio
+  const uploads = assets.value.map((asset) => {
+    const name = audioUploadName(asset.name)
+    return {
+      id: `upload:${asset.id}`,
+      name,
+      originalName: asset.name,
+      url: safeMediaUrl(asset.url),
+      kind: 'Upload' as const,
+      detail: formatSize(asset.fileSize),
+      add: () => handleAssetClick({ ...asset, name }),
+      rename: props.selectionOnly ? undefined : () => openAudioRename(asset),
+      remove: props.selectionOnly ? undefined : () => deleteAsset(asset)
+    }
+  })
+  return [...studio, ...uploads]
+})
 
-apiFetch<{ assets: AudioAsset[] }>('/api/agency/audio/assets', { query: { kind: 'voiceover' } })
-  .then((result) => { voiceoverData.value = result })
-  .catch(() => { voiceoverData.value = { assets: [] } })
-
-apiFetch<{ assets: AudioAsset[] }>('/api/agency/audio/assets', { query: { kind: 'music' } })
-  .then((result) => { musicData.value = result })
-  .catch(() => { musicData.value = { assets: [] } })
-
-// Only playable assets (a master uploaded) belong in the picker — in-progress
-// music has no streamUrl yet.
-const audioStudioAssets = computed<AudioAsset[]>(() => [
-  ...(voiceoverData.value?.assets ?? []),
-  ...(musicData.value?.assets ?? [])
-].filter(a => !!a.streamUrl))
-
-function audioLayerName(a: AudioAsset): string {
-  return a.title || (a.kind === 'music' ? 'Music' : 'Voiceover')
+function audioUploadName(name: string): string {
+  const stem = name.trim().replace(/\.[a-z0-9]{2,5}$/i, '')
+  const serializedId = /^(?:[a-f0-9]{20,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+  return serializedId.test(stem) ? `Audio upload · ${stem.slice(0, 6).toUpperCase()}` : name
 }
 
-function addAudioLayer(a: AudioAsset) {
-  if (!a.streamUrl) {
-    toast.add({ title: 'Audio unavailable', description: 'This asset has no playable source', color: 'warning' })
-    return
+function openAudioRename(asset: BannerAsset) {
+  renamingUpload.value = asset
+  uploadName.value = audioUploadName(asset.name) === asset.name ? asset.name : ''
+  uploadNameError.value = ''
+}
+
+async function saveAudioName() {
+  const asset = renamingUpload.value
+  const name = uploadName.value.trim()
+  if (!asset || !name || savingUploadName.value) return
+  savingUploadName.value = true
+  uploadNameError.value = ''
+  try {
+    const saved = await apiFetch<BannerAsset>(`/api/agency/banner-studio/assets/${asset.id}`, { method: 'PATCH', body: { name } })
+    if (saved.id !== asset.id || saved.name !== name) throw new Error('The new name could not be verified.')
+    renamingUpload.value = undefined
+    toast.add({ title: 'Audio renamed', description: name, color: 'success' })
+    await refreshAssets()
+  } catch (error) {
+    uploadNameError.value = apiErrorDescription(error, 'Could not rename the track. Try again.')
+  } finally {
+    savingUploadName.value = false
   }
-  const name = audioLayerName(a)
-  addLayer({
-    type: 'audio',
-    src: a.streamUrl,
-    name,
-    x: 0,
-    y: 0,
-    w: 0,
-    h: 0,
-    fit: undefined,
-    volume: 1,
-    animIn: 'none',
-    animOut: 'none',
-    startTime: 0,
-    endTime: currentSlide.value?.duration || state.duration
-  })
-  toast.add({ title: 'Audio added', description: `"${name}" added`, color: 'success' })
+}
+
+function pauseDesign() {
+  useBannerTimeline().pauseTimeline()
+}
+
+let mounted = true
+onBeforeUnmount(() => {
+  mounted = false
+})
+function placementIdentity() {
+  return [state?.project?.id, state?.project?.clientId, state?.activeKey, currentSlide?.value?.id].join(':')
+}
+async function addStudioTrack(assetId: string) {
+  const projectId = state?.project?.id
+  if (addingTrack.value || !projectId) return
+  const placement = placementIdentity()
+  const acrossSlides = audioMode.value && addAcrossSlides.value
+  addingTrack.value = `studio:${assetId}`
+  try {
+    const { asset } = await apiFetch<{ asset: BannerAsset }>(studioEndpoint, { method: 'POST', body: { projectId, assetId } })
+    if (!mounted || placement !== placementIdentity()) return
+    if (!asset?.mimeType.startsWith('audio/') || !safeMediaUrl(asset.url)) throw new Error('The saved audio could not be verified.')
+    handleAssetClick(asset, acrossSlides)
+  } catch (error) {
+    if (mounted && placement === placementIdentity()) {
+      toast.add({ title: 'Could not add audio', description: apiErrorDescription(error, 'Try adding the track again.'), color: 'error' })
+    }
+  } finally {
+    addingTrack.value = null
+  }
 }
 
 async function uploadFiles(files: FileList | File[]) {
@@ -234,18 +396,82 @@ async function deleteAsset(asset: BannerAsset) {
 </script>
 
 <template>
-  <div class="p-3 space-y-3">
-    <UFormField label="Search media">
+  <div class="@container p-3 space-y-3">
+    <UFormField :label="audioMode ? 'Search audio tracks' : 'Search media'">
       <UInput
         v-model="searchQuery"
         icon="i-lucide-search"
-        placeholder="Search media..."
+        :placeholder="audioMode ? 'Search tracks…' : 'Search media...'"
         size="sm"
         class="w-full"
       />
     </UFormField>
+    <div
+      v-if="audioMode"
+      role="group"
+      aria-label="Audio category"
+      class="grid grid-cols-2 gap-1 rounded-lg border border-default bg-elevated/50 p-1 @xs:grid-cols-4"
+    >
+      <UButton
+        v-for="category in audioCategories"
+        :key="category.value"
+        :label="category.label"
+        :aria-pressed="audioCategory === category.value"
+        :color="audioCategory === category.value ? 'primary' : 'neutral'"
+        :variant="audioCategory === category.value ? 'soft' : 'outline'"
+        size="xs"
+        class="min-w-0 justify-center whitespace-nowrap rounded-md px-1.5"
+        @click="() => { audioCategory = category.value }"
+      />
+    </div>
+    <fieldset v-if="musicMode" class="grid grid-cols-2 gap-2 rounded-lg border border-default bg-elevated/30 p-2.5">
+      <legend class="px-1 text-xs font-medium text-toned">
+        Music filters
+      </legend>
+      <label class="min-w-0 space-y-1 text-xs text-muted">
+        <span>Genre</span>
+        <select v-model="genre" class="audio-filter">
+          <option value="">Any genre</option>
+          <option v-for="option in bannerMusicGenres" :key="option">{{ option }}</option>
+        </select>
+      </label>
+      <label class="min-w-0 space-y-1 text-xs text-muted">
+        <span>Mood</span>
+        <select v-model="mood" class="audio-filter">
+          <option value="">Any mood</option>
+          <option v-for="option in bannerMusicMoods" :key="option">{{ option }}</option>
+        </select>
+      </label>
+      <label class="min-w-0 space-y-1 text-xs text-muted">
+        <span>Vocals</span>
+        <select v-model="vocals" class="audio-filter">
+          <option value="">Any vocals</option>
+          <option value="instrumental">Instrumental</option>
+          <option value="vocals">With vocals</option>
+        </select>
+      </label>
+      <label class="min-w-0 space-y-1 text-xs text-muted">
+        <span>Duration</span>
+        <select v-model="maxDuration" class="audio-filter">
+          <option value="">Any duration</option>
+          <option :value="15">Up to 15s</option>
+          <option :value="30">Up to 30s</option>
+          <option :value="60">Up to 1 min</option>
+          <option :value="180">Up to 3 min</option>
+        </select>
+      </label>
+      <UButton
+        v-if="hasMusicFilters"
+        label="Clear filters"
+        color="neutral"
+        variant="link"
+        size="xs"
+        class="col-span-2 justify-self-end"
+        @click="clearMusicFilters"
+      />
+    </fieldset>
     <UAlert
-      v-if="assetsError"
+      v-if="assetsError && (!audioMode || showUploads)"
       title="Could not load media"
       color="error"
       :actions="[{ label: 'Retry', onClick: () => refreshAssets() }]"
@@ -272,22 +498,34 @@ async function deleteAsset(asset: BannerAsset) {
 
     <!-- Upload Zone -->
     <div
-      class="border-2 border-dashed rounded-lg p-4 text-center transition-colors cursor-pointer"
-      :class="isDragging ? 'border-(--ui-primary) bg-(--ui-primary)/5' : 'border-(--ui-border) hover:border-(--ui-primary)/40'"
+      :class="[
+        isDragging ? 'border-primary bg-primary/5' : 'border-default hover:border-primary/40',
+        audioMode ? 'flex flex-wrap items-center gap-1.5 rounded-lg border p-1.5' : 'rounded-lg border-2 border-dashed p-4 text-center'
+      ]"
+      class="transition-colors"
       @dragover.prevent="isDragging = true"
       @dragleave="isDragging = false"
       @drop.prevent="onDrop"
     >
-      <UIcon name="i-lucide-upload-cloud" class="w-6 h-6 text-(--ui-text-muted) mx-auto mb-1" />
+      <UIcon v-if="!audioMode" name="i-lucide-upload-cloud" class="w-6 h-6 text-muted mx-auto mb-1" />
       <UButton
-        label="Upload media"
+        :label="audioMode ? 'Upload audio' : 'Upload media'"
+        :icon="audioMode ? 'i-lucide-upload' : undefined"
         variant="ghost"
         color="neutral"
         size="sm"
         :loading="uploading"
         @click="openUpload"
       />
-      <p class="text-xs text-muted">
+      <UButton
+        v-if="audioMode && !selectionOnly"
+        label="Generate with AI"
+        icon="i-lucide-sparkles"
+        variant="ghost"
+        size="sm"
+        @click="openGenerate()"
+      />
+      <p v-if="!audioMode" class="text-xs text-muted">
         Drop files here, then choose one below.
       </p>
       <UInput
@@ -302,7 +540,7 @@ async function deleteAsset(asset: BannerAsset) {
     </div>
 
     <!-- AI Actions -->
-    <div v-if="!selectionOnly" class="flex gap-1.5">
+    <div v-if="!selectionOnly && !audioMode" class="flex gap-1.5">
       <UButton
         label="Generate with AI"
         icon="i-lucide-sparkles"
@@ -314,22 +552,70 @@ async function deleteAsset(asset: BannerAsset) {
       />
     </div>
 
-    <!-- Audio Studio — owned voiceover + music -->
-    <div v-if="!selectionOnly && audioStudioAssets.length && (mediaType === 'all' || mediaType === 'audio')" class="space-y-1.5">
-      <p class="text-[10px] font-semibold uppercase tracking-wider text-(--ui-text-muted)">
+    <UButton
+      v-if="audioMode && !selectionOnly"
+      label="Add across slides"
+      icon="i-lucide-music-2"
+      :aria-pressed="addAcrossSlides"
+      :color="addAcrossSlides ? 'primary' : 'neutral'"
+      :variant="addAcrossSlides ? 'soft' : 'outline'"
+      size="sm"
+      class="w-full justify-start"
+      @click="() => { addAcrossSlides = !addAcrossSlides }"
+    />
+    <UAlert
+      v-if="showStudioTracks && studioError"
+      title="Could not load Audio Studio tracks"
+      :description="studioError"
+      color="error"
+      :actions="[{ label: 'Retry', onClick: () => { studioRefresh++ } }]"
+    />
+    <div v-if="audioTracks.length || audioMode" class="space-y-1.5">
+      <p v-if="!audioMode" class="text-xs font-medium text-muted">
         Audio Studio
       </p>
-      <button
-        v-for="a in audioStudioAssets"
-        :key="a.id"
-        type="button"
-        class="w-full flex items-center gap-2 text-left text-[11px] px-2 py-1.5 rounded bg-(--ui-bg) border border-(--ui-border) hover:bg-(--ui-bg-elevated) transition-colors truncate"
-        @click="addAudioLayer(a)"
+      <BannerAudioTrackList
+        v-if="audioTracks.length"
+        :tracks="audioTracks"
+        :busy-id="addingTrack"
+        :selection-only="selectionOnly"
+        :suspended="!visible || !!previewVideo"
+        :playing-design="state?.isPlaying"
+        @preview="pauseDesign"
+      />
+      <p
+        v-if="studioLoading || (showUploads && assetsStatus === 'pending')"
+        role="status"
+        class="py-3 text-center text-xs text-muted"
       >
-        <UIcon :name="a.kind === 'music' ? 'i-lucide-music' : 'i-lucide-mic'" class="w-3.5 h-3.5 shrink-0 text-(--ui-text-muted)" />
-        <span class="truncate">{{ audioLayerName(a) }}</span>
-      </button>
+        Loading audio tracks…
+      </p>
+      <p
+        v-else-if="audioMode && !audioTracks.length && !studioError && (!showUploads || !assetsError)"
+        class="py-4 text-center text-xs text-muted"
+      >
+        {{ search || hasMusicFilters ? 'No tracks match your search or filters.' : showStudioTracks && !state?.project?.id ? 'Save this design to browse Audio Studio tracks.' : 'No tracks in this category yet.' }}
+      </p>
     </div>
+    <nav v-if="showStudioTracks && (studioPage || hasNextStudio)" aria-label="Audio Studio pages" class="flex items-center justify-between gap-2">
+      <UButton
+        label="Previous"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        :disabled="!studioPage || studioLoading"
+        @click="() => { studioPage-- }"
+      />
+      <span class="text-xs text-muted">Audio Studio · {{ studioPage + 1 }}</span>
+      <UButton
+        label="Next"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        :disabled="!hasNextStudio || studioLoading"
+        @click="() => { studioPage++ }"
+      />
+    </nav>
 
     <!-- AI Image Suggestions -->
     <div v-if="!selectionOnly && (mediaType === 'all' || mediaType === 'image')">
@@ -368,7 +654,7 @@ async function deleteAsset(asset: BannerAsset) {
     </div>
 
     <!-- Assets Grid -->
-    <div v-if="assets.length" class="grid grid-cols-2 gap-1.5">
+    <div v-if="!audioMode && assets.length" class="grid grid-cols-2 gap-1.5">
       <div
         v-for="asset in assets"
         :key="asset.id"
@@ -385,7 +671,7 @@ async function deleteAsset(asset: BannerAsset) {
           @dragend="endBannerMediaDrag"
           @click="handleAssetClick(asset)"
         >
-          <div class="aspect-square bg-(--ui-bg) flex items-center justify-center">
+          <div class="relative aspect-square bg-(--ui-bg) flex items-center justify-center">
             <img
               v-if="asset.mimeType?.startsWith('image') && (safeMediaUrl(asset.thumbnailUrl) || safeMediaUrl(asset.url))"
               :src="safeMediaUrl(asset.thumbnailUrl) || safeMediaUrl(asset.url)"
@@ -395,15 +681,26 @@ async function deleteAsset(asset: BannerAsset) {
               draggable="false"
               class="w-full h-full object-cover"
             >
-            <video
-              v-else-if="asset.mimeType?.startsWith('video')"
-              :src="safeMediaUrl(asset.url)"
-              muted
-              playsinline
-              preload="none"
-              :poster="safeMediaUrl(asset.thumbnailUrl) || undefined"
-              class="w-full h-full object-contain pointer-events-none"
-            />
+            <template v-else-if="asset.mimeType?.startsWith('video/')">
+              <img
+                v-if="videoPoster(asset)"
+                :src="videoPoster(asset)"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                draggable="false"
+                class="absolute inset-0 h-full w-full object-contain"
+                @error="() => { if (asset.thumbnailUrl) failedVideoPosters.add(asset.thumbnailUrl.trim()) }"
+              >
+              <MediaGeneratedThumbnail
+                v-else-if="safeMediaUrl(asset.url)"
+                :source-url="asset.url"
+                :alt="`Still from ${asset.name}`"
+                class="pointer-events-none"
+                lazy
+              />
+              <UIcon v-else name="i-lucide-film" class="size-9 text-muted" />
+            </template>
             <UIcon v-else-if="asset.mimeType?.startsWith('audio')" name="i-lucide-music" class="w-8 h-8 text-(--ui-text-muted)" />
             <UIcon v-else name="i-lucide-file" class="w-8 h-8 text-(--ui-text-muted)" />
           </div>
@@ -416,6 +713,21 @@ async function deleteAsset(asset: BannerAsset) {
             </div>
           </div>
         </UButton>
+        <div
+          v-if="asset.mimeType?.startsWith('video/') && safeMediaUrl(asset.url)"
+          class="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center"
+        >
+          <UButton
+            icon="i-lucide-play"
+            :aria-label="`Play preview for ${asset.name}`"
+            title="Play preview"
+            color="neutral"
+            variant="solid"
+            size="sm"
+            class="pointer-events-auto rounded-full shadow-sm"
+            @click.stop="openVideoPreview(asset)"
+          />
+        </div>
         <!-- Import as layers (flat JPEG and PNG pictures) -->
         <div
           v-if="!selectionOnly && canImportAsLayers(asset)"
@@ -433,7 +745,7 @@ async function deleteAsset(asset: BannerAsset) {
           </UTooltip>
         </div>
         <!-- Delete overlay -->
-        <div v-if="!selectionOnly" class="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div v-if="!selectionOnly && !asset.tags?.includes('audio-studio')" class="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
           <UButton
             icon="i-lucide-trash-2"
             variant="solid"
@@ -445,13 +757,88 @@ async function deleteAsset(asset: BannerAsset) {
       </div>
     </div>
 
-    <div v-else class="text-center py-6 text-xs text-(--ui-text-muted)">
+    <div v-else-if="!audioMode" class="text-center py-6 text-xs text-(--ui-text-muted)">
       {{ assetsStatus === 'pending' ? 'Loading media…' : searchQuery ? 'No matching media. Try another search.' : 'No media here yet. Upload a file or browse MotorStack.' }}
     </div>
-    <nav v-if="page || hasNext" aria-label="Media pages" class="flex items-center justify-between gap-2">
-      <UButton label="Previous" size="xs" color="neutral" variant="outline" :disabled="!page || assetsStatus === 'pending'" @click="page--" />
-      <span class="text-xs text-muted">Page {{ page + 1 }}</span>
-      <UButton label="Next" size="xs" color="neutral" variant="outline" :disabled="!hasNext || assetsStatus === 'pending'" @click="page++" />
+    <nav v-if="(!audioMode || showUploads) && (page || hasNext)" :aria-label="audioMode ? 'Uploaded audio pages' : 'Media pages'" class="flex items-center justify-between gap-2">
+      <UButton
+        label="Previous"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        :disabled="!page || assetsStatus === 'pending'"
+        @click="() => { page-- }"
+      />
+      <span class="text-xs text-muted">{{ audioMode ? 'Uploads ·' : 'Page' }} {{ page + 1 }}</span>
+      <UButton
+        label="Next"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        :disabled="!hasNext || assetsStatus === 'pending'"
+        @click="() => { page++ }"
+      />
     </nav>
+    <BannerVideoAssetPreview
+      v-if="previewVideo"
+      :key="previewVideo.id"
+      :asset="previewVideo"
+      :selection-only="selectionOnly"
+      @close="() => { previewVideoId = undefined }"
+      @insert="insertPreviewVideo"
+    />
+    <UModal
+      v-if="renamingUpload"
+      :open="true"
+      title="Rename audio track"
+      :dismissible="!savingUploadName"
+      @update:open="(open) => { if (!open) renamingUpload = undefined }"
+    >
+      <template #body>
+        <UFormField label="Track name" :error="uploadNameError || undefined">
+          <UInput
+            v-model="uploadName"
+            :maxlength="255"
+            :disabled="savingUploadName"
+            class="w-full"
+            autofocus
+            @keydown.enter.prevent="saveAudioName"
+          />
+        </UFormField>
+      </template>
+      <template #footer>
+        <UButton
+          label="Cancel"
+          color="neutral"
+          variant="ghost"
+          :disabled="savingUploadName"
+          @click="renamingUpload = undefined"
+        />
+        <UButton
+          label="Save name"
+          :disabled="!uploadName.trim()"
+          :loading="savingUploadName"
+          @click="saveAudioName"
+        />
+      </template>
+    </UModal>
   </div>
 </template>
+
+<style scoped>
+.audio-filter {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.25rem 0.4rem;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: 0.375rem;
+}
+
+.audio-filter:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 1px;
+}
+</style>
