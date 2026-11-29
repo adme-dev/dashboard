@@ -17,6 +17,7 @@ export interface GoogleCampaignRow {
   level: string
   campaign: string | null
   day: string | null
+  currency?: string | null
   syncedAt: string | null
   observedDays: number
   spend: number | null
@@ -340,13 +341,19 @@ function validIsoCurrency(code: string | null | undefined): string | null {
 }
 
 /**
- * Format a monetary value ONLY with a verified ISO currency code.
- * Never defaults unknown or mixed-currency amounts to AUD.
+ * Format a monetary value ONLY with a verified ISO currency code and when not withheld.
+ * Returns the unavailable glyph ("—") for unknown/mixed currencies or withheld spend —
+ * never defaults to AUD and never prints an unlabelled numeric sum without a unit.
  */
-function fmtMoney(v: number | null | undefined, currencyCode?: string | null): string {
+function fmtMoney(
+  v: number | null | undefined,
+  currencyCode?: string | null,
+  withheldReason?: string | null
+): string {
+  if (withheldReason) return '—'
   if (v == null || !Number.isFinite(v)) return '—'
   const iso = validIsoCurrency(currencyCode)
-  if (!iso) return plainMoneyFmt.format(v)
+  if (!iso) return '—'
   try {
     return new Intl.NumberFormat('en-AU', {
       style: 'currency',
@@ -360,20 +367,21 @@ function fmtMoney(v: number | null | undefined, currencyCode?: string | null): s
 }
 
 /**
- * Strict monetary formatter for Google Ads and per-row verified-currency tables:
- * formats ONLY when a verified ISO currency code is present and spend is not withheld;
- * otherwise omits the unverified number and displays "Unavailable".
+ * Omit relative monetary change whenever either period lacks a verified ISO currency,
+ * when currencies differ across periods, or when spend is withheld.
  */
-function fmtVerifiedMoney(
-  v: number | null | undefined,
-  currencyCode?: string | null,
+function formatMonetaryRelativeChange(
+  current: number | null | undefined,
+  currentCurrency: string | null | undefined,
+  previous: number | null | undefined,
+  previousCurrency: string | null | undefined,
   withheldReason?: string | null
 ): string {
-  if (withheldReason) return 'Unavailable'
-  if (v == null || !Number.isFinite(v)) return '—'
-  const iso = validIsoCurrency(currencyCode)
-  if (!iso) return 'Unavailable'
-  return fmtMoney(v, iso)
+  if (withheldReason) return '—'
+  const currIso = validIsoCurrency(currentCurrency)
+  const prevIso = validIsoCurrency(previousCurrency)
+  if (!currIso || !prevIso || currIso !== prevIso) return '—'
+  return formatRelativeChange(current, previous)
 }
 
 function fmtInt(v: number | null | undefined): string {
@@ -418,8 +426,8 @@ function fmtDetailCell(
   withheldReason?: string | null
 ): string {
   if (['Spend', 'Avg. CPC', 'Cost / conversion'].includes(header || '')) {
-    if (typeof value === 'number') return fmtVerifiedMoney(value, currencyCode, withheldReason)
-    return withheldReason ? 'Unavailable' : (value == null || value === '' ? '—' : String(value))
+    if (typeof value === 'number') return fmtMoney(value, currencyCode, withheldReason)
+    return '—'
   }
   if (value == null || value === '') return '—'
   if (typeof value !== 'number') return String(value)
@@ -440,36 +448,41 @@ const tiktokSummary = computed(() => findChannelSummary('tiktok'))
 const pmaxSpendWithheldReason = computed(() => pmaxSummary.value?.spendWithheldReason ?? null)
 const searchSpendWithheldReason = computed(() => searchSummary.value?.spendWithheldReason ?? null)
 
-// For Google money, use the matching Google channel currency when verified;
-// never fall back to coverCurrency when the channel summary explicitly reports null/withheld currency.
-const pmaxCurrency = computed(() => {
+// Selected-period channel currency fallback (never falls back to cover.currency).
+const pmaxChannelCurrency = computed(() => {
   if (pmaxSpendWithheldReason.value) return null
-  const direct = validIsoCurrency(props.pack.googlePmax?.currency)
-  if (direct) return direct
-  if (pmaxSummary.value) return validIsoCurrency(pmaxSummary.value.currency)
-  return coverCurrency.value
+  return validIsoCurrency(props.pack.googlePmax?.currency)
+    ?? validIsoCurrency(pmaxSummary.value?.currency)
 })
-const searchCurrency = computed(() => {
+const searchChannelCurrency = computed(() => {
   if (searchSpendWithheldReason.value) return null
-  const direct = validIsoCurrency(props.pack.googleSearch?.currency)
-  if (direct) return direct
-  if (searchSummary.value) return validIsoCurrency(searchSummary.value.currency)
-  return coverCurrency.value
+  return validIsoCurrency(props.pack.googleSearch?.currency)
+    ?? validIsoCurrency(searchSummary.value?.currency)
 })
-const pmaxMoneyAvailable = computed(() => Boolean(pmaxCurrency.value && !pmaxSpendWithheldReason.value))
-const searchMoneyAvailable = computed(() => Boolean(searchCurrency.value && !searchSpendWithheldReason.value))
 
-// Meta keeps its own verified currency.
-const metaCurrency = computed(() =>
-  validIsoCurrency(props.pack.meta?.currency)
-  ?? validIsoCurrency(metaSummary.value?.currency)
+function resolveGoogleSelectedRowCurrency(
+  row: { currency?: string | null } | null | undefined,
+  channelFallback: string | null,
+  withheldReason?: string | null
+): string | null {
+  if (withheldReason) return null
+  if (!row) return null
+  if (row.currency !== undefined) return validIsoCurrency(row.currency)
+  return channelFallback
+}
+
+/**
+ * Historical / previous-period rows must carry their own verified row currency —
+ * never infer from selected period or cover.currency.
+ */
+function resolveGooglePreviousRowCurrency(row: { currency?: string | null } | null | undefined): string | null {
+  return validIsoCurrency(row?.currency)
+}
+
+const tiktokCurrency = computed(() =>
+  validIsoCurrency(props.pack.tiktok?.currency)
+  ?? validIsoCurrency(tiktokSummary.value?.currency)
 )
-const tiktokCurrency = computed(() => {
-  const direct = validIsoCurrency(props.pack.tiktok?.currency)
-  if (direct) return direct
-  if (tiktokSummary.value) return validIsoCurrency(tiktokSummary.value.currency)
-  return coverCurrency.value
-})
 
 const coverCurrencyLabel = computed(() => {
   if (coverCurrency.value) return coverCurrency.value
@@ -481,7 +494,7 @@ const coverCurrencyLabel = computed(() => {
 
 function resolveOwnImpressionShareCurrency(row: { channel: string, currency?: string | null }): string | null {
   if (row.currency !== undefined) return validIsoCurrency(row.currency)
-  return row.channel === 'Performance Max' ? pmaxCurrency.value : searchCurrency.value
+  return row.channel === 'Performance Max' ? pmaxChannelCurrency.value : searchChannelCurrency.value
 }
 
 function formatGoogleCoverageMeta(cov: GoogleChannelDayCoverage | null, fallbackDays: number, expectedDays: number): string {
@@ -516,6 +529,11 @@ const selectedGoogleReceiptLabels = computed(() =>
 const pmaxTotals = computed(() => (props.pack.googlePmax?.rows || []).filter(r => r.level === 'Total'))
 const pmaxSelected = computed(() => pmaxTotals.value.find(r => r.period === 'Selected') || null)
 const pmaxPrevious = computed(() => pmaxTotals.value.find(r => r.period === 'Previous period') || null)
+const pmaxSelectedCurrency = computed(() =>
+  resolveGoogleSelectedRowCurrency(pmaxSelected.value, pmaxChannelCurrency.value, pmaxSpendWithheldReason.value)
+)
+const pmaxPreviousCurrency = computed(() => resolveGooglePreviousRowCurrency(pmaxPrevious.value))
+const pmaxMoneyAvailable = computed(() => Boolean(pmaxSelectedCurrency.value && !pmaxSpendWithheldReason.value))
 const pmaxHasData = computed(() => Boolean(pmaxSelected.value && pmaxSelected.value.observedDays > 0))
 const pmaxCampaigns = computed(() => {
   const rows = (props.pack.googlePmax?.rows || [])
@@ -541,6 +559,11 @@ const pmaxCoverage = computed(() => {
 const searchTotals = computed(() => (props.pack.googleSearch?.rows || []).filter(r => r.level === 'Total'))
 const searchSelected = computed(() => searchTotals.value.find(r => r.period === 'Selected') || null)
 const searchPrevious = computed(() => searchTotals.value.find(r => r.period === 'Previous period') || null)
+const searchSelectedCurrency = computed(() =>
+  resolveGoogleSelectedRowCurrency(searchSelected.value, searchChannelCurrency.value, searchSpendWithheldReason.value)
+)
+const searchPreviousCurrency = computed(() => resolveGooglePreviousRowCurrency(searchPrevious.value))
+const searchMoneyAvailable = computed(() => Boolean(searchSelectedCurrency.value && !searchSpendWithheldReason.value))
 const searchHasData = computed(() => Boolean(searchSelected.value && searchSelected.value.observedDays > 0))
 const searchCampaigns = computed(() => {
   const rows = (props.pack.googleSearch?.rows || [])
@@ -582,6 +605,18 @@ const searchKeywords = computed(() =>
 const metaTotals = computed(() => (props.pack.meta?.rows || []).filter(r => r.level === 'Total'))
 const metaSelected = computed(() => metaTotals.value.find(r => r.period === 'Selected') || null)
 const metaPrevious = computed(() => metaTotals.value.find(r => r.period === 'Previous period') || null)
+const metaSelectedCurrency = computed(() => {
+  if (metaSelected.value?.accountCurrency !== undefined) return validIsoCurrency(metaSelected.value.accountCurrency)
+  return validIsoCurrency(props.pack.meta?.currency) ?? validIsoCurrency(metaSummary.value?.currency)
+})
+const metaPreviousCurrency = computed(() => {
+  if (metaPrevious.value?.accountCurrency !== undefined) return validIsoCurrency(metaPrevious.value.accountCurrency)
+  return null
+})
+function resolveMetaRowCurrency(row: { accountCurrency?: string | null }): string | null {
+  if (row.accountCurrency !== undefined) return validIsoCurrency(row.accountCurrency)
+  return metaSelectedCurrency.value
+}
 const metaHasData = computed(() => Boolean(metaSelected.value && metaSelected.value.observedDays > 0))
 const metaCampaigns = computed(() => {
   const rows = (props.pack.meta?.rows || [])
@@ -935,12 +970,12 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
       </h2>
       <p class="print-meta">
         Selected: {{ pmaxSelected.start }} – {{ pmaxSelected.end }} · {{ formatGoogleCoverageMeta(pmaxCoverage, pmaxSelected.observedDays, pack.core.cover.expectedDays) }}
-        <span v-if="pmaxMoneyAvailable"> · Currency: {{ pmaxCurrency }}</span>
+        <span v-if="pmaxMoneyAvailable"> · Currency: {{ pmaxSelectedCurrency }}</span>
         <span v-else> · Currency unavailable</span>
         <span v-if="pmaxSelected.syncedAt"> · Last updated: {{ fmtDateTime(pmaxSelected.syncedAt, pack.core.cover.reportingTimezone) }}</span>
       </p>
       <p v-if="!pmaxMoneyAvailable" class="print-footnote">
-        {{ pmaxSpendWithheldReason || 'Monetary figures (Spend, Avg. CPC, Cost / conv.) are unavailable because verified Google Ads account currency metadata is missing or mixed.' }}
+        {{ pmaxSpendWithheldReason || 'Monetary figures (Spend, Avg. CPC, Cost / conv.) are withheld (“—”) because verified Google Ads account currency metadata is missing or mixed.' }}
       </p>
       <div v-if="pmaxCoverage && (pmaxCoverage.clippedReceiptLabels.length || pmaxCoverage.unexplainedMissingDaysCount > 0 || pmaxCoverage.receiptedZeroDaysCount > 0)" class="print-coverage-box">
         <p v-if="pmaxCoverage.clippedReceiptLabels.length" class="print-footnote">
@@ -995,7 +1030,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Selected · {{ pmaxSelected.start }} – {{ pmaxSelected.end }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxSelected.spend, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxSelected.spend, pmaxSelectedCurrency, pmaxSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ fmtInt(pmaxSelected.impressions) }}
@@ -1004,7 +1039,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(pmaxSelected.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxSelected.cpc, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxSelected.cpc, pmaxSelectedCurrency, pmaxSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ fmtPct(pmaxSelected.ctr) }}
@@ -1013,7 +1048,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(pmaxSelected.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxSelected.cpa, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxSelected.cpa, pmaxSelectedCurrency, pmaxSpendWithheldReason) }}
             </td>
           </tr>
           <tr v-if="pmaxPrevious">
@@ -1021,7 +1056,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Previous · {{ pmaxPrevious.start }} – {{ pmaxPrevious.end }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxPrevious.spend, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxPrevious.spend, pmaxPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtInt(pmaxPrevious.impressions) }}
@@ -1030,7 +1065,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(pmaxPrevious.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxPrevious.cpc, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxPrevious.cpc, pmaxPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtPct(pmaxPrevious.ctr) }}
@@ -1039,7 +1074,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(pmaxPrevious.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(pmaxPrevious.cpa, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(pmaxPrevious.cpa, pmaxPreviousCurrency) }}
             </td>
           </tr>
           <tr v-if="pmaxPrevious" class="print-delta-row">
@@ -1047,7 +1082,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Relative change
             </td>
             <td class="num">
-              {{ pmaxMoneyAvailable ? formatRelativeChange(pmaxSelected.spend, pmaxPrevious.spend) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(pmaxSelected.spend, pmaxSelectedCurrency, pmaxPrevious.spend, pmaxPreviousCurrency, pmaxSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(pmaxSelected.impressions, pmaxPrevious.impressions) }}
@@ -1056,7 +1091,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ formatRelativeChange(pmaxSelected.clicks, pmaxPrevious.clicks) }}
             </td>
             <td class="num">
-              {{ pmaxMoneyAvailable ? formatRelativeChange(pmaxSelected.cpc, pmaxPrevious.cpc) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(pmaxSelected.cpc, pmaxSelectedCurrency, pmaxPrevious.cpc, pmaxPreviousCurrency, pmaxSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(pmaxSelected.ctr, pmaxPrevious.ctr) }}
@@ -1065,7 +1100,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ formatRelativeChange(pmaxSelected.conversions, pmaxPrevious.conversions) }}
             </td>
             <td class="num">
-              {{ pmaxMoneyAvailable ? formatRelativeChange(pmaxSelected.cpa, pmaxPrevious.cpa) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(pmaxSelected.cpa, pmaxSelectedCurrency, pmaxPrevious.cpa, pmaxPreviousCurrency, pmaxSpendWithheldReason) }}
             </td>
           </tr>
         </tbody>
@@ -1112,7 +1147,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ c.campaign || 'Unnamed campaign' }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.spend, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(c.spend, resolveGoogleSelectedRowCurrency(c, pmaxChannelCurrency, pmaxSpendWithheldReason)) }}
             </td>
             <td class="num">
               {{ fmtInt(c.impressions) }}
@@ -1121,7 +1156,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(c.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.cpc, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(c.cpc, resolveGoogleSelectedRowCurrency(c, pmaxChannelCurrency, pmaxSpendWithheldReason)) }}
             </td>
             <td class="num">
               {{ fmtPct(c.ctr) }}
@@ -1130,7 +1165,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(c.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.cpa, pmaxCurrency, pmaxSpendWithheldReason) }}
+              {{ fmtMoney(c.cpa, resolveGoogleSelectedRowCurrency(c, pmaxChannelCurrency, pmaxSpendWithheldReason)) }}
             </td>
           </tr>
         </tbody>
@@ -1147,12 +1182,12 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
       </h2>
       <p class="print-meta">
         Selected: {{ searchSelected.start }} – {{ searchSelected.end }} · {{ formatGoogleCoverageMeta(searchCoverage, searchSelected.observedDays, pack.core.cover.expectedDays) }}
-        <span v-if="searchMoneyAvailable"> · Currency: {{ searchCurrency }}</span>
+        <span v-if="searchMoneyAvailable"> · Currency: {{ searchSelectedCurrency }}</span>
         <span v-else> · Currency unavailable</span>
         <span v-if="searchSelected.syncedAt"> · Last updated: {{ fmtDateTime(searchSelected.syncedAt, pack.core.cover.reportingTimezone) }}</span>
       </p>
       <p v-if="!searchMoneyAvailable" class="print-footnote">
-        {{ searchSpendWithheldReason || 'Monetary figures (Spend, Avg. CPC, Cost / conv.) are unavailable because verified Google Ads account currency metadata is missing or mixed.' }}
+        {{ searchSpendWithheldReason || 'Monetary figures (Spend, Avg. CPC, Cost / conv.) are withheld (“—”) because verified Google Ads account currency metadata is missing or mixed.' }}
       </p>
       <div v-if="searchCoverage && (searchCoverage.clippedReceiptLabels.length || searchCoverage.unexplainedMissingDaysCount > 0 || searchCoverage.receiptedZeroDaysCount > 0)" class="print-coverage-box">
         <p v-if="searchCoverage.clippedReceiptLabels.length" class="print-footnote">
@@ -1207,7 +1242,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Selected · {{ searchSelected.start }} – {{ searchSelected.end }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchSelected.spend, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchSelected.spend, searchSelectedCurrency, searchSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ fmtInt(searchSelected.impressions) }}
@@ -1216,7 +1251,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(searchSelected.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchSelected.cpc, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchSelected.cpc, searchSelectedCurrency, searchSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ fmtPct(searchSelected.ctr) }}
@@ -1225,7 +1260,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(searchSelected.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchSelected.cpa, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchSelected.cpa, searchSelectedCurrency, searchSpendWithheldReason) }}
             </td>
           </tr>
           <tr v-if="searchPrevious">
@@ -1233,7 +1268,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Previous · {{ searchPrevious.start }} – {{ searchPrevious.end }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchPrevious.spend, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchPrevious.spend, searchPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtInt(searchPrevious.impressions) }}
@@ -1242,7 +1277,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(searchPrevious.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchPrevious.cpc, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchPrevious.cpc, searchPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtPct(searchPrevious.ctr) }}
@@ -1251,7 +1286,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(searchPrevious.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(searchPrevious.cpa, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(searchPrevious.cpa, searchPreviousCurrency) }}
             </td>
           </tr>
           <tr v-if="searchPrevious" class="print-delta-row">
@@ -1259,7 +1294,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Relative change
             </td>
             <td class="num">
-              {{ searchMoneyAvailable ? formatRelativeChange(searchSelected.spend, searchPrevious.spend) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(searchSelected.spend, searchSelectedCurrency, searchPrevious.spend, searchPreviousCurrency, searchSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(searchSelected.impressions, searchPrevious.impressions) }}
@@ -1268,7 +1303,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ formatRelativeChange(searchSelected.clicks, searchPrevious.clicks) }}
             </td>
             <td class="num">
-              {{ searchMoneyAvailable ? formatRelativeChange(searchSelected.cpc, searchPrevious.cpc) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(searchSelected.cpc, searchSelectedCurrency, searchPrevious.cpc, searchPreviousCurrency, searchSpendWithheldReason) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(searchSelected.ctr, searchPrevious.ctr) }}
@@ -1277,7 +1312,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ formatRelativeChange(searchSelected.conversions, searchPrevious.conversions) }}
             </td>
             <td class="num">
-              {{ searchMoneyAvailable ? formatRelativeChange(searchSelected.cpa, searchPrevious.cpa) : 'Unavailable' }}
+              {{ formatMonetaryRelativeChange(searchSelected.cpa, searchSelectedCurrency, searchPrevious.cpa, searchPreviousCurrency, searchSpendWithheldReason) }}
             </td>
           </tr>
         </tbody>
@@ -1324,7 +1359,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ c.campaign || 'Unnamed campaign' }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.spend, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(c.spend, resolveGoogleSelectedRowCurrency(c, searchChannelCurrency, searchSpendWithheldReason)) }}
             </td>
             <td class="num">
               {{ fmtInt(c.impressions) }}
@@ -1333,7 +1368,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(c.clicks) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.cpc, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(c.cpc, resolveGoogleSelectedRowCurrency(c, searchChannelCurrency, searchSpendWithheldReason)) }}
             </td>
             <td class="num">
               {{ fmtPct(c.ctr) }}
@@ -1342,7 +1377,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtDec(c.conversions) }}
             </td>
             <td class="num">
-              {{ fmtVerifiedMoney(c.cpa, searchCurrency, searchSpendWithheldReason) }}
+              {{ fmtMoney(c.cpa, resolveGoogleSelectedRowCurrency(c, searchChannelCurrency, searchSpendWithheldReason)) }}
             </td>
           </tr>
         </tbody>
@@ -1367,7 +1402,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
           <tbody>
             <tr v-for="(row, rIdx) in searchAdGroups.rows" :key="'ag-' + rIdx">
               <td v-for="(cell, cIdx) in row.slice(2)" :key="cIdx">
-                {{ fmtDetailCell(cell, pack.googleSearchAdGroups.columns[cIdx + 2], pack.googleSearchAdGroups.currency ?? searchCurrency, searchSpendWithheldReason) }}
+                {{ fmtDetailCell(cell, pack.googleSearchAdGroups.columns[cIdx + 2], pack.googleSearchAdGroups.currency !== undefined ? pack.googleSearchAdGroups.currency : searchChannelCurrency, searchSpendWithheldReason) }}
               </td>
             </tr>
           </tbody>
@@ -1396,7 +1431,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
           <tbody>
             <tr v-for="(row, rIdx) in searchKeywords.rows" :key="'kw-' + rIdx">
               <td v-for="(cell, cIdx) in row.slice(2)" :key="cIdx">
-                {{ fmtDetailCell(cell, pack.googleSearchKeywords.columns[cIdx + 2], pack.googleSearchKeywords.currency ?? searchCurrency, searchSpendWithheldReason) }}
+                {{ fmtDetailCell(cell, pack.googleSearchKeywords.columns[cIdx + 2], pack.googleSearchKeywords.currency !== undefined ? pack.googleSearchKeywords.currency : searchChannelCurrency, searchSpendWithheldReason) }}
               </td>
             </tr>
           </tbody>
@@ -1421,11 +1456,11 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
       </h2>
       <p class="print-meta">
         Selected: {{ metaSelected.start }} – {{ metaSelected.end }} ({{ metaSelected.observedDays }}/{{ pack.core.cover.expectedDays }} days with reported activity)
-        <span v-if="metaCurrency"> · Currency: {{ metaCurrency }}</span>
+        <span v-if="metaSelectedCurrency"> · Currency: {{ metaSelectedCurrency }}</span>
         <span v-if="pack.meta.context.earliestMetaConversionDate"> · Meta conversion history from {{ pack.meta.context.earliestMetaConversionDate }}</span>
       </p>
-      <p v-if="!metaCurrency" class="print-footnote">
-        Meta account currency is unspecified or mixed across linked accounts; combined monetary totals may be withheld or shown without a currency symbol.
+      <p v-if="!metaSelectedCurrency" class="print-footnote">
+        Meta account currency is unspecified or mixed across linked accounts; combined monetary totals are withheld (“—”).
       </p>
 
       <table class="print-table">
@@ -1466,7 +1501,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Selected · {{ metaSelected.start }} – {{ metaSelected.end }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaSelected.spend, metaCurrency) }}
+              {{ fmtMoney(metaSelected.spend, metaSelectedCurrency) }}
             </td>
             <td class="num">
               {{ fmtInt(metaSelected.impressions) }}
@@ -1475,13 +1510,13 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(metaSelected.allClicks) }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaSelected.allCpc, metaCurrency) }}
+              {{ fmtMoney(metaSelected.allCpc, metaSelectedCurrency) }}
             </td>
             <td class="num">
               {{ fmtPct(metaSelected.allCtr) }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaSelected.cpm, metaCurrency) }}
+              {{ fmtMoney(metaSelected.cpm, metaSelectedCurrency) }}
             </td>
             <td class="num">
               {{ fmtDec(metaSelected.metaConversions) }}
@@ -1495,7 +1530,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Previous · {{ metaPrevious.start }} – {{ metaPrevious.end }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaPrevious.spend, metaCurrency) }}
+              {{ fmtMoney(metaPrevious.spend, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtInt(metaPrevious.impressions) }}
@@ -1504,13 +1539,13 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(metaPrevious.allClicks) }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaPrevious.allCpc, metaCurrency) }}
+              {{ fmtMoney(metaPrevious.allCpc, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtPct(metaPrevious.allCtr) }}
             </td>
             <td class="num">
-              {{ fmtMoney(metaPrevious.cpm, metaCurrency) }}
+              {{ fmtMoney(metaPrevious.cpm, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ fmtDec(metaPrevious.metaConversions) }}
@@ -1524,7 +1559,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               Relative change
             </td>
             <td class="num">
-              {{ formatRelativeChange(metaSelected.spend, metaPrevious.spend) }}
+              {{ formatMonetaryRelativeChange(metaSelected.spend, metaSelectedCurrency, metaPrevious.spend, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(metaSelected.impressions, metaPrevious.impressions) }}
@@ -1533,13 +1568,13 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ formatRelativeChange(metaSelected.allClicks, metaPrevious.allClicks) }}
             </td>
             <td class="num">
-              {{ formatRelativeChange(metaSelected.allCpc, metaPrevious.allCpc) }}
+              {{ formatMonetaryRelativeChange(metaSelected.allCpc, metaSelectedCurrency, metaPrevious.allCpc, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(metaSelected.allCtr, metaPrevious.allCtr) }}
             </td>
             <td class="num">
-              {{ formatRelativeChange(metaSelected.cpm, metaPrevious.cpm) }}
+              {{ formatMonetaryRelativeChange(metaSelected.cpm, metaSelectedCurrency, metaPrevious.cpm, metaPreviousCurrency) }}
             </td>
             <td class="num">
               {{ formatRelativeChange(metaSelected.metaConversions, metaPrevious.metaConversions) }}
@@ -1589,7 +1624,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ c.campaign || 'Unnamed campaign' }}
             </td>
             <td class="num">
-              {{ fmtMoney(c.spend, c.accountCurrency ?? metaCurrency) }}
+              {{ fmtMoney(c.spend, resolveMetaRowCurrency(c)) }}
             </td>
             <td class="num">
               {{ fmtInt(c.impressions) }}
@@ -1598,13 +1633,13 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
               {{ fmtInt(c.allClicks) }}
             </td>
             <td class="num">
-              {{ fmtMoney(c.allCpc, c.accountCurrency ?? metaCurrency) }}
+              {{ fmtMoney(c.allCpc, resolveMetaRowCurrency(c)) }}
             </td>
             <td class="num">
               {{ fmtPct(c.allCtr) }}
             </td>
             <td class="num">
-              {{ fmtMoney(c.cpm, c.accountCurrency ?? metaCurrency) }}
+              {{ fmtMoney(c.cpm, resolveMetaRowCurrency(c)) }}
             </td>
             <td class="num">
               {{ fmtDec(c.metaConversions) }}
@@ -2161,7 +2196,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
         <span v-if="tiktokCurrency"> · Currency: {{ tiktokCurrency }}</span>
       </p>
       <p v-if="!tiktokCurrency" class="print-footnote">
-        Monetary figures are displayed in account units without a currency symbol because account currency is unspecified or mixed.
+        Monetary figures are withheld (“—”) because TikTok account currency metadata is unspecified or mixed.
       </p>
       <table class="print-table">
         <thead>
@@ -2374,7 +2409,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
                 {{ r.channel }}
               </td>
               <td class="num">
-                {{ fmtVerifiedMoney(r.spend, resolveOwnImpressionShareCurrency(r)) }}
+                {{ fmtMoney(r.spend, resolveOwnImpressionShareCurrency(r)) }}
               </td>
               <td class="num">
                 {{ fmtInt(r.impressions) }}
@@ -2392,7 +2427,7 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
           </tbody>
         </table>
         <p v-if="ownImpressionShareHasUnverifiedCurrency" class="print-footnote">
-          Spend is shown as Unavailable for campaigns whose linked Google Ads account currency metadata is missing or unverified.
+          Spend is withheld (“—”) for campaigns whose linked Google Ads account currency metadata is missing or unverified.
         </p>
         <p v-if="ownImpressionShare.caption" class="print-bounded-note">
           {{ ownImpressionShare.caption }}

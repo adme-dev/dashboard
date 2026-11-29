@@ -377,17 +377,17 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     }
   })
 
-  it('uses matching Google channel currency when verified, omits/marks Unavailable when unverified or withheld, preserves Meta own currency, and consumes ownImpressionShare per-row currency', async () => {
+  it('returns the unavailable glyph for unknown/mixed money without hiding impressions/clicks, uses per-row Google/Meta/IS currencies without cover fallback, and omits cross-currency monetary change', async () => {
     const base = buildSamplePack()
     const currencyPack = buildSamplePack({
       core: {
         ...base.core,
         cover: {
           ...base.core.cover,
-          currency: null,
-          currencies: ['AUD', 'USD'],
-          currencyStatus: 'mixed',
-          currencyNote: 'Multiple account currencies (AUD, USD) are present across channels.'
+          currency: 'AUD',
+          currencies: ['AUD'],
+          currencyStatus: 'single',
+          currencyNote: null
         },
         channelSummaries: [
           {
@@ -398,8 +398,8 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
           },
           {
             key: 'google_search',
-            currency: 'USD',
-            currencies: ['USD'],
+            currency: 'AUD',
+            currencies: ['AUD'],
             spendWithheldReason: null
           },
           {
@@ -443,8 +443,14 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
         rows: [
           {
             period: 'Selected', start: '2026-02-01', end: '2026-02-28', level: 'Total',
-            campaign: null, day: null, syncedAt: '2026-11-29T05:30:00Z', observedDays: 11,
+            campaign: null, day: null, currency: null, syncedAt: '2026-11-29T05:30:00Z', observedDays: 11,
             spend: 380.84, clicks: 225, impressions: 4929, cpc: 1.69, ctr: 4.56, conversions: 12, cpa: 31.74
+          },
+          {
+            // Previous row lacks verified currency -> must NOT infer cover.currency ('AUD')!
+            period: 'Previous period', start: '2026-01-01', end: '2026-01-31', level: 'Total',
+            campaign: null, day: null, currency: null, syncedAt: '2026-11-29T05:30:00Z', observedDays: 10,
+            spend: 299.11, clicks: 200, impressions: 4000, cpc: 1.5, ctr: 5.0, conversions: 10, cpa: 29.91
           }
         ]
       },
@@ -452,7 +458,18 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
         rows: [
           {
             period: 'Selected', start: '2026-02-01', end: '2026-02-28', level: 'Total',
-            campaign: null, day: null, syncedAt: '2026-11-29T05:30:00Z', observedDays: 23,
+            campaign: null, day: null, currency: 'AUD', syncedAt: '2026-11-29T05:30:00Z', observedDays: 23,
+            spend: 2537.35, clicks: 631, impressions: 4592, cpc: 4.02, ctr: 13.74, conversions: 33, cpa: 76.89
+          },
+          {
+            // Previous period has a DIFFERENT verified currency (USD) -> formats as USD, omits relative monetary change!
+            period: 'Previous period', start: '2026-01-01', end: '2026-01-31', level: 'Total',
+            campaign: null, day: null, currency: 'USD', syncedAt: '2026-11-29T05:30:00Z', observedDays: 31,
+            spend: 1268.68, clicks: 500, impressions: 4000, cpc: 2.54, ctr: 12.5, conversions: 20, cpa: 63.43
+          },
+          {
+            period: 'Selected', start: '2026-02-01', end: '2026-02-28', level: 'Campaign',
+            campaign: 'Brand Search AUD', day: null, currency: 'AUD', syncedAt: '2026-11-29T05:30:00Z', observedDays: 23,
             spend: 2537.35, clicks: 631, impressions: 4592, cpc: 4.02, ctr: 13.74, conversions: 33, cpa: 76.89
           }
         ]
@@ -465,9 +482,16 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
         rows: [
           {
             period: 'Selected', start: '2026-02-01', end: '2026-02-28', level: 'Total',
-            accountId: null, accountName: null, campaign: null, day: null, syncedAt: '2026-11-29T05:30:00Z',
+            accountId: null, accountName: null, accountCurrency: 'AUD', campaign: null, day: null, syncedAt: '2026-11-29T05:30:00Z',
             observedDays: 26, spend: 3951.6, impressions: 98481, allClicks: 2694,
             metaConversions: 18, allCpc: 1.47, allCtr: 2.74, cpm: 40.13, costPerMetaConversion: 219.53
+          },
+          {
+            // Meta previous row in NZD -> uses row.accountCurrency, omits relative monetary change across AUD vs NZD
+            period: 'Previous period', start: '2026-01-01', end: '2026-01-31', level: 'Total',
+            accountId: null, accountName: null, accountCurrency: 'NZD', campaign: null, day: null, syncedAt: '2026-11-29T05:30:00Z',
+            observedDays: 20, spend: 1975.8, impressions: 50000, allClicks: 1347,
+            metaConversions: 9, allCpc: 1.47, allCtr: 2.69, cpm: 39.52, costPerMetaConversion: 219.53
           }
         ]
       }
@@ -476,23 +500,37 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     const html = await renderPackHtml(currencyPack)
     const text = html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
 
-    expect(text).toContain('Mixed currencies (AUD, USD)')
-    // PMax has spendWithheldReason → spend MUST be withheld/Unavailable (never $380.84 or bare 380.84)
+    // PMax has withheld/null currency -> money returns '—' (NEVER 380.84, $380.84, 299.11, or $299.11),
+    // WITHOUT hiding impressions (4,929) or clicks (225).
     expect(text).toContain('Spend withheld: mixed account currencies (AUD, USD) cannot be combined.')
     expect(text).not.toContain('380.84')
     expect(text).not.toContain('$380.84')
-    // Search uses verified USD from channelSummaries[google_search]
-    expect(text).toContain('Currency: USD')
+    expect(text).not.toContain('299.11')
+    expect(text).toContain('4,929')
+    expect(text).toContain('225')
+
+    // Search Selected uses row.currency ('AUD'), Previous uses row.currency ('USD'),
+    // and cross-currency monetary changes (Spend, Avg. CPC, Cost/conv) are omitted ('—') while non-monetary changes remain!
+    expect(text).toContain('$2,537.35')
     expect(text).toContain('USD')
-    expect(text).toContain('2,537.35')
-    // Meta keeps its own verified AUD currency
+    expect(text).toContain('1,268.68')
+    expect(text).toContain('Relative change — +14.8% +26.2% — +9.9% +65.0% —')
+    expect(text).not.toContain('Unavailable')
+
+    // Meta uses row.accountCurrency: Selected AUD ($3,951.60), Previous NZD (1,975.80),
+    // and cross-currency monetary changes (Spend, Avg. CPC, CPM) are omitted ('—') while impressions/clicks/conv remain!
     expect(text).toContain('$3,951.60')
-    // ownImpressionShare consumes per-row currency: row 1 USD formatted, row 2 currency:null -> Unavailable (not 456.78)
+    expect(text).toContain('NZD')
+    expect(text).toContain('1,975.80')
+    expect(text).toContain('Relative change — +97.0% +100.0% — +1.9% — +100.0% +30.0%')
+
+    // ownImpressionShare consumes per-row currency: row 1 USD formatted, row 2 currency:null -> '—' (not 456.78), keeping impressions (900)
     expect(text).toContain('Brand Search USD')
     expect(text).toContain('1,200.00')
     expect(text).toContain('Unverified Currency Campaign')
     expect(text).not.toContain('456.78')
-    expect(text).toContain('Spend is shown as Unavailable for campaigns whose linked Google Ads account currency metadata is missing or unverified.')
+    expect(text).toContain('900')
+    expect(text).toContain('Spend is withheld (“—”) for campaigns whose linked Google Ads account currency metadata is missing or unverified.')
   })
 
   it('prints Google source receipt ranges, distinguishes confirmed zero days from unexplained missing days, keeps linked-account/selected-period scope explicit, and labels daily-sum spend rounding', async () => {
