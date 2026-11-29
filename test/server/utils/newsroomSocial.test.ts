@@ -150,7 +150,10 @@ describe('newsroom dispatch preflight', () => {
     row.metadata!.signature = signNewsroomPost(row, config().secret)
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: input.articleId, status: 'published', slug: 'a-story', updatedAt: input.articleUpdatedAt })))
     expect(await verifyNewsroomSource(row, config(), fetcher)).toBe('ready')
-    expect(fetcher).toHaveBeenCalledWith('https://driveagent.news/api/news/articles/a-story', expect.objectContaining({ redirect: 'manual' }))
+    expect(fetcher).toHaveBeenCalledWith('https://driveagent.news/api/news/articles/a-story', expect.objectContaining({
+      redirect: 'manual',
+      headers: expect.objectContaining({ 'x-newsroom-secret': config().secret }),
+    }))
   })
   it.each([{ status: 'retracted' }, { updatedAt: '2026-10-14T01:00:00Z' }, { id: 'other' }])('blocks changed or withdrawn source %j', async (patch) => {
     const row: NewsroomPost = post()
