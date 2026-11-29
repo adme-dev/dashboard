@@ -13,7 +13,7 @@ const filters = z.object({
 }).refine(q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86400000)
 
 interface ReportRow {
-  period: 'Selected' | 'Previous month'
+  period: 'Selected' | 'Previous period'
   start: string
   end: string
   level: 'Total' | 'Campaign' | 'Day'
@@ -40,10 +40,11 @@ export default defineEventHandler(async (event) => {
   const rows = await queryRows<ReportRow>(`
     WITH windows(period, first_day, last_day) AS (
       VALUES ('Selected', $1::date, $2::date),
-        ('Previous month', ($1::date - interval '1 month')::date,
-          CASE WHEN EXTRACT(day FROM $1::date) = 1 AND $2::date = (date_trunc('month', $2::date) + interval '1 month - 1 day')::date
-            THEN date_trunc('month', $2::date)::date - 1
-            ELSE ($2::date - interval '1 month')::date END)
+        ('Previous period',
+          CASE WHEN $1::date = date_trunc('month', $2::date)::date
+            AND $2::date = (date_trunc('month', $2::date) + interval '1 month - 1 day')::date
+            THEN ($1::date - interval '1 month')::date
+            ELSE $1::date - ($2::date - $1::date + 1) END, $1::date - 1)
     ), facts AS (
       SELECT ds.*, ms.campaign_name, ms.campaign_id, ms.connection_id
       FROM media_spend ms JOIN daily_spend ds ON ds.media_spend_id = ms.id

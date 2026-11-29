@@ -4,6 +4,8 @@
  *
  * Query params: startDate, endDate, platform?, search?
  */
+import { z } from 'zod'
+import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 import { queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
@@ -26,7 +28,7 @@ export default defineEventHandler(async (event) => {
 
   const startDate = q.startDate as string
   const endDate = q.endDate as string
-  if (!startDate || !endDate) {
+  if (!z.iso.date().safeParse(startDate).success || !z.iso.date().safeParse(endDate).success || startDate > endDate) {
     throw createError({ statusCode: 400, statusMessage: 'startDate and endDate are required' })
   }
 
@@ -141,7 +143,7 @@ export default defineEventHandler(async (event) => {
 
       return [
         ANALYTICS_PLATFORM_LABELS[r.platform] || r.platform,
-        escapeCsv(r.campaign_name || ''),
+        r.campaign_name || '',
         spend.toFixed(2),
         impressions,
         clicks,
@@ -158,10 +160,11 @@ export default defineEventHandler(async (event) => {
         m.cpm !== null ? m.cpm.toFixed(2) : '',
         m.ctr !== null ? m.ctr.toFixed(2) : '',
         m.roas !== null ? m.roas.toFixed(2) : ''
-      ].join(',')
+      ]
     })
 
-    const csv = [headers.join(','), ...csvRows].join('\n')
+    const csv = serializeSafeCsv(headers, csvRows)
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
 
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
     setResponseHeader(event, 'Content-Disposition', `attachment; filename="portal-analytics-${startDate}-${endDate}.csv"`)
@@ -172,10 +175,3 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, statusMessage: 'Failed to export analytics data' })
   }
 })
-
-function escapeCsv(val: string): string {
-  if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-    return `"${val.replace(/"/g, '""')}"`
-  }
-  return val
-}

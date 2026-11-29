@@ -80,7 +80,10 @@ const detailRows = computed(() => (data.value?.rows || [])
         class="print:hidden"
       />
     </div>
-    <div class="flex gap-2">
+    <h3 class="hidden print:block">
+      {{ channels[channel] }}
+    </h3>
+    <div class="flex gap-2 print:hidden">
       <UButton
         v-for="(label, key) in channels"
         :key="key"
@@ -148,13 +151,12 @@ const detailRows = computed(() => (data.value?.rows || [])
           @click="detail = 'Day'"
         />
         <UButton
-          v-if="channel === 'PERFORMANCE_MAX'"
           label="Conversion actions"
           :aria-pressed="detail === 'actions'"
           variant="link"
           @click="detail = 'actions'"
         />
-        <template v-else>
+        <template v-if="channel === 'SEARCH'">
           <UButton
             label="Ad groups"
             :aria-pressed="detail === 'adGroups'"
@@ -171,6 +173,7 @@ const detailRows = computed(() => (data.value?.rows || [])
       </div>
       <PortalGoogleCampaignDetail
         v-if="detail === 'actions' || detail === 'adGroups' || detail === 'keywords'"
+        :channel="channel"
         :detail="detail"
         :start-date="startDate"
         :end-date="endDate"

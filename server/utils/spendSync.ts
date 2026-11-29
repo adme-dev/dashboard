@@ -557,7 +557,7 @@ async function processGoogleConnection(
   const ratioPercent = (value: unknown) => value == null || !Number.isFinite(Number(value)) ? null : Number(value) * 100
 
   for (const campaign of campaigns) {
-    if (campaign.spend === 0) continue
+    if ([campaign.spend, campaign.clicks, campaign.impressions, campaign.conversions, campaign.conversionsValue].every(value => value === 0)) continue
     totalSpend += campaign.spend
 
     let clientId: string | null = connectionClient?.id || conn.client_id || null

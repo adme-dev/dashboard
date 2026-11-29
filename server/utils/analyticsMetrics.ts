@@ -143,35 +143,27 @@ export function formatCompact(value: number): string {
   return value.toFixed(0)
 }
 
-/**
- * Build a SQL WHERE condition to match media_spend rows for a given client.
- * Checks 3 paths:
- *  1. Direct ms.client_id match
- *  2. social_connections.client_id (ad account → client link)
- *  3. ad_account_client_map (campaign-level mapping, if configured)
- *
- * @param paramIdx - The $N placeholder index for the clientId parameter
- * @returns SQL condition string (caller must push clientId into params at paramIdx)
- */
+/** Resolve one reporting owner. Conflicting or unresolved mappings at the
+ * winning priority suppress the row for every client. */
 export function buildClientCondition(paramIdx: number): string {
-  return `(
-    ms.client_id = $${paramIdx}
-    OR EXISTS (
-      SELECT 1 FROM social_connections sc
-      WHERE sc.id = ms.connection_id AND sc.client_id = $${paramIdx}
-    )
-    OR EXISTS (
-      SELECT 1 FROM ad_account_client_map acm
-      JOIN agency_clients ac ON ac.name = acm.xero_client_name
-      WHERE ac.id = $${paramIdx}
-        AND acm.connection_id = ms.connection_id
-        AND (
-          acm.campaign_id = ms.campaign_id
-          OR (acm.campaign_name_pattern IS NOT NULL AND ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')
-          OR (acm.campaign_id IS NULL AND acm.campaign_name_pattern IS NULL)
-        )
-    )
-  )`
+  return `($${paramIdx}::uuid = (
+    SELECT CASE WHEN COUNT(owner) = COUNT(*) AND COUNT(DISTINCT owner) = 1
+                THEN MIN(owner::text)::uuid END
+    FROM (
+      SELECT ac.id AS owner,
+        CASE WHEN acm.campaign_id IS NOT NULL THEN 1
+             WHEN acm.campaign_name_pattern IS NOT NULL THEN 2 ELSE 4 END AS priority
+      FROM ad_account_client_map acm
+      LEFT JOIN agency_clients ac ON ac.name = acm.xero_client_name
+      WHERE acm.connection_id = ms.connection_id AND (
+        acm.campaign_id = ms.campaign_id OR
+        (acm.campaign_id IS NULL AND (acm.campaign_name_pattern IS NULL OR
+          ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')))
+      UNION ALL SELECT ms.client_id, 3 WHERE ms.client_id IS NOT NULL
+      UNION ALL SELECT sc.client_id, 5 FROM social_connections sc
+        WHERE sc.id = ms.connection_id AND sc.client_id IS NOT NULL
+    ) candidates GROUP BY priority ORDER BY priority LIMIT 1
+  ))`
 }
 
 /**

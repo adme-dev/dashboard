@@ -22,7 +22,7 @@ Use the Kevin Dennis Volkswagen report as the first template for the agency dash
 
 ### Verify the Google Ads pages
 
-Open Google Ads from the client portal analytics page. Use the platform date controls and select Performance Max or Search under **Google Ads campaign report**. Compare the period totals, daily clicks and impressions, and campaign table. The previous-month comparison shifts the date range back one calendar month and preserves a full-month selection. The coverage counts describe days with stored rows. Investigate missing days against the provider.
+Open Google Ads from the client portal analytics page. Use the platform date controls and select Performance Max or Search under **Google Ads campaign report**. Compare the period totals, daily clicks and impressions, and campaign table. One full calendar month compares with the prior calendar month. Other selections compare with the same number of immediately preceding days. The coverage counts describe days with stored rows. Investigate missing days against the provider.
 
 Use **Export report CSV** for the channel-specific totals, campaign rows and daily values. Use **Conversion actions**, **Ad groups** or **Keywords** for live Google detail and its separate CSV. Google detail respects the dealer’s mapped campaigns for each month and can reflect attribution changes since the stored totals were synced. Check both the signed-in display and downloaded files for the pilot periods.
 

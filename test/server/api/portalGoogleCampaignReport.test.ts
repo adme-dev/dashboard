@@ -70,3 +70,18 @@ it('keeps historical campaign scopes separate when a dealer mapping changes', as
   expect(queries[0]).toContain('IN (123)\n            AND segments.date BETWEEN \'2026-10-01\' AND \'2026-10-31\'')
   expect(queries[1]).toContain('IN (456)\n            AND segments.date BETWEEN \'2026-11-01\' AND \'2026-11-05\'')
 })
+
+it('reads Search conversion actions and defaults omitted provider counts on a returned row', async () => {
+  mocks.db.mockResolvedValue([scope()])
+  mocks.google.mockResolvedValue({ more: 0, rows: [{ campaign: { id: '123', name: 'Sample' } }] })
+  const csv = await detail(event(range + '&channel=SEARCH&detail=actions&format=csv'))
+  expect(mocks.google.mock.calls[0][0].query).toContain('campaign.advertising_channel_type = \'SEARCH\'')
+  expect(csv).toContain('Sample,,,0,0')
+})
+
+it('marks disconnected scopes as incomplete and refuses a partial CSV', async () => {
+  mocks.db.mockResolvedValue([{ ...scope(), status: 'inactive' }])
+  expect(await detail(event(range + '&detail=keywords'))).toMatchObject({ incomplete: true, rows: [] })
+  await expect(detail(event(range + '&detail=keywords&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+  expect(mocks.google).not.toHaveBeenCalled()
+})

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-const props = defineProps<{ detail: 'actions' | 'adGroups' | 'keywords', startDate: string, endDate: string }>()
-const query = computed(() => ({ detail: props.detail, startDate: props.startDate, endDate: props.endDate }))
+const props = defineProps<{ channel: 'PERFORMANCE_MAX' | 'SEARCH', detail: 'actions' | 'adGroups' | 'keywords', startDate: string, endDate: string }>()
+const query = computed(() => ({ channel: props.channel, detail: props.detail, startDate: props.startDate, endDate: props.endDate }))
 const url = '/api/portal/analytics/google-campaign-detail'
 const exportUrl = computed(() => url + '?' + new URLSearchParams({ ...query.value, format: 'csv' }))
-const { data, status, error } = await useFetch<{ columns: string[], rows: (number | string | null)[][] }>(url, { query, lazy: true })
+const { data, status, error } = await useFetch<{ incomplete?: boolean, columns: string[], rows: (number | string | null)[][] }>(url, { query, lazy: true })
 const columns = computed(() => data.value?.columns.map((header, index) => ({ accessorKey: 'c' + index, header })) || [])
 const formatter = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 })
 const rows = computed(() => data.value?.rows.map(row => Object.fromEntries(row.map((value, index) =>
@@ -21,7 +21,9 @@ const rows = computed(() => data.value?.rows.map(row => Object.fromEntries(row.m
     :description="error.statusMessage"
   />
   <div v-else-if="data" class="space-y-2">
+    <UAlert v-if="data.incomplete" color="warning" title="Some historical campaign detail is unavailable" />
     <UButton
+      v-if="!data.incomplete"
       :to="exportUrl"
       external
       label="Export detail CSV"
