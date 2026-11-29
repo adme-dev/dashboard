@@ -501,10 +501,10 @@ function formatGoogleCoverageMeta(cov: GoogleChannelDayCoverage | null, fallback
   if (!cov) return `${fallbackDays}/${expectedDays} stored delivery days`
   if (!cov.hasDailyBreakdown) return `${cov.observedDaysCount}/${cov.expectedDays} stored delivery days`
   if (cov.receiptedZeroDaysCount > 0) {
-    return `${cov.observedDaysCount} stored delivery + ${cov.receiptedZeroDaysCount} linked-account confirmed zero = ${cov.accountedDaysCount}/${cov.expectedDays} accounted (${cov.unexplainedMissingDaysCount} unexplained missing)`
+    return `${cov.observedDaysCount} stored delivery + ${cov.receiptedZeroDaysCount} linked-account confirmed zero = ${cov.accountedDaysCount}/${cov.expectedDays} accounted (${cov.unexplainedMissingDaysCount} without report coverage)`
   }
   if (cov.unexplainedMissingDaysCount > 0) {
-    return `${cov.observedDaysCount}/${cov.expectedDays} stored delivery days (${cov.unexplainedMissingDaysCount} unexplained missing)`
+    return `${cov.observedDaysCount}/${cov.expectedDays} stored delivery days (${cov.unexplainedMissingDaysCount} without report coverage)`
   }
   return `${cov.observedDaysCount}/${cov.expectedDays} stored delivery days`
 }
@@ -729,11 +729,11 @@ function formatChannelAvailabilityReason(
   const parts = [`${campaignCount} active campaign(s) in period`]
   if (cov?.hasDailyBreakdown) {
     if (cov.receiptedZeroDaysCount > 0 && cov.unexplainedMissingDaysCount === 0) {
-      parts.push('0 unexplained missing days (unobserved days covered by a linked Google Ads account zero-delivery receipt)')
+      parts.push('0 days without report coverage (unobserved days covered by a linked Google Ads account zero-delivery receipt)')
     } else if (cov.receiptedZeroDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} unexplained missing day(s) outside linked-account zero-delivery receipts`)
+      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without stored activity or a linked-account zero-delivery receipt`)
     } else if (cov.unexplainedMissingDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} unexplained missing day(s)`)
+      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without report coverage`)
     }
   }
   if (extraSuffix) parts.push(extraSuffix)
@@ -759,7 +759,7 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       included: pmaxHasData.value,
       statusLabel: pmaxHasData.value
         ? formatChannelAvailabilityStatus(pmaxCoverage.value, pmaxSelected.value!.observedDays, expectedDays)
-        : 'No activity in period',
+        : 'No report data',
       reason: errs.googlePmax || (pmaxHasData.value
         ? formatChannelAvailabilityReason(pmaxCoverage.value, pmaxCampaigns.value.totalCount)
         : 'No Performance Max campaign activity recorded in this period.'),
@@ -771,7 +771,7 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       included: searchHasData.value,
       statusLabel: searchHasData.value
         ? formatChannelAvailabilityStatus(searchCoverage.value, searchSelected.value!.observedDays, expectedDays)
-        : 'No activity in period',
+        : 'No report data',
       reason: errs.googleSearch || (searchHasData.value
         ? formatChannelAvailabilityReason(searchCoverage.value, searchCampaigns.value.totalCount, 'full Search Terms available via CSV')
         : 'No Google Search campaign activity recorded in this period.'),
@@ -781,7 +781,7 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       key: 'meta',
       label: 'Meta Ads',
       included: metaHasData.value,
-      statusLabel: metaHasData.value ? `Included (${metaSelected.value!.observedDays}/${expectedDays} days)` : 'No activity in period',
+      statusLabel: metaHasData.value ? `Included (${metaSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
       reason: errs.meta || (metaHasData.value ? `${metaCampaigns.value.totalCount} campaign(s) and attributed Meta leads.` : 'No Meta Ads campaign activity recorded in this period.'),
       completeCsvUrl: props.pack.csvLinks.metaCampaigns
     },
@@ -789,7 +789,7 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       key: 'ga4',
       label: 'Google Analytics 4 & Paid Search GA4',
       included: ga4Mapped.value,
-      statusLabel: ga4Mapped.value ? `Included (${props.pack.ga4All!.properties.length} property)` : 'Not connected',
+      statusLabel: ga4Mapped.value ? `Included (${props.pack.ga4All!.properties.length} property)` : errs.ga4All ? 'Unavailable' : 'Not connected',
       reason: errs.ga4All || (ga4Mapped.value ? (props.pack.ga4All?.liveMetricsNotice || 'Website traffic, period-unique users and Paid Search page views.') : 'No Google Analytics 4 property is linked for this dealership.'),
       completeCsvUrl: props.pack.csvLinks.paidSearchPages
     },
@@ -797,16 +797,16 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       key: 'gbp',
       label: 'Google Business Profile',
       included: gbpHasData.value,
-      statusLabel: gbpHasData.value ? `Included (${gbpSelected.value!.observedDays}/${expectedDays} days)` : 'Not available in period',
-      reason: errs.gbp || (gbpHasData.value ? `${props.pack.gbp?.locations.length ?? 0} location(s) reported.` : 'No Google Business Profile activity recorded in this period.'),
+      statusLabel: gbpHasData.value ? `Included (${gbpSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
+      reason: errs.gbp || (gbpHasData.value ? `${props.pack.gbp?.locations.length ?? 0} location(s) reported.` : props.pack.gbp?.locations.length ? 'The linked locations have no report data for this period.' : 'No Google Business Profile location is linked to this dealership.'),
       completeCsvUrl: props.pack.csvLinks.gbpLocations
     },
     {
       key: 'tiktok',
       label: 'TikTok Ads',
       included: tiktokHasData.value,
-      statusLabel: tiktokHasData.value ? `Included (${tiktokSelected.value!.observedDays}/${expectedDays} days)` : 'No activity in period',
-      reason: errs.tiktok || (tiktokHasData.value ? `${tiktokCampaigns.value.totalCount} campaign(s) reported.` : 'No TikTok Ads campaign activity recorded in this period.'),
+      statusLabel: tiktokHasData.value ? `Included (${tiktokSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
+      reason: errs.tiktok || (tiktokHasData.value ? `${tiktokCampaigns.value.totalCount} campaign(s) reported.` : props.pack.tiktok?.context.activeTikTokAccounts ? 'The linked TikTok accounts have no report data for this period.' : 'No active TikTok Ads account is linked to this dealership.'),
       completeCsvUrl: props.pack.csvLinks.tiktokCampaigns
     },
     {
@@ -985,10 +985,10 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
           <strong>Linked-account confirmed zero-delivery days (no stored Performance Max rows; covered by a linked Google Ads account receipt):</strong> {{ pmaxCoverage.receiptedZeroDaysCount }} day(s) ({{ pmaxCoverage.receiptedZeroRanges.join(', ') }}).
         </p>
         <p v-if="pmaxCoverage.hasDailyBreakdown && pmaxCoverage.unexplainedMissingRanges.length" class="print-footnote">
-          <strong>Unexplained missing days (no stored Performance Max rows and no linked-account zero-delivery receipt):</strong> {{ pmaxCoverage.unexplainedMissingDaysCount }} day(s) ({{ pmaxCoverage.unexplainedMissingRanges.join(', ') }}).
+          <strong>Days without report coverage (no stored Performance Max rows and no linked-account zero-delivery receipt):</strong> {{ pmaxCoverage.unexplainedMissingDaysCount }} day(s) ({{ pmaxCoverage.unexplainedMissingRanges.join(', ') }}).
         </p>
         <p v-else-if="pmaxCoverage.hasDailyBreakdown && pmaxCoverage.receiptedZeroRanges.length" class="print-footnote">
-          <strong>Unexplained missing days:</strong> 0 (every unobserved selected-period day falls within a linked Google Ads account zero-delivery receipt).
+          <strong>Days without report coverage:</strong> 0 (every unobserved selected-period day falls within a linked Google Ads account zero-delivery receipt).
         </p>
         <p v-else-if="!pmaxCoverage.hasDailyBreakdown && pmaxCoverage.unexplainedMissingDaysCount > 0" class="print-footnote">
           Daily breakdown rows were not included for this channel; {{ pmaxCoverage.unexplainedMissingDaysCount }} day(s) had no stored Performance Max rows.
@@ -1197,10 +1197,10 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
           <strong>Linked-account confirmed zero-delivery days (no stored Search rows; covered by a linked Google Ads account receipt):</strong> {{ searchCoverage.receiptedZeroDaysCount }} day(s) ({{ searchCoverage.receiptedZeroRanges.join(', ') }}).
         </p>
         <p v-if="searchCoverage.hasDailyBreakdown && searchCoverage.unexplainedMissingRanges.length" class="print-footnote">
-          <strong>Unexplained missing days (no stored Search rows and no linked-account zero-delivery receipt):</strong> {{ searchCoverage.unexplainedMissingDaysCount }} day(s) ({{ searchCoverage.unexplainedMissingRanges.join(', ') }}).
+          <strong>Days without report coverage (no stored Search rows and no linked-account zero-delivery receipt):</strong> {{ searchCoverage.unexplainedMissingDaysCount }} day(s) ({{ searchCoverage.unexplainedMissingRanges.join(', ') }}).
         </p>
         <p v-else-if="searchCoverage.hasDailyBreakdown && searchCoverage.receiptedZeroRanges.length" class="print-footnote">
-          <strong>Unexplained missing days:</strong> 0 (every unobserved selected-period day falls within a linked Google Ads account zero-delivery receipt).
+          <strong>Days without report coverage:</strong> 0 (every unobserved selected-period day falls within a linked Google Ads account zero-delivery receipt).
         </p>
         <p v-else-if="!searchCoverage.hasDailyBreakdown && searchCoverage.unexplainedMissingDaysCount > 0" class="print-footnote">
           Daily breakdown rows were not included for this channel; {{ searchCoverage.unexplainedMissingDaysCount }} day(s) had no stored Search rows.

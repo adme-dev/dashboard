@@ -601,13 +601,13 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(text).toContain('does not prove zero across every account for a multi-account dealer, and does not apply to the previous period')
 
     // Feb Search: 23 stored delivery + 5 linked-account confirmed zero = 28/28 accounted, 0 unexplained missing
-    expect(text).toContain('23 stored delivery + 5 linked-account confirmed zero = 28/28 accounted (0 unexplained missing)')
-    expect(text).toContain('Unexplained missing days: 0')
+    expect(text).toContain('23 stored delivery + 5 linked-account confirmed zero = 28/28 accounted (0 without report coverage)')
+    expect(text).toContain('Days without report coverage: 0')
 
     // Feb PMax: 11 stored delivery + 5 linked-account confirmed zero = 16/28 accounted, 12 unexplained missing (Feb 6..17)
-    expect(text).toContain('11 stored delivery + 5 linked-account confirmed zero = 16/28 accounted (12 unexplained missing)')
+    expect(text).toContain('11 stored delivery + 5 linked-account confirmed zero = 16/28 accounted (12 without report coverage)')
     expect(text).toContain('Linked-account confirmed zero-delivery days (no stored Performance Max rows; covered by a linked Google Ads account receipt): 5 day(s) (2026-02-01 – 2026-02-05)')
-    expect(text).toContain('Unexplained missing days (no stored Performance Max rows and no linked-account zero-delivery receipt): 12 day(s) (2026-02-06 – 2026-02-17)')
+    expect(text).toContain('Days without report coverage (no stored Performance Max rows and no linked-account zero-delivery receipt): 12 day(s) (2026-02-06 – 2026-02-17)')
 
     // Spend rounding disclosure
     expect(text).toContain('Spend (daily sum)')
