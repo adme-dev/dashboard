@@ -48,13 +48,13 @@ export function computeMetrics(
   impressions: number,
   clicks: number,
   conversions: number,
-  revenue: number
+  revenue: number | null
 ): ComputedMetrics {
   return {
     cpc: clicks > 0 ? spend / clicks : null,
     cpm: impressions > 0 ? (spend / impressions) * 1000 : null,
     ctr: impressions > 0 ? (clicks / impressions) * 100 : null,
-    roas: spend > 0 && revenue > 0 ? revenue / spend : null,
+    roas: spend > 0 && revenue != null && revenue > 0 ? revenue / spend : null,
     costPerConversion: conversions > 0 ? spend / conversions : null,
     conversionRate: clicks > 0 ? (conversions / clicks) * 100 : null
   }

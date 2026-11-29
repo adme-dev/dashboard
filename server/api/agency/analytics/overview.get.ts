@@ -5,6 +5,7 @@
  * Query params: startDate, endDate, clientId?, platform? (comma-separated)
  */
 import { queryRows } from '~~/server/utils/db'
+import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 import { requireAuth } from '~~/server/utils/auth'
 import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, dailySpendWindow } from '~~/server/utils/analyticsMetrics'
 import { previousWindow } from '~~/server/utils/ga4Funnel'
@@ -50,7 +51,7 @@ export default defineEventHandler(async (event) => {
   // Previous period: equal-length window ending the day before startDate (day-accurate).
   const { prevStart, prevEnd } = previousWindow(startDate, endDate)
 
-  const cacheKey = analyticsCacheKey('overview', { clientId, startDate, endDate, platforms: platforms?.join(',') })
+  const cacheKey = analyticsCacheKey('overview-daily-v2', { clientId, startDate, endDate, platforms: platforms?.join(',') })
 
   try {
     return await cachedAnalytics(event, cacheKey, { endDate }, async () => {
@@ -167,13 +168,15 @@ export default defineEventHandler(async (event) => {
       FROM cam
     `, prevParams)
 
+      const timezone = clientId ? await resolveClientTimezone(clientId) : 'UTC'
       const leadConditions = [
         'l.deleted_at IS NULL',
-        'l.submitted_at >= $1::date',
-        `l.submitted_at < ($2::date + INTERVAL '1 day')`
+        'l.is_test = FALSE',
+        'l.submitted_at >= ($1::timestamp AT TIME ZONE $3::text)',
+        `l.submitted_at < (($2::date + 1)::timestamp AT TIME ZONE $3::text)`
       ]
-      const leadParams: unknown[] = [startDate, endDate]
-      let leadIdx = 3
+      const leadParams: unknown[] = [startDate, endDate, timezone]
+      let leadIdx = 4
       if (clientId) {
         leadConditions.push(`l.client_id = $${leadIdx}`)
         leadParams.push(clientId)
@@ -196,11 +199,12 @@ export default defineEventHandler(async (event) => {
 
       const prevLeadConditions = [
         'l.deleted_at IS NULL',
-        'l.submitted_at >= $1::date',
-        `l.submitted_at < ($2::date + INTERVAL '1 day')`
+        'l.is_test = FALSE',
+        'l.submitted_at >= ($1::timestamp AT TIME ZONE $3::text)',
+        `l.submitted_at < (($2::date + 1)::timestamp AT TIME ZONE $3::text)`
       ]
-      const prevLeadParams: unknown[] = [prevStart, prevEnd]
-      let prevLeadIdx = 3
+      const prevLeadParams: unknown[] = [prevStart, prevEnd, timezone]
+      let prevLeadIdx = 4
       if (clientId) {
         prevLeadConditions.push(`l.client_id = $${prevLeadIdx}`)
         prevLeadParams.push(clientId)
@@ -238,7 +242,7 @@ export default defineEventHandler(async (event) => {
         const impressions = toNum(r.impressions)
         const clicks = toNum(r.clicks)
         const conversions = toNum(r.conversions)
-        const revenue = toNum(r.revenue)
+        const revenue = toNum(r.revenue) || null
         const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
         return {
           platform: r.platform,
@@ -263,7 +267,7 @@ export default defineEventHandler(async (event) => {
         const impressions = toNum(r.impressions)
         const clicks = toNum(r.clicks)
         const conversions = toNum(r.conversions)
-        const revenue = toNum(r.revenue)
+        const revenue = toNum(r.revenue) || null
         const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
         return {
           clientId: r.client_id,
@@ -284,27 +288,27 @@ export default defineEventHandler(async (event) => {
       const pImpressions = toNum(prev.impressions)
       const pClicks = toNum(prev.clicks)
       const pConversions = toNum(prev.conversions)
-      const pRevenue = toNum(prev.revenue)
+      const pRevenue = toNum(prev.revenue) || null
       const prevMetrics = computeMetrics(pSpend, pImpressions, pClicks, pConversions, pRevenue)
       const leadTotals = leadRows[0] || {}
       const previousLeadTotals = prevLeadRows[0] || {}
 
       return {
         totals: {
-          spend: totalSpend,
+          spend: byPlatformRows.length ? totalSpend : null,
           budget: totalBudget,
           rollingCount: totalRollingCount,
-          impressions: totalImpressions,
-          clicks: totalClicks,
-          conversions: totalConversions,
-          revenue: totalRevenue,
+          impressions: byPlatformRows.length ? totalImpressions : null,
+          clicks: byPlatformRows.length ? totalClicks : null,
+          conversions: byPlatformRows.length ? totalConversions : null,
+          revenue: totalRevenue || null,
           leads: Number(leadTotals.lead_count || 0),
           leadNew: Number(leadTotals.lead_new_count || 0),
           leadContacted: Number(leadTotals.lead_contacted_count || 0),
           leadQualified: Number(leadTotals.lead_qualified_count || 0),
           leadWon: Number(leadTotals.lead_won_count || 0),
           leadLost: Number(leadTotals.lead_lost_count || 0),
-          costPerLead: Number(leadTotals.lead_count || 0) > 0
+          costPerLead: byPlatformRows.length && Number(leadTotals.lead_count || 0) > 0
             ? totalSpend / Number(leadTotals.lead_count || 0)
             : null,
           avgResponseMinutes: leadTotals.avg_response_minutes == null
@@ -315,11 +319,11 @@ export default defineEventHandler(async (event) => {
         byPlatform,
         byClient,
         previousPeriod: {
-          spend: pSpend,
+          spend: prev.spend != null ? pSpend : null,
           budget: pBudget,
-          impressions: pImpressions,
-          clicks: pClicks,
-          conversions: pConversions,
+          impressions: prev.spend != null ? pImpressions : null,
+          clicks: prev.spend != null ? pClicks : null,
+          conversions: prev.spend != null ? pConversions : null,
           revenue: pRevenue,
           leads: Number(previousLeadTotals.lead_count || 0),
           leadNew: Number(previousLeadTotals.lead_new_count || 0),
@@ -327,7 +331,7 @@ export default defineEventHandler(async (event) => {
           leadQualified: Number(previousLeadTotals.lead_qualified_count || 0),
           leadWon: Number(previousLeadTotals.lead_won_count || 0),
           leadLost: Number(previousLeadTotals.lead_lost_count || 0),
-          costPerLead: Number(previousLeadTotals.lead_count || 0) > 0
+          costPerLead: prev.spend != null && Number(previousLeadTotals.lead_count || 0) > 0
             ? pSpend / Number(previousLeadTotals.lead_count || 0)
             : null,
           ...prevMetrics

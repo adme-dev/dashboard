@@ -2809,11 +2809,11 @@ export interface PortalAnalyticsPrintFilters {
 }
 
 export interface PortalAnalyticsTotals {
-  spend: number
-  impressions: number
-  clicks: number
-  conversions: number
-  revenue: number
+  spend: number | null
+  impressions: number | null
+  clicks: number | null
+  conversions: number | null
+  revenue: number | null
   cpc: number | null
   cpm: number | null
   ctr: number | null
@@ -2841,13 +2841,14 @@ export interface PortalAnalyticsPlatformRow extends PortalAnalyticsTotals {
 }
 
 export interface PortalAnalyticsOverview {
+  coverageNotes?: string[]
   totals: PortalAnalyticsTotals
   previousPeriod: PortalAnalyticsTotals
   byPlatform: PortalAnalyticsPlatformRow[]
 }
 
 export interface PortalAnalyticsTrendResponse {
-  dataPoints: Array<{ date: string, value: number, byPlatform: Record<string, number> }>
+  dataPoints: Array<{ date: string, value: number | null, byPlatform: Record<string, number | null> }>
   resolution?: 'day' | 'week' | 'month'
 }
 

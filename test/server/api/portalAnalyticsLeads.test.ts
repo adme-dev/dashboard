@@ -33,16 +33,16 @@ vi.mock('~~/server/utils/db', () => ({
 }))
 
 const { default: campaignsHandler } = await import(
-  '../../../../server/api/portal/analytics/campaigns.get'
+  '../../../server/api/portal/analytics/campaigns.get'
 )
 const { default: overviewHandler } = await import(
-  '../../../../server/api/portal/analytics/overview.get'
+  '../../../server/api/portal/analytics/overview.get'
 )
 const { default: trendsHandler } = await import(
-  '../../../../server/api/portal/analytics/trends.get'
+  '../../../server/api/portal/analytics/trends.get'
 )
 const { default: exportHandler } = await import(
-  '../../../../server/api/portal/analytics/export.get'
+  '../../../server/api/portal/analytics/export.get'
 )
 
 const authUser = {
@@ -238,6 +238,19 @@ describe('portal analytics lead metrics', () => {
     const leadSql = String(mockQueryRows.mock.calls[1]?.[0])
     expect(leadSql).toContain('COUNT(*)::int as leads')
     expect(leadSql).toContain('d.destination_type = \'portal\'')
+  })
+
+  it('uses exact cross-month bounds and preserves unavailable spend', async () => {
+    const query = { startDate: '2026-10-29', endDate: '2026-11-27' }
+    const report = await overviewHandler({ query })
+    expect(mockQueryRows.mock.calls[0][1]).toEqual([query.startDate, query.endDate, authUser.clientId])
+    expect(mockQueryRows.mock.calls[1][1]).toEqual(['2026-09-29', '2026-10-28', authUser.clientId])
+    expect(mockQueryRows.mock.calls[0][0]).toContain('ds.spend_date BETWEEN $1 AND $2')
+    expect(report.totals).toMatchObject({ spend: null, revenue: null, roas: null })
+    const trends = await trendsHandler({ query })
+    expect(trends.resolution).toBe('day')
+    expect(trends.dataPoints).toHaveLength(30)
+    expect(trends.dataPoints.every(point => point.value === null)).toBe(true)
   })
 
   it('exports portal campaign analytics with lead metrics', async () => {

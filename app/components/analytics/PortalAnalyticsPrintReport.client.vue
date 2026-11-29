@@ -17,7 +17,7 @@ function fmtCurrency(value: number | null | undefined): string {
 }
 
 function fmtCompact(value: number | null | undefined): string {
-  return compact.format(value || 0)
+  return value == null ? '—' : compact.format(value)
 }
 
 function fmtPercent(value: number | null | undefined, fraction = false): string {
@@ -52,7 +52,7 @@ const kpis = computed(() => [
   { label: 'CTR', value: fmtPercent(totals.value.ctr), change: pctChange(totals.value.ctr, previous.value.ctr) },
   { label: 'CPC', value: fmtCurrency(totals.value.cpc), change: pctChange(totals.value.cpc, previous.value.cpc), invert: true },
   { label: 'Cost / lead', value: fmtCurrency(totals.value.costPerLead), change: pctChange(totals.value.costPerLead, previous.value.costPerLead), invert: true },
-  { label: 'Conversions', value: fmtCompact(totals.value.conversions), change: pctChange(totals.value.conversions, previous.value.conversions) }
+  { label: 'Ad-platform conversions', value: fmtCompact(totals.value.conversions), change: pctChange(totals.value.conversions, previous.value.conversions) }
 ])
 
 const trendPath = computed(() => linePath(props.report.trend.dataPoints.map(point => point.value), 760, 165))
@@ -62,14 +62,15 @@ const visitorPath = computed(() => linePath(
   130
 ))
 
-function linePath(values: number[], width: number, height: number): string {
+function linePath(values: Array<number | null>, width: number, height: number): string {
   if (!values.length) return ''
-  const max = Math.max(...values, 1)
+  const max = Math.max(...values.filter((value): value is number => value != null), 1)
   const step = values.length > 1 ? width / (values.length - 1) : 0
   return values.map((value, index) => {
+    if (value == null) return ''
     const x = values.length > 1 ? index * step : width / 2
     const y = height - (value / max) * (height - 10)
-    return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
+    return `${index === 0 || values[index - 1] == null ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
 }
 
@@ -129,6 +130,9 @@ const platformMaxSpend = computed(() => Math.max(...props.report.overview.byPlat
         <p>{{ report.filters.platforms.length ? report.filters.platforms.map(titleCase).join(', ') : 'All connected platforms' }}<span v-if="report.filters.runningOnly"> · Running campaigns only</span></p>
       </div>
 
+      <p v-if="report.overview.coverageNotes?.length">
+        {{ report.overview.coverageNotes.join(' ') }}
+      </p>
       <div class="print-kpi-grid">
         <div v-for="kpi in kpis" :key="kpi.label" class="print-card print-kpi">
           <span>{{ kpi.label }}</span>

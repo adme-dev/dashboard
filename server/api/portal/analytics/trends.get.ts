@@ -6,7 +6,8 @@
  */
 import { queryOne, queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { computeMetrics, toNum, buildClientCondition, toDateOnly } from '~~/server/utils/analyticsMetrics'
+import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
+import { dailySpendWindow, computeMetrics, toNum, buildClientCondition, toDateOnly } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_VISIBLE_LEADS_EXISTS,
   leadDateBucketSql,
@@ -29,8 +30,8 @@ function normalizePlatform(raw: string): string {
 function normalizePlatformList(values: string[] | null): string[] | null {
   if (!values || values.length === 0) return null
   const normalized = values
-    .map((value) => normalizePlatform(value))
-    .map((value) => value.trim())
+    .map(value => normalizePlatform(value))
+    .map(value => value.trim())
     .filter(Boolean)
   return normalized.length > 0 ? normalized : null
 }
@@ -38,6 +39,7 @@ function normalizePlatformList(values: string[] | null): string[] | null {
 type TrendResolution = 'day' | 'week' | 'month'
 
 interface TrendRaw {
+  hasSpend: boolean
   spend: number
   impressions: number
   clicks: number
@@ -84,7 +86,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const platforms = normalizePlatformList(
-    q.platform ? String(q.platform).split(',').map((p) => p.trim()).filter(Boolean) : null
+    q.platform ? String(q.platform).split(',').map(p => p.trim()).filter(Boolean) : null
   )
   const explicitPlatforms = platforms && platforms.length > 0
   let effectivePlatforms = explicitPlatforms ? [...platforms] : null
@@ -93,12 +95,12 @@ export default defineEventHandler(async (event) => {
       SELECT EXISTS (
         SELECT 1
         FROM media_spend ms
+        JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ms.platform = 'meta'
-          AND ms.period >= $1
-          AND ms.period <= $2
+          AND ${dailySpendWindow(1, 2)}
           AND ${buildClientCondition(3)}
       ) AS "hasMetaCampaigns"
-    `, [startDate.slice(0, 7), endDate.slice(0, 7), clientId])
+    `, [startDate, endDate, clientId])
 
     effectivePlatforms = ['google_ads']
     if (hasMetaCampaigns?.hasMetaCampaigns) {
@@ -106,175 +108,72 @@ export default defineEventHandler(async (event) => {
     }
   }
   if (runningOnly && effectivePlatforms && effectivePlatforms.length > 0) {
-    const normalized = effectivePlatforms.map((p) => p.trim()).filter(Boolean)
+    const normalized = effectivePlatforms.map(p => p.trim()).filter(Boolean)
     if (normalized.length > 0) {
       effectivePlatforms.splice(0, effectivePlatforms.length, ...normalized)
     }
   }
 
   const leadPlatforms = effectivePlatforms
-    ?.map((p) => (p === 'google_ads' ? 'google' : p === 'meta' ? 'meta' : null))
+    ?.map(p => (p === 'google_ads' ? 'google' : p === 'meta' ? 'meta' : null))
     .filter((p): boolean => Boolean(p))
-    .map((p) => p as string)
+    .map(p => p as string)
 
   try {
-    let rows: TrendRow[] = []
-    let usedMonthlyFallback = false
-
-    const monthWhere: string[] = ['ms.period >= $1', 'ms.period <= $2', buildClientCondition(3)]
-    const monthParams: unknown[] = [startDate.slice(0, 7), endDate.slice(0, 7), clientId]
-    let monthIdx = 4
+    const conditions: string[] = ['ds.spend_date >= $1', 'ds.spend_date <= $2', buildClientCondition(3)]
+    const params: unknown[] = [startDate, endDate, clientId]
+    let idx = 4
     if (effectivePlatforms && effectivePlatforms.length > 0) {
-      monthWhere.push(`ms.platform = ANY($${monthIdx})`)
-      monthParams.push(effectivePlatforms)
-      monthIdx++
+      conditions.push(`ms.platform = ANY($${idx})`)
+      params.push(effectivePlatforms)
+      idx++
     }
     if (runningOnly && effectivePlatforms && effectivePlatforms.length > 0) {
-      monthParams.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map((s) => s.toUpperCase()))
-      monthWhere.push(`(
+      params.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map(s => s.toUpperCase()))
+      conditions.push(`(
         (ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
         AND (
           ms.campaign_status IS NULL
-          OR UPPER(ms.campaign_status) = ANY($${monthIdx}::text[])
+          OR UPPER(ms.campaign_status) = ANY($${idx}::text[])
         )
       )`)
-      monthIdx++
+      idx++
     }
+    const dateExpr = groupBy === 'week' ? `DATE_TRUNC('week', ds.spend_date)::date` : groupBy === 'month' ? `DATE_TRUNC('month', ds.spend_date)::date` : `ds.spend_date`
 
-    const missingDailyData = groupBy === 'day' || groupBy === 'week'
-
-    if (missingDailyData) {
-      const conditions: string[] = ['ds.spend_date >= $1', 'ds.spend_date <= $2', buildClientCondition(3)]
-      const params: unknown[] = [startDate, endDate, clientId]
-      let idx = 4
-      if (effectivePlatforms && effectivePlatforms.length > 0) {
-        conditions.push(`ms.platform = ANY($${idx})`)
-        params.push(effectivePlatforms)
-        idx++
-      }
-      if (runningOnly && effectivePlatforms && effectivePlatforms.length > 0) {
-        params.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map((s) => s.toUpperCase()))
-        conditions.push(`(
-          (ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
-          AND (
-            ms.campaign_status IS NULL
-            OR UPPER(ms.campaign_status) = ANY($${idx}::text[])
-          )
-        )`)
-        idx++
-      }
-      const dateExpr = groupBy === 'week' ? `DATE_TRUNC('week', ds.spend_date)::date` : `ds.spend_date`
-
-      rows = await queryRows(`
-        SELECT
-          ${dateExpr} as date,
-          ms.platform,
-          SUM(ds.spend) as spend,
-          SUM(ds.impressions) as impressions,
-          SUM(ds.clicks) as clicks,
-          SUM(ds.conversions) as conversions,
-          0 as revenue
-        FROM daily_spend ds
-        JOIN media_spend ms ON ds.media_spend_id = ms.id
-        WHERE ${conditions.join(' AND ')}
-        GROUP BY ${dateExpr}, ms.platform
-        ORDER BY date
-        `, params)
-      const hasPositiveSpend = metric === 'spend'
-        ? rows.some((r) => toNum(r.spend) > 0)
-        : true
-
-      if (rows.length === 0 || !hasPositiveSpend) {
-        const fallbackMonthRows = await queryRows<{
-          date: string
-          platform: string
-          spend: string
-          impressions: string
-          clicks: string
-          conversions: string
-          revenue: string
-        }>(`
-          SELECT
-            TO_DATE(ms.period || '-01', 'YYYY-MM-DD') as date,
-            ms.platform,
-            COALESCE(SUM(ms.actual_spend), 0) as spend,
-            COALESCE(SUM(ms.impressions), 0) as impressions,
-            COALESCE(SUM(ms.clicks), 0) as clicks,
-            COALESCE(SUM(ms.conversions), 0) as conversions,
-            COALESCE(SUM(ms.revenue), 0) as revenue
-          FROM media_spend ms
-          WHERE ${monthWhere.join(' AND ')}
-          GROUP BY ms.period, ms.platform
-          ORDER BY ms.period
-        `, monthParams)
-
-        usedMonthlyFallback = true
-        rows = fallbackMonthRows.map((row) => ({
-          date: row.date,
-          platform: row.platform,
-          spend: row.spend,
-          impressions: row.impressions,
-          clicks: row.clicks,
-          conversions: row.conversions,
-          revenue: row.revenue
-        }))
-      }
-    } else {
-      const conditions: string[] = ['ms.period >= $1', 'ms.period <= $2', buildClientCondition(3)]
-      const params: unknown[] = [startDate.slice(0, 7), endDate.slice(0, 7), clientId]
-      let idx = 4
-      if (effectivePlatforms && effectivePlatforms.length > 0) {
-        conditions.push(`ms.platform = ANY($${idx})`)
-        params.push(effectivePlatforms)
-        idx++
-      }
-      if (runningOnly && effectivePlatforms && effectivePlatforms.length > 0) {
-        params.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map((s) => s.toUpperCase()))
-        conditions.push(`(
-          (ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
-          AND (
-            ms.campaign_status IS NULL
-            OR UPPER(ms.campaign_status) = ANY($${idx}::text[])
-          )
-        )`)
-        idx++
-      }
-
-      rows = await queryRows(`
-        SELECT
-          ms.period as date,
-          ms.platform,
-          SUM(ms.actual_spend) as spend,
-          SUM(ms.impressions) as impressions,
-          SUM(ms.clicks) as clicks,
-          SUM(ms.conversions) as conversions,
-          0 as revenue
-        FROM media_spend ms
-        WHERE ${conditions.join(' AND ')}
-        GROUP BY ms.period, ms.platform
-        ORDER BY ms.period
+    const rows = await queryRows<TrendRow>(`
+      SELECT
+        ${dateExpr} as date,
+        ms.platform,
+        SUM(ds.spend) as spend,
+        SUM(ds.impressions) as impressions,
+        SUM(ds.clicks) as clicks,
+        SUM(ds.conversions) as conversions,
+        NULLIF(SUM(ds.revenue), 0) as revenue
+      FROM daily_spend ds
+      JOIN media_spend ms ON ds.media_spend_id = ms.id
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY ${dateExpr}, ms.platform
+      ORDER BY date
       `, params)
-    }
-
-    const trendGroupBy: TrendResolution = usedMonthlyFallback && (groupBy === 'day' || groupBy === 'week')
-      ? 'month'
-      : (groupBy as TrendResolution)
+    const trendGroupBy = groupBy as TrendResolution
+    const timezone = await resolveClientTimezone(clientId)
     const leadConditions = [
       'l.client_id = $1',
       'l.deleted_at IS NULL',
-      'l.submitted_at >= $2::date',
-      `l.submitted_at < ($3::date + INTERVAL '1 day')`,
+      'l.submitted_at >= ($2::timestamp AT TIME ZONE $4::text)',
+      `l.submitted_at < (($3::date + 1)::timestamp AT TIME ZONE $4::text)`,
       PORTAL_VISIBLE_LEADS_EXISTS
     ]
-    const leadParams: unknown[] = [clientId, startDate, endDate]
+    const leadParams: unknown[] = [clientId, startDate, endDate, timezone]
     if (leadPlatforms && leadPlatforms.length > 0) {
-      leadConditions.push('l.source = ANY($4)')
+      leadConditions.push('l.source = ANY($5)')
       leadParams.push(leadPlatforms)
     } else if (platforms && platforms.length > 0) {
-      leadConditions.push(`${leadPlatformForSourceSql('l')} = ANY($4)`)
+      leadConditions.push(`${leadPlatformForSourceSql('l')} = ANY($5)`)
       leadParams.push(platforms)
     }
-    const leadDateExpr = leadDateBucketSql(trendGroupBy)
+    const leadDateExpr = leadDateBucketSql(trendGroupBy, '(l.submitted_at AT TIME ZONE $4::text)')
     const leadRows = await queryRows<Record<string, unknown>>(`
       SELECT
         ${leadDateExpr} as date,
@@ -295,7 +194,7 @@ export default defineEventHandler(async (event) => {
       const platform = String(r.platform)
       if (!dateMap.has(dateKey)) dateMap.set(dateKey, new Map())
       dateMap.get(dateKey)!.set(platform, {
-        spend: toNum(r.spend), impressions: toNum(r.impressions), clicks: toNum(r.clicks),
+        hasSpend: true, spend: toNum(r.spend), impressions: toNum(r.impressions), clicks: toNum(r.clicks),
         conversions: toNum(r.conversions), revenue: toNum(r.revenue), leads: 0
       })
     }
@@ -307,6 +206,7 @@ export default defineEventHandler(async (event) => {
       if (!dateMap.has(dateKey)) dateMap.set(dateKey, new Map())
       const platformMap = dateMap.get(dateKey)!
       const current = platformMap.get(platform) ?? {
+        hasSpend: false,
         spend: 0,
         impressions: 0,
         clicks: 0,
@@ -324,7 +224,7 @@ export default defineEventHandler(async (event) => {
 
     let dataPoints = orderedEntries.map(([date, platMap]) => {
       let ts = 0, ti = 0, tc = 0, tco = 0, tr = 0, tl = 0
-      const byPlatform: Record<string, number> = {}
+      const byPlatform: Record<string, number | null> = {}
 
       for (const [platform, raw] of platMap) {
         ts += raw.spend
@@ -339,6 +239,7 @@ export default defineEventHandler(async (event) => {
       return {
         date,
         value: getMetricValue(metric, {
+          hasSpend: Array.from(platMap.values()).some(row => row.hasSpend),
           spend: ts,
           impressions: ti,
           clicks: tc,
@@ -352,18 +253,18 @@ export default defineEventHandler(async (event) => {
 
     if (trendGroupBy === 'month') {
       const monthSeries = generateMonthSeries(startDate.slice(0, 7), endDate.slice(0, 7))
-      const byDate = new Map(dataPoints.map((dp) => [dp.date, dp]))
-      dataPoints = monthSeries.map((date) => byDate.get(date) ?? {
+      const byDate = new Map(dataPoints.map(dp => [dp.date, dp]))
+      dataPoints = monthSeries.map(date => byDate.get(date) ?? {
         date,
-        value: 0,
+        value: metric === 'leads' ? 0 : null,
         byPlatform: {}
       })
-    } else if (groupBy === 'day' && !usedMonthlyFallback) {
+    } else if (groupBy === 'day') {
       const daySeries = generateDateSeries(startDate, endDate)
-      const byDate = new Map(dataPoints.map((dp) => [dp.date, dp]))
-      dataPoints = daySeries.map((date) => byDate.get(date) ?? {
+      const byDate = new Map(dataPoints.map(dp => [dp.date, dp]))
+      dataPoints = daySeries.map(date => byDate.get(date) ?? {
         date,
-        value: 0,
+        value: metric === 'leads' ? 0 : null,
         byPlatform: {}
       })
     }
@@ -379,17 +280,18 @@ export default defineEventHandler(async (event) => {
   }
 })
 
-function getMetricValue(metric: string, raw: TrendRaw): number {
+function getMetricValue(metric: string, raw: TrendRaw): number | null {
+  if (!raw.hasSpend && metric !== 'leads') return null
   if (metric === 'spend') return raw.spend
   if (metric === 'impressions') return raw.impressions
   if (metric === 'clicks') return raw.clicks
   if (metric === 'leads') return raw.leads
-  if (metric === 'costPerLead') return raw.leads > 0 ? raw.spend / raw.leads : 0
+  if (metric === 'costPerLead') return raw.leads > 0 ? raw.spend / raw.leads : null
   const m = computeMetrics(raw.spend, raw.impressions, raw.clicks, raw.conversions, raw.revenue)
-  if (metric === 'cpc') return m.cpc ?? 0
-  if (metric === 'cpm') return m.cpm ?? 0
-  if (metric === 'ctr') return m.ctr ?? 0
-  if (metric === 'roas') return m.roas ?? 0
+  if (metric === 'cpc') return m.cpc
+  if (metric === 'cpm') return m.cpm
+  if (metric === 'ctr') return m.ctr
+  if (metric === 'roas') return m.roas
   return 0
 }
 
@@ -432,8 +334,8 @@ function addDays(d: Date, n: number): Date {
 
 function generateDateSeries(start: string, end: string): string[] {
   const out: string[] = []
-  const startDate = new Date(start)
-  const endDate = new Date(end)
+  const startDate = new Date(`${start}T00:00:00`)
+  const endDate = new Date(`${end}T00:00:00`)
   for (let current = new Date(startDate); current <= endDate; current = addDays(current, 1)) {
     out.push(toIsoDate(current))
   }

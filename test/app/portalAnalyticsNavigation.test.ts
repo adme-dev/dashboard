@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const portalLayout = readFileSync('app/layouts/portal.vue', 'utf8')
-const trendsRoute = readFileSync('server/api/portal/analytics/trends.get.ts', 'utf8')
 const websitePage = readFileSync('app/pages/portal/analytics/website.vue', 'utf8')
 const platformPage = readFileSync('app/pages/portal/analytics/[platform].vue', 'utf8')
 
@@ -28,12 +27,5 @@ describe('portal analytics navigation', () => {
   it('keeps website tracking and funnel reporting off paid-platform routes', () => {
     expect(platformPage).not.toContain('<PortalFunnelChart')
     expect(platformPage).not.toContain('<PortalTrackingAnalyticsSection')
-  })
-})
-
-describe('portal analytics trend fallback', () => {
-  it('converts the text month period to a PostgreSQL date', () => {
-    expect(trendsRoute).toContain("TO_DATE(ms.period || '-01', 'YYYY-MM-DD') as date")
-    expect(trendsRoute).not.toContain("to_char(ms.period || '-01'")
   })
 })

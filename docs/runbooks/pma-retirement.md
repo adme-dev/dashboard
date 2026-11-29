@@ -1,0 +1,53 @@
+# Retiring Power My Analytics
+
+## Pilot and ownership
+
+Use Knox GWM Haval for the first reconciliation. Staff and clients should be able to reproduce a reviewed reporting period from XeroFlow. Inventory each active Data Studio report with Garrix, including the dealer, report owner, pages, connector on each chart, filters, currency, account timezone, conversion definitions and date comparisons. A report link establishes its layout. The chart's data-source configuration establishes whether it depends on PMA.
+
+The Kevin Dennis Volkswagen template inspected on 29 November has dedicated Performance Max, Search, ad group, auction insights, GA4, paid-search GA4, benchmarks and conversion-definition pages. Its October Performance Max page displayed “No data”. Use this layout for coverage discovery. Obtain the Knox report separately.
+
+## Field and source acceptance
+
+| Source | Evidence required for each dealer |
+| --- | --- |
+| Meta | Account, campaign, ad set, ad, placement and day. Compare spend, impressions, period-unique reach, frequency, link clicks, CTR, CPC, CPM, landing-page views, three-second views and ThruPlay. Reconcile provider leads by action and attribution window, separately from eligible CRM leads. Establish the historical conversion resync date and coverage. |
+| Google Ads | Account, campaign, ad group, keyword, search term, device, network and day. Reconcile spend, impressions, clicks, CTR, CPC, conversions by action, conversion rate, CPA, calls and impression share. Preserve fractional conversions. Check auction insights if the dealer uses that page. |
+| GA4 | Verify the production domain and property mapping. Reconcile total and new users, sessions, engaged sessions, engagement rate and the dealer's enquiry, finance, phone and form events. Check source/medium, campaign, landing page, device and day. Obtain period-unique users directly from a compatible aggregate. |
+| Google Business Profile | Verify each location. Check Search/Maps impressions by device, website clicks, calls, directions, availability of messages, and monthly search terms against the provider. Record unsupported and suppressed metrics separately. |
+| TikTok | Verify advertiser mapping. Check account, campaign, ad group, ad and day for spend, impressions, reach, clicks, CTR, CPC, CPM, 2s/6s/completed views and SubmitForm/Contact actions and CPA. |
+| First-party and CRM | Select the dealer's authoritative journey source. Scope any DriveAgent summary to one dealer, record coverage and keep server delivery, browser intent, provider attribution, and accepted non-test CRM enquiries distinct. Record portal visibility rules alongside CRM totals. |
+
+## Reproduce a period
+
+Use the same account set, AUD amounts and time zone as the reference. The command below reads the configured database inside a repeatable-read, read-only transaction and rolls back. Its JSON contains client aggregates. Keep real references and results in the agency's private evidence location.
+
+```sh
+node --env-file=.env --import tsx scripts/reporting/check-pma-period.ts CLIENT_UUID YYYY-MM-DD YYYY-MM-DD
+```
+
+Optionally append a reference JSON filename. Transcribe spend, clicks and impressions from the matching PMA-backed report or its export, and obtain the eligible lead count independently from the CRM for the same visibility rules. Preserve the source export, its retrieval date and filters. The following illustrates the format using fictional data.
+
+```json
+{
+  "clientId": "00000000-0000-4000-8000-000000000001",
+  "startDate": "2026-10-01",
+  "endDate": "2026-10-31",
+  "currency": "AUD",
+  "timezone": "Australia/Melbourne",
+  "eligibleCrmLeads": 10,
+  "platforms": {
+    "google_ads": { "spend": 100, "clicks": 50, "impressions": 1000 },
+    "meta": { "spend": 200, "clicks": 80, "impressions": 2000 }
+  }
+}
+```
+
+The comparison checks each platform at a 2% tolerance against the reference and expects the exact eligible CRM count. A missing reference is reported explicitly. Missing dates require investigation, including possible confirmed zero-delivery days. A date containing one row proves only that some data arrived. Verify account and campaign completeness separately. Historical daily revenue defaults to zero, so the portal treats an all-zero revenue aggregate as unavailable until measurement coverage is established.
+
+## Migration and sign-off
+
+1. Capture a closed month and a partial week. Verify totals across the signed-in staff view, client portal, CSV and print report. Verify source access for a second client using that client's own session.
+2. For every used metric, record its system of record, denominator, attribution window and whether it can be summed across days. Require dealer, group, account, platform, date, data-as-of and availability in shared reporting views. Use a dealer-scoped read-only connection for retained Data Studio reports. Confirm query isolation independently of report filters. Prefer the existing PostgreSQL data for the pilot. Evaluate a warehouse only if measured performance or deployment requirements justify it.
+3. Measure previous-day completeness by 06:00 AEST. Prove the trailing seven-day daily and 28-day weekly restatement runs, 13 months of attainable history, retention of inactive and deleted campaigns, and a 12-month signed-in report load under 10 seconds. Document provider history limits and uncovered periods per source.
+4. Have Clara and Gareth review one immutable monthly report version, its provenance, visible gaps, figures and commentary. Retain approval history and publish the same approved figures to the portal and PDF. Current print-on-demand output alone does not establish this workflow.
+5. Switch each template or client portal individually once required sources pass. Keep the old report available during a full parallel month. Check GBP and TikTok for every dependent report. Kellie confirms renewal and notice dates. Cancel only after the parallel month, client acceptance and a complete dependency inventory.

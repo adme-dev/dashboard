@@ -55,6 +55,7 @@ function validDateString(value: unknown, fallback: string) {
 }
 
 interface AnalyticsOverview {
+  coverageNotes?: string[]
   totals: AnalyticsTotals
 }
 
@@ -64,11 +65,11 @@ interface TrendResponse {
 }
 
 interface AnalyticsTotals {
-  spend: number
-  impressions: number
-  clicks: number
-  conversions: number
-  revenue: number
+  spend: number | null
+  impressions: number | null
+  clicks: number | null
+  conversions: number | null
+  revenue: number | null
   cpc: number | null
   cpm: number | null
   ctr: number | null
@@ -81,8 +82,8 @@ interface AnalyticsTotals {
 
 interface AnalyticsTrendPoint {
   date: string
-  value: number
-  byPlatform: Record<string, number>
+  value: number | null
+  byPlatform: Record<string, number | null>
 }
 const startDate = ref(validDateString(queryString(route.query.startDate), formatDateISO(thirtyDaysAgo)))
 const endDate = ref(validDateString(queryString(route.query.endDate), formatDateISO(now)))
@@ -293,6 +294,14 @@ await Promise.all([refreshOverview(), refreshTrend()])
         @click="exportPdf"
       />
     </div>
+
+    <UAlert
+      v-if="!loading && overview?.coverageNotes?.length"
+      color="warning"
+      variant="subtle"
+      title="Paid-media data coverage"
+      :description="overview.coverageNotes.join(' ')"
+    />
 
     <!-- KPI Summary -->
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

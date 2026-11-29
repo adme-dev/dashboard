@@ -2,8 +2,8 @@
 const props = defineProps<{
   data: Array<{
     date: string
-    value: number
-    byPlatform: Record<string, number>
+    value: number | null
+    byPlatform: Record<string, number | null>
   }>
   metric: string
   loading?: boolean
@@ -68,10 +68,10 @@ const maxValue = computed(() => {
   let max = 0
   for (const dp of props.data || []) {
     for (const [p, v] of Object.entries(dp.byPlatform || {})) {
-      if (visiblePlatforms.value.has(p) && v > max) max = v
+      if (visiblePlatforms.value.has(p) && v != null && v > max) max = v
     }
     // Also include aggregate
-    if (dp.value > max) max = dp.value
+    if (dp.value != null && dp.value > max) max = dp.value
   }
   return (max || 1) * 1.1
 })
@@ -86,21 +86,21 @@ function yPos(v: number): number {
 }
 
 // Build SVG path for a platform
-function linePath(platform: string): string {
-  const pts = props.data || []
-  const points = pts.map((dp, i) => {
-    const val = dp.byPlatform[platform] ?? 0
-    return `${xPos(i)},${yPos(val)}`
-  })
-  return 'M' + points.join('L')
+function linePath(platform?: string): string {
+  let connected = false
+  return props.data.map((point, index) => {
+    const value = platform ? point.byPlatform[platform] : point.value
+    if (value == null) {
+      connected = false
+      return ''
+    }
+    const command = connected ? 'L' : 'M'
+    connected = true
+    return `${command}${xPos(index)},${yPos(value)}`
+  }).join(' ')
 }
 
-// Aggregate line
-const aggregatePath = computed(() => {
-  const pts = props.data || []
-  const points = pts.map((dp, i) => `${xPos(i)},${yPos(dp.value)}`)
-  return 'M' + points.join('L')
-})
+const aggregatePath = computed(() => linePath())
 
 // Y-axis ticks
 const yTicks = computed(() => {
@@ -241,7 +241,7 @@ const hoveredPoint = computed(() => {
           <!-- Dots on hover -->
           <template v-if="hoverIndex === i">
             <circle
-              v-for="p in platforms.filter(p => visiblePlatforms.has(p))"
+              v-for="p in platforms.filter(p => visiblePlatforms.has(p) && dp.byPlatform[p] != null)"
               :key="'d' + p"
               :cx="xPos(i)"
               :cy="yPos(dp.byPlatform[p] ?? 0)"
@@ -282,7 +282,7 @@ const hoveredPoint = computed(() => {
           <div v-for="p in platforms.filter(p => visiblePlatforms.has(p))" :key="p" class="flex items-center gap-2 text-xs">
             <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: getPlatformColor(p) }" />
             <span class="text-muted">{{ getPlatformLabel(p) }}</span>
-            <span class="ml-auto tabular-nums">{{ fmtMetric(hoveredPoint.byPlatform[p] ?? 0, metric) }}</span>
+            <span class="ml-auto tabular-nums">{{ fmtMetric(hoveredPoint.byPlatform[p], metric) }}</span>
           </div>
         </div>
       </Teleport>

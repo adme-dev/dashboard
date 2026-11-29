@@ -10,6 +10,7 @@ const route = useRoute()
 const router = useRouter()
 
 interface AnalyticsOverview {
+  coverageNotes?: string[]
   totals: AnalyticsTotals
   previousPeriod: AnalyticsTotals
   byPlatform: PortalPlatformRow[]
@@ -21,11 +22,11 @@ interface TrendResponse {
 }
 
 interface AnalyticsTotals {
-  spend: number
-  impressions: number
-  clicks: number
-  conversions: number
-  revenue: number
+  spend: number | null
+  impressions: number | null
+  clicks: number | null
+  conversions: number | null
+  revenue: number | null
   cpc: number | null
   cpm: number | null
   ctr: number | null
@@ -56,8 +57,8 @@ interface PortalPlatformRow extends AnalyticsTotals {
 
 interface AnalyticsTrendPoint {
   date: string
-  value: number
-  byPlatform: Record<string, number>
+  value: number | null
+  byPlatform: Record<string, number | null>
 }
 
 // Date range state
@@ -414,6 +415,14 @@ await Promise.all([refreshOverview(), refreshTrend()])
       />
     </div>
 
+    <UAlert
+      v-if="!loading && overview?.coverageNotes?.length"
+      color="warning"
+      variant="subtle"
+      title="Paid-media data coverage"
+      :description="overview.coverageNotes.join(' ')"
+    />
+
     <!-- KPI Cards — top row -->
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
       <USkeleton v-for="i in 8" :key="i" class="h-24 rounded-lg" />
@@ -428,7 +437,7 @@ await Promise.all([refreshOverview(), refreshTrend()])
           { label: 'CTR', value: fmtPercent(totals.ctr), change: pctChange(totals.ctr, previousPeriod?.ctr), icon: 'i-lucide-percent' },
           { label: 'CPC', value: fmtCurrency(totals.cpc, 2), change: pctChange(totals.cpc, previousPeriod?.cpc), icon: 'i-lucide-hand-coins', invert: true },
           { label: 'Cost / Lead', value: totals.costPerLead != null ? fmtCurrency(totals.costPerLead, 2) : '-', change: pctChange(totals.costPerLead, previousPeriod?.costPerLead), icon: 'i-lucide-user-round-check', invert: true },
-          { label: 'Conversions', value: fmtCompact(totals.conversions), change: pctChange(totals.conversions, previousPeriod?.conversions), icon: 'i-lucide-target' }
+          { label: 'Ad-platform conversions', value: fmtCompact(totals.conversions), change: pctChange(totals.conversions, previousPeriod?.conversions), icon: 'i-lucide-target' }
         ]"
         :key="kpi.label"
         class="p-4 rounded-lg border border-default bg-elevated/30"
