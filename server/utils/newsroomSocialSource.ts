@@ -86,7 +86,7 @@ export async function verifyNewsroomSource(post: NewsroomPost, config?: Newsroom
     const slug = new URL(link).pathname.slice('/news/'.length)
     const response = await fetchImpl(`${DRIVEAGENT_NEWS_ORIGIN}/api/news/articles/${slug}`, {
       // Workers supports manual/follow, not error. Reject 3xx through response.ok below.
-      redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { 'accept': 'application/json', 'cache-control': 'no-cache' }, cache: 'no-store'
+      redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { 'accept': 'application/json', 'cache-control': 'no-cache', 'x-newsroom-secret': target.secret }, cache: 'no-store'
     })
     if (!response.ok) return 'blocked'
     const text = await response.text()

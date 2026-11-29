@@ -31,6 +31,7 @@ it('validates newsroom approvals with native Workers fetch and rejects redirects
     outboundService: async (request: Request) => {
       requests.push(request.url)
       expect(request.url).toBe('https://driveagent.news/api/news/articles/a-story')
+      expect(request.headers.get('x-newsroom-secret')).toBe('runtime-fixture-secret-only')
       if (status !== 200) return new Response(null, { status, headers: { location: 'https://unexpected.example/article' } })
       return Response.json({ id: 'article', slug: 'a-story', status: 'published', updatedAt: '2026-10-13T23:26:22.060Z' })
     }
