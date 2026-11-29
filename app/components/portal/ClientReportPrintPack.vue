@@ -601,6 +601,15 @@ const searchKeywords = computed(() =>
   )
 )
 
+// Keep a repeated campaign name out of every row of a wide print table.
+function sharedCampaign(detail: GoogleDetailResponse | null, rows: GoogleDetailResponse['rows']): string | null {
+  if (detail?.columns[2] !== 'Campaign') return null
+  const first = rows[0]?.[2]
+  return typeof first === 'string' && first && rows.every(row => row[2] === first) ? first : null
+}
+const adGroupCampaign = computed(() => sharedCampaign(props.pack.googleSearchAdGroups, searchAdGroups.value.rows))
+const keywordCampaign = computed(() => sharedCampaign(props.pack.googleSearchKeywords, searchKeywords.value.rows))
+
 // --- Meta Ads ---
 const metaTotals = computed(() => (props.pack.meta?.rows || []).filter(r => r.level === 'Total'))
 const metaSelected = computed(() => metaTotals.value.find(r => r.period === 'Selected') || null)
@@ -1391,18 +1400,21 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
         <h3>
           Search ad groups
         </h3>
-        <table class="print-table print-table-dense">
+        <p v-if="adGroupCampaign" class="print-footnote">
+          Campaign: {{ adGroupCampaign }}
+        </p>
+        <table class="print-table print-table-dense print-detail-table">
           <thead>
             <tr>
-              <th v-for="col in pack.googleSearchAdGroups.columns.slice(2)" :key="col">
+              <th v-for="col in pack.googleSearchAdGroups.columns.slice(adGroupCampaign ? 3 : 2)" :key="col">
                 {{ col }}
               </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(row, rIdx) in searchAdGroups.rows" :key="'ag-' + rIdx">
-              <td v-for="(cell, cIdx) in row.slice(2)" :key="cIdx">
-                {{ fmtDetailCell(cell, pack.googleSearchAdGroups.columns[cIdx + 2], pack.googleSearchAdGroups.currency !== undefined ? pack.googleSearchAdGroups.currency : searchChannelCurrency, searchSpendWithheldReason) }}
+              <td v-for="(cell, cIdx) in row.slice(adGroupCampaign ? 3 : 2)" :key="cIdx" :class="{ num: typeof cell === 'number' }">
+                {{ fmtDetailCell(cell, pack.googleSearchAdGroups.columns[cIdx + (adGroupCampaign ? 3 : 2)], pack.googleSearchAdGroups.currency !== undefined ? pack.googleSearchAdGroups.currency : searchChannelCurrency, searchSpendWithheldReason) }}
               </td>
             </tr>
           </tbody>
@@ -1416,22 +1428,25 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
       </p>
 
       <!-- Search Keywords (live Google Ads detail, bounded) -->
-      <div v-if="pack.googleSearchKeywords && searchKeywords.rows.length" class="print-subsection">
+      <div v-if="pack.googleSearchKeywords && searchKeywords.rows.length" class="print-subsection print-keywords">
         <h3>
           Top Search keywords
         </h3>
-        <table class="print-table print-table-dense">
+        <p v-if="keywordCampaign" class="print-footnote">
+          Campaign: {{ keywordCampaign }}
+        </p>
+        <table class="print-table print-table-dense print-detail-table">
           <thead>
             <tr>
-              <th v-for="col in pack.googleSearchKeywords.columns.slice(2)" :key="col">
+              <th v-for="col in pack.googleSearchKeywords.columns.slice(keywordCampaign ? 3 : 2)" :key="col">
                 {{ col }}
               </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(row, rIdx) in searchKeywords.rows" :key="'kw-' + rIdx">
-              <td v-for="(cell, cIdx) in row.slice(2)" :key="cIdx">
-                {{ fmtDetailCell(cell, pack.googleSearchKeywords.columns[cIdx + 2], pack.googleSearchKeywords.currency !== undefined ? pack.googleSearchKeywords.currency : searchChannelCurrency, searchSpendWithheldReason) }}
+              <td v-for="(cell, cIdx) in row.slice(keywordCampaign ? 3 : 2)" :key="cIdx" :class="{ num: typeof cell === 'number' }">
+                {{ fmtDetailCell(cell, pack.googleSearchKeywords.columns[cIdx + (keywordCampaign ? 3 : 2)], pack.googleSearchKeywords.currency !== undefined ? pack.googleSearchKeywords.currency : searchChannelCurrency, searchSpendWithheldReason) }}
               </td>
             </tr>
           </tbody>
@@ -2801,6 +2816,25 @@ h3 {
   .print-page-break {
     break-before: page;
     page-break-before: always;
+  }
+
+  .print-keywords {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-table-dense th,
+  .print-table-dense td {
+    padding: 2px 4px;
+    line-height: 1.25;
+  }
+
+  .print-detail-table th {
+    overflow-wrap: normal;
+  }
+
+  .print-chapter:last-child {
+    margin-bottom: 0;
   }
 
   .print-table tr,

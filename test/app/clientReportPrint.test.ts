@@ -330,6 +330,19 @@ describe('clientReportPrint pure utilities', () => {
 })
 
 describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety and print CSS contracts', () => {
+  it('captions a repeated Search campaign while preserving campaign identity in mixed keyword tables', async () => {
+    const pack = buildSamplePack()
+    const keywords = pack.googleSearchKeywords!
+    const single = await renderPackHtml(pack)
+    expect(single).toContain('Campaign: Brand Search')
+    keywords.rows.push(['2026-02-01', '2026-02-28', 'Regional Search', 'Models', 'hybrid suv', 27])
+    const mixed = (await renderPackHtml(pack)).split('Top Search keywords')[1]!.split('</table>')[0]!
+    expect(mixed).toContain('Regional Search')
+    expect(mixed).toContain('Brand Search')
+    expect(mixed).toContain('hybrid suv')
+    expect(mixed).not.toContain('Campaign: Brand Search')
+  })
+
   it('renders dealer-facing monthly report with detailed channels, bounded tables, no internal names/Looker jargon, and clean excluded sections', async () => {
     const html = await renderPackHtml(buildSamplePack())
     const text = html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
