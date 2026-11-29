@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ClientReportGlance from './ClientReportGlance.vue'
+
 interface VerifiedWebsite {
   url: string
   source: string
@@ -145,8 +147,15 @@ function fmtSync(iso: string | null, tz: string): string {
       </div>
     </div>
 
+    <ClientReportGlance
+      :channels="channelSummaries"
+      :period="cover.period"
+      :expected-days="cover.expectedDays"
+      :crm="cover.crmLeadsSelected"
+    />
+
     <!-- Period & identity metadata strip -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       <div class="rounded-lg border border-default bg-elevated/30 p-3">
         <p class="text-xs text-muted">
           Selected reporting period
@@ -181,17 +190,6 @@ function fmtSync(iso: string | null, tz: string): string {
         <p class="text-[11px] text-muted mt-0.5">
           <span v-if="cover.currencyNote" class="block">{{ cover.currencyNote }}</span>
           {{ cover.provisional ? 'Includes today (provisional figures)' : `Closed dates relative to ${cover.today}` }}
-        </p>
-      </div>
-      <div class="rounded-lg border border-default bg-elevated/30 p-3">
-        <p class="text-xs text-muted">
-          Portal-visible CRM enquiries
-        </p>
-        <p class="mt-1 text-sm font-semibold tabular-nums text-default">
-          {{ intFmt.format(cover.crmLeadsSelected) }} non-test leads
-        </p>
-        <p class="text-[11px] text-muted mt-0.5">
-          All channels · separate from platform conversions
         </p>
       </div>
     </div>

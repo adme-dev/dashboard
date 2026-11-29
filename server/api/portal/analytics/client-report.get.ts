@@ -1,3 +1,4 @@
+import { confirmedGoogleDeliverySql } from '~~/server/utils/googleCampaignReportCoverage'
 /**
  * Portal Cohesive Full Client Report — dealer-scoped
  * GET /api/portal/analytics/client-report?startDate=&endDate=&format=json|csv&section=summary|conversionActions|glossary
@@ -65,6 +66,7 @@ interface ClientIdentityRow {
 }
 
 interface ChannelCoverageRow {
+  receiptOnlyDays?: number
   platform: string
   campaignType: string | null
   observedDays: number
@@ -369,8 +371,16 @@ export default defineEventHandler(async (event) => {
          LEFT JOIN social_connections sc ON sc.id = ms.connection_id
          WHERE ds.spend_date BETWEEN $1::date AND $2::date
            AND ${buildClientCondition(3)}
+       ), receipt_days AS (
+         SELECT DISTINCT generate_series(r.start::date, r."end"::date, interval '1 day')::date AS day
+         FROM (${confirmedGoogleDeliverySql('$3', '$1::date', '$2::date')}) r
        )
        SELECT platform,
+              CASE WHEN platform = 'google_ads' AND campaign_type = 'SEARCH' THEN
+                (SELECT COUNT(*)::int FROM receipt_days r WHERE NOT EXISTS (
+                   SELECT 1 FROM scoped_spend s WHERE s.platform = 'google_ads'
+                     AND s.campaign_type = 'SEARCH' AND s.spend_date = r.day))
+              END AS "receiptOnlyDays",
               campaign_type AS "campaignType",
               COUNT(DISTINCT spend_date)::int AS "observedDays",
               CASE
@@ -702,6 +712,7 @@ export default defineEventHandler(async (event) => {
     },
     {
       key: 'google_search',
+      receiptOnlyDays: search?.receiptOnlyDays ?? 0,
       label: 'Google Ads — Search',
       route: links.googleAds,
       available: Boolean(search && search.observedDays > 0),
