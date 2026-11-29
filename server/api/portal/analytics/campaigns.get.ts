@@ -102,7 +102,7 @@ export default defineEventHandler(async (event) => {
 
   try {
     const countResult = await queryOne(`
-      SELECT COUNT(DISTINCT ms.campaign_id) as count
+      SELECT COUNT(DISTINCT (ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END)) as count
       FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
       WHERE ${where}
@@ -133,10 +133,10 @@ export default defineEventHandler(async (event) => {
       WITH campaigns AS (
         SELECT
           ms.campaign_id,
-          ms.campaign_name,
+          (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
-          ms.campaign_type,
-          ms.campaign_status,
+          (array_agg(ms.campaign_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_type,
+          (array_agg(ms.campaign_status ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_status,
           SUM(ds.spend) as spend,
           SUM(ds.impressions) as impressions,
           SUM(ds.clicks) as clicks,
@@ -146,15 +146,15 @@ export default defineEventHandler(async (event) => {
             THEN MAX(ms.reach) END as reach,
           CASE WHEN ${wholeCampaignMonth}
             THEN MAX(ms.cost_per_result) END as cost_per_result,
-          (array_agg(ms.result_type ORDER BY ms.synced_at DESC NULLS LAST))[1] as result_type,
-          (array_agg(ms.end_date ORDER BY ms.synced_at DESC NULLS LAST))[1] as end_date,
-          (array_agg(ms.bid_strategy ORDER BY ms.synced_at DESC NULLS LAST))[1] as bid_strategy,
-          (array_agg(ms.budget_type ORDER BY ms.synced_at DESC NULLS LAST))[1] as budget_type,
-          (array_agg(ms.id ORDER BY ms.synced_at DESC NULLS LAST))[1] as media_spend_id
+          (array_agg(ms.result_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as result_type,
+          (array_agg(ms.end_date ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as end_date,
+          (array_agg(ms.bid_strategy ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as bid_strategy,
+          (array_agg(ms.budget_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as budget_type,
+          (array_agg(ms.id ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as media_spend_id
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.campaign_id, ms.campaign_name, ms.platform, ms.campaign_type, ms.campaign_status
+        GROUP BY ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END
       )
       SELECT
         c.*,

@@ -72,7 +72,7 @@ export default defineEventHandler(async (event) => {
     const rows = await queryRows(`
       WITH campaigns AS (
         SELECT
-          ms.campaign_name,
+          (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
           ms.campaign_id,
           SUM(ds.spend) as spend,
@@ -83,7 +83,7 @@ export default defineEventHandler(async (event) => {
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.campaign_name, ms.platform, ms.campaign_id
+        GROUP BY ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END
       )
       SELECT
         c.*,
