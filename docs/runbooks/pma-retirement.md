@@ -4,7 +4,27 @@
 
 Use Knox GWM Haval for the first reconciliation. Staff and clients should be able to reproduce a reviewed reporting period from XeroFlow. Inventory each active Data Studio report with Garrix, including the dealer, report owner, pages, connector on each chart, filters, currency, account timezone, conversion definitions and date comparisons. A report link establishes its layout. The chart's data-source configuration establishes whether it depends on PMA.
 
-The Kevin Dennis Volkswagen template inspected on 29 November has dedicated Performance Max, Search, ad group, auction insights, GA4, paid-search GA4, benchmarks and conversion-definition pages. Its October Performance Max page displayed “No data”. Use this layout for coverage discovery. Obtain the Knox report separately.
+## Existing report to reproduce
+
+Use the Kevin Dennis Volkswagen report as the first template for the agency dashboard and client portal. Build from the nine pages inspected on 29 November 2026. Knox GWM remains the pilot for validating figures. Its reference export is needed for that comparison only. Confirm hidden filters, connector settings and image-based panels in the report editor before signing off their equivalents.
+
+| Existing page | What to carry into the XeroFlow client portal | What still needs verification |
+| --- | --- | --- |
+| Cover | Dealer identity, website and reporting period | Bind the template to the authorised dealer |
+| Performance Max | Impressions and clicks with previous-month trends. Cards for impressions, average CPC, clicks, conversions and cost per conversion. Campaign table and conversion-action table broken down by data source | October displayed no data. Verify campaign-type filter, action set and comparison logic |
+| Search | Campaign and ad group, all conversions, impressions, clicks, average CPC, CTR and cost per conversion | One chart showed a dataset configuration error. Recover its definition from editor settings |
+| Search – Ad Sets | Ad-group summary including phone calls, plus keyword-by-ad-group breakdown with clicks, impressions, CTR, average CPC and conversions | The report calls the page Ad Sets and the rows Ad groups. Verify call definition and keyword grain |
+| Auction Insights | Month-labelled October, November and December panels | Establish panel contents, source, whether updated manually and permitted method of reproducing them |
+| Google Analytics 4 | Dealer-wide analytics with reporting dates | Metric names and chart definitions were not available in the extracted text |
+| Paid Search Google Analytics 4 | Page path and views for paid search, including the ranked list and pagination | Confirm the property, channel filter and any additional charts in editor settings |
+| Benchmarks & Glossary | Dated Australian automotive benchmarks by campaign type, cited sources and client-friendly metric definitions | Record benchmark vintage and owner |
+| About Google Ads All Conversions | Existing explanatory page, headed Google Ads – Local Conversions | Recover its full content and check the definitions against the dealer's conversion actions |
+
+## XeroFlow additions
+
+Add an outcomes section showing accepted non-test CRM enquiries, measured calls and, for dealers with verified first-party coverage, journeys from vehicle or offer pages to enquiry. Label the source and period for each measure. A journey, phone click, Google-reported conversion and CRM lead may describe the same customer. Show a combined unique count only where a verified matching rule supports it. Expose date last updated, missing sources and partial coverage on the client-facing figures. Use the same definitions and filters in the staff view and approved client export.
+
+Garrix's five-source requirements apply across the client portfolio. Add Meta, GBP and TikTok sections for clients whose reporting uses them. For retained Looker reports, use the same dealer-scoped figures as the portal.
 
 ## Field and source acceptance
 
