@@ -24,7 +24,7 @@ Use the Kevin Dennis Volkswagen report as the first template for the agency dash
 
 Open Google Ads from the client portal analytics page. Use the platform date controls and select Performance Max or Search under **Google Ads campaign report**. Compare the period totals, daily clicks and impressions, and campaign table. One full calendar month compares with the prior calendar month. Other selections compare with the same number of immediately preceding days. The coverage counts describe days with stored rows. Investigate missing days against the provider.
 
-Use **Export report CSV** for the channel-specific totals, campaign rows and daily values. Use **Conversion actions**, **Ad groups** or **Keywords** for live Google detail and its separate CSV. Google detail respects the dealer’s mapped campaigns for each month and can reflect attribution changes since the stored totals were synced. Check both the signed-in display and downloaded files for the pilot periods.
+Use **Totals CSV**, **Campaign CSV** or **Daily CSV** to export the required figures at one level of detail. Use **Conversion actions**, **Ad groups** or **Keywords** for live Google detail and its separate CSV. Google detail respects the dealer’s mapped campaigns for each month and can reflect attribution changes since the stored totals were synced. Check both the signed-in display and downloaded files for the pilot periods.
 
 ## XeroFlow additions
 
@@ -87,3 +87,13 @@ psql -X -v ON_ERROR_STOP=1 -v start_date=2026-11-22 -v end_date=2026-11-28 -f sc
 ```
 
 The audit shows the first clean, non-empty, unattended Google and Meta job for the previous day's calendar month. It uses Brisbane time to keep the deadline fixed at 06:00 AEST through daylight saving. Check each dealer's mapped accounts, daily figures and confirmed zero-delivery dates separately before signing off freshness. For a month boundary, also reconcile the previous month's final days against the providers. The current monthly sync stops revisiting them once it switches reporting periods.
+
+### Garrix, Clara and Gareth walkthrough
+
+1. From the agency client-portal menu, select the dealer and **Google Ads client report**. This opens the existing logged agency preview using the dealer’s portal permissions. Check the same dates with an actual authorised client session before rollout.
+2. Start with October 2026 for Knox, then repeat for 10–16 November. Read the period dates, relative changes and shared chart scales. Review missing dates, any dated account-level Google evidence, the latest campaign record sync and the provisional-day message. The sync timestamp describes the stored campaign records. Previous-day completeness has a separate morning audit.
+3. Match each outcomes figure to its source. Google conversions apply to the chosen channel. CRM counts include portal-visible non-test enquiries across channels. Calls count recorded Google call rows. First-party journeys count observed sessions in which a vehicle view preceded a form submission in the reporting period, on the same site and browser identity. These counts overlap. Missing call evidence displays as unavailable.
+4. Compare totals, campaign and daily CSVs separately. Totals include both comparison periods. Campaign and daily downloads contain the selected period. For a detail CSV, open the relevant Google table. Use the report’s **Print / Save PDF** control to print the selected channel, dates, outcomes, charts and active table.
+5. Give Garrix the private Knox walkthrough comparison and a print sample. Confirm filtered clicks, source, attribution window, conversion definition and any outstanding exceptions against his PMA export. Clara and Gareth review the same period and client copy. Record the report version, reviewer and acceptance separately from production release and PMA cancellation.
+
+Apply migration 523 and build the migration 524 form-submission index before deploying this report. Run migration 524 outside a transaction so PostgreSQL can build it concurrently. First-party session counts use the dealer’s local reporting dates for event receipt and use event occurrence timestamps for ordering. Store verified zero-delivery receipts only after checking the exact Google customer, client connection, dates and source export. Retain the private export corresponding to its SHA-256 digest. A receipt covers spend, impressions and clicks for its account. Later positive delivery suppresses conflicting evidence.

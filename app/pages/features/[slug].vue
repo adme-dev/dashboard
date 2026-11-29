@@ -3202,7 +3202,7 @@ const features: Record<string, Feature> = {
     details: [
       {
         title: 'CSV Export',
-        content: 'Export any analytics view to CSV with all visible columns, filters, and date ranges preserved. The export includes raw metric values for spreadsheet analysis, along with calculated fields like CTR and ROAS. In the client portal, Search and Performance Max reports include campaign and daily results for the selected dates and the previous-month comparison.'
+        content: 'Export any analytics view to CSV with all visible columns, filters, and date ranges preserved. The export includes raw metric values for spreadsheet analysis, along with calculated fields like CTR and ROAS. In the client portal, Search and Performance Max reports offer separate downloads for totals, campaigns and daily results. Print the selected report with its dealer, dates, recorded outcomes and coverage notes.'
       },
       {
         title: 'Date Range Selection',

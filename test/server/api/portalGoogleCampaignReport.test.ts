@@ -85,3 +85,14 @@ it('marks disconnected scopes as incomplete and refuses a partial CSV', async ()
   await expect(detail(event(range + '&detail=keywords&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
   expect(mocks.google).not.toHaveBeenCalled()
 })
+
+it.each(['Total', 'Campaign', 'Day'])('exports only the requested %s grain', async (level) => {
+  const fixtures = ['Selected', 'Previous period'].flatMap(period =>
+    ['Total', 'Campaign', 'Day'].map(grain => ({ period, level: grain, campaign: period + '-' + grain })))
+  mocks.db.mockResolvedValue(fixtures)
+  const csv = await summary(event(range + '&channel=SEARCH&format=csv&level=' + level))
+  expect(typeof csv).toBe('string')
+  const lines = String(csv).split('\r\n').slice(1)
+  expect(lines).toHaveLength(level === 'Total' ? 2 : 1)
+  expect(lines.every(line => line.includes(',' + level + ','))).toBe(true)
+})

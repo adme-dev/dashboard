@@ -6,6 +6,7 @@ const props = defineProps<{
     byPlatform: Record<string, number | null>
   }>
   metric: string
+  scaleMax?: number
   loading?: boolean
   resolution?: 'day' | 'week' | 'month'
 }>()
@@ -65,7 +66,7 @@ const showResolutionNotice = computed(() => !props.loading && (props.data || [])
 
 // Max value from visible platforms
 const maxValue = computed(() => {
-  let max = 0
+  let max = props.scaleMax || 0
   for (const dp of props.data || []) {
     for (const [p, v] of Object.entries(dp.byPlatform || {})) {
       if (visiblePlatforms.value.has(p) && v != null && v > max) max = v
@@ -131,7 +132,7 @@ const xLabels = computed(() => {
 function formatDateShort(d: string): string {
   if (d.length === 7) return d
   const dt = new Date(d)
-  return `${dt.getDate()}/${dt.getMonth() + 1}`
+  return `${dt.getUTCDate()}/${dt.getUTCMonth() + 1}`
 }
 
 // Hover
@@ -226,6 +227,8 @@ const hoveredPoint = computed(() => {
             @mousemove="updatePos"
             @mouseleave="onHoverLeave"
           />
+          <circle v-if="dp.value != null && data[i - 1]?.value == null && data[i + 1]?.value == null"
+            :cx="xPos(i)" :cy="yPos(dp.value)" r="2" fill="currentColor" />
           <!-- Hover line -->
           <line
             v-if="hoverIndex === i"

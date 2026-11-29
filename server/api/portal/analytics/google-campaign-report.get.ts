@@ -9,6 +9,7 @@ const filters = z.object({
   channel: z.enum(['PERFORMANCE_MAX', 'SEARCH']),
   startDate: z.iso.date(),
   endDate: z.iso.date(),
+  level: z.enum(['Total', 'Campaign', 'Day']).default('Total'),
   format: z.enum(['json', 'csv']).default('json')
 }).refine(q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86400000)
 
@@ -26,6 +27,7 @@ interface ReportRow {
   cpc: number | null
   ctr: number | null
   cpa: number | null
+  syncedAt: string | null
   observedDays: number
 }
 
@@ -46,7 +48,7 @@ export default defineEventHandler(async (event) => {
             THEN ($1::date - interval '1 month')::date
             ELSE $1::date - ($2::date - $1::date + 1) END, $1::date - 1)
     ), facts AS (
-      SELECT ds.*, ms.campaign_name, ms.campaign_id, ms.connection_id
+      SELECT ds.*, ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at
       FROM media_spend ms JOIN daily_spend ds ON ds.media_spend_id = ms.id
       WHERE ms.platform = 'google_ads' AND ms.campaign_type = $4
         AND ds.spend_date BETWEEN (SELECT MIN(first_day) FROM windows) AND $2::date
@@ -56,14 +58,14 @@ export default defineEventHandler(async (event) => {
         CASE WHEN GROUPING(f.spend_date) = 0 THEN 'Day'
              WHEN GROUPING(f.campaign_id) = 0 THEN 'Campaign' ELSE 'Total' END AS level,
         CASE WHEN GROUPING(f.campaign_id) = 0 THEN (array_agg(f.campaign_name ORDER BY f.spend_date DESC))[1] END AS campaign,
-        f.spend_date::text AS day, COUNT(DISTINCT f.spend_date)::int AS "observedDays",
+        MAX(f.synced_at) AS "syncedAt", f.spend_date::text AS day, COUNT(DISTINCT f.spend_date)::int AS "observedDays",
         SUM(f.spend) AS spend, SUM(f.clicks) AS clicks, SUM(f.impressions) AS impressions,
         SUM(f.conversions) AS conversions
       FROM windows w LEFT JOIN facts f ON f.spend_date BETWEEN w.first_day AND w.last_day
       GROUP BY w.period, w.first_day, w.last_day, GROUPING SETS ((), (f.spend_date), (f.connection_id, f.campaign_id))
       HAVING COUNT(f.id) > 0 OR (GROUPING(f.campaign_id) = 1 AND GROUPING(f.spend_date) = 1)
     )
-    SELECT period, start, "end", level, campaign, day, "observedDays",
+    SELECT period, start, "end", level, campaign, day, "observedDays", "syncedAt",
       spend::float8, clicks::float8, impressions::float8, conversions::float8,
       (spend / NULLIF(clicks, 0))::float8 AS cpc,
       (100.0 * clicks / NULLIF(impressions, 0))::float8 AS ctr,
@@ -73,10 +75,10 @@ export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'Cache-Control', 'private, no-store')
   if (format === 'csv') {
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
-    setResponseHeader(event, 'Content-Disposition', `attachment; filename="google-${channel.toLowerCase()}-${startDate}-${endDate}.csv"`)
+    setResponseHeader(event, 'Content-Disposition', `attachment; filename="google-${channel.toLowerCase()}-${parsed.data.level.toLowerCase()}-${startDate}-${endDate}.csv"`)
     return serializeSafeCsv(
-      ['Channel', 'Period', 'Start date', 'End date', 'Level', 'Campaign', 'Day', 'Observed days', 'Spend', 'Impressions', 'Clicks', 'Avg. CPC', 'CTR (%)', 'Conversions', 'Cost / conversion'],
-      rows.map(r => [channel, r.period, r.start, r.end, r.level, r.campaign, r.day, r.observedDays, r.spend, r.impressions, r.clicks, r.cpc, r.ctr, r.conversions, r.cpa])
+      ['Channel', 'Period', 'Start date', 'End date', 'Level', 'Campaign', 'Day', 'Observed days', 'Latest campaign sync', 'Spend', 'Impressions', 'Clicks', 'Avg. CPC', 'CTR (%)', 'Conversions', 'Cost / conversion'],
+      rows.filter(r => r.level === parsed.data.level && (r.period === 'Selected' || r.level === 'Total')).map(r => [channel, r.period, r.start, r.end, r.level, r.campaign, r.day, r.observedDays, r.syncedAt ? new Date(r.syncedAt).toISOString() : null, r.spend, r.impressions, r.clicks, r.cpc, r.ctr, r.conversions, r.cpa])
     )
   }
   return { rows }

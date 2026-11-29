@@ -4,7 +4,30 @@ const channels = { PERFORMANCE_MAX: 'Performance Max', SEARCH: 'Search' } as con
 const channel = ref<keyof typeof channels>('PERFORMANCE_MAX')
 const query = computed(() => ({ channel: channel.value, startDate: props.startDate, endDate: props.endDate }))
 const url = '/api/portal/analytics/google-campaign-report'
-const exportUrl = computed(() => url + '?' + new URLSearchParams({ ...query.value, format: 'csv' }))
+const levels = ['Total', 'Campaign', 'Day'] as const
+function exportUrl(level: typeof levels[number]) {
+  return url + '?' + new URLSearchParams({ ...query.value, level, format: 'csv' })
+}
+const { user } = usePortalAuth()
+const printing = ref(false)
+async function printReport() {
+  printing.value = true
+  await nextTick()
+  window.addEventListener('afterprint', () => {
+    printing.value = false
+  }, { once: true })
+  window.print()
+}
+interface Context {
+  receipts: { account: string, start: string, end: string }[]
+  leads: number
+  calls: number | null
+  journeys: number | null
+  today: string
+  timezone: string
+}
+const dates = computed(() => ({ startDate: props.startDate, endDate: props.endDate }))
+const { data: context, status: contextStatus } = useLazyFetch<Context>('/api/portal/analytics/dealer-report-context', { query: dates })
 interface Row {
   period: string
   start: string
@@ -12,6 +35,7 @@ interface Row {
   level: string
   campaign: string | null
   day: string | null
+  syncedAt: string | null
   observedDays: number
   spend: number | null
   clicks: number | null
@@ -43,7 +67,37 @@ function display(row: Row, label: string) {
   }
 }
 const totals = computed(() => (data.value?.rows || []).filter(r => r.level === 'Total'))
-const summary = computed(() => totals.value.map(r => display(r, r.start + ' – ' + r.end)))
+const selected = computed(() => totals.value.find(r => r.period === 'Selected'))
+const summary = computed(() => {
+  const periods = totals.value.map(r => display(r, r.period + ' · ' + r.start + ' – ' + r.end))
+  const current = selected.value
+  const previous = totals.value.find(r => r.period === 'Previous period')
+  if (!current || !previous) return periods
+  function delta(key: keyof Pick<Row, 'spend' | 'impressions' | 'clicks' | 'cpc' | 'ctr' | 'conversions' | 'cpa'>) {
+    const a = current![key], b = previous![key]
+    if (a == null || b == null || b === 0) return '—'
+    const change = 100 * (a - b) / b
+    return (change > 0 ? '+' : '') + fmtPercent(change)
+  }
+  return [...periods, { label: 'Relative change', spend: delta('spend'), impressions: delta('impressions'),
+    clicks: delta('clicks'), cpc: delta('cpc'), ctr: delta('ctr'), conversions: delta('conversions'), cpa: delta('cpa') }]
+})
+const missingRanges = computed(() => {
+  if (!selected.value) return []
+  const days = new Set(data.value?.rows.filter(r => r.period === 'Selected' && r.level === 'Day').map(r => r.day))
+  const ranges: { first: string, last: string }[] = []
+  let gap = false
+  for (let t = Date.parse(selected.value.start); t <= Date.parse(selected.value.end); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10)
+    if (days.has(day)) gap = false
+    else if (gap) ranges[ranges.length - 1]!.last = day
+    else {
+      ranges.push({ first: day, last: day })
+      gap = true
+    }
+  }
+  return ranges.map(r => r.first === r.last ? r.first : r.first + ' – ' + r.last)
+})
 const trendMetric = ref<'clicks' | 'impressions'>('clicks')
 const trends = computed(() => totals.value.filter(r => r.observedDays > 0).map((period) => {
   const daily = new Map((data.value?.rows || []).filter(r => r.level === 'Day' && r.period === period.period).map(r => [r.day, r]))
@@ -54,7 +108,12 @@ const trends = computed(() => totals.value.filter(r => r.observedDays > 0).map((
   }
   return { period, points }
 }))
+const sharedMax = computed(() => Math.max(0, ...trends.value.flatMap(t => t.points.map(p => p.value ?? 0))))
+const liveDetailReady = ref(false)
 const detail = ref<'Campaign' | 'Day' | 'actions' | 'adGroups' | 'keywords'>('Campaign')
+watch([detail, channel, dates], () => {
+  liveDetailReady.value = false
+})
 watch(channel, () => {
   detail.value = 'Campaign'
 })
@@ -64,24 +123,34 @@ const detailRows = computed(() => (data.value?.rows || [])
 </script>
 
 <template>
-  <section class="space-y-4 rounded-lg border border-default p-4 sm:p-6">
+  <section :class="{ 'google-report-print-target': printing }" class="space-y-4 rounded-lg border border-default p-4 sm:p-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="text-lg font-semibold">
         Google Ads campaign report
       </h2>
-      <UButton
-        :to="exportUrl"
-        external
-        label="Export report CSV"
-        icon="i-lucide-download"
-        variant="outline"
-        color="neutral"
-        size="sm"
-        class="print:hidden"
-      />
+      <div class="flex flex-wrap gap-2 print:hidden">
+        <UButton
+          v-for="level in levels"
+          :key="level"
+          :to="exportUrl(level)"
+          external
+          :label="({ Total: 'Totals CSV', Campaign: 'Campaign CSV', Day: 'Daily CSV' })[level]"
+          variant="outline"
+          color="neutral"
+          size="sm"
+        />
+        <UButton
+          label="Print / Save PDF"
+          icon="i-lucide-printer"
+          variant="outline"
+          size="sm"
+          :disabled="status !== 'success' || contextStatus !== 'success' || (!['Campaign', 'Day'].includes(detail) && !liveDetailReady)"
+          @click="printReport"
+        />
+      </div>
     </div>
     <h3 class="hidden print:block">
-      {{ channels[channel] }}
+      {{ user?.clientName }} · {{ channels[channel] }} · {{ startDate }} – {{ endDate }}
     </h3>
     <div class="flex gap-2 print:hidden">
       <UButton
@@ -108,10 +177,38 @@ const detailRows = computed(() => (data.value?.rows || [])
       <p v-for="r in totals" :key="r.period" class="text-xs text-muted">
         {{ r.period }} · {{ r.observedDays }} days with reported activity between {{ r.start }} and {{ r.end }}.
       </p>
-      <div v-if="trends.length" class="space-y-2">
+      <div class="space-y-1 text-sm text-muted">
+        <p v-if="selected?.syncedAt">
+          Latest campaign record synced {{ new Date(selected.syncedAt).toLocaleString('en-AU', { timeZone: context?.timezone || 'Australia/Brisbane', timeZoneName: 'short' }) }}.
+        </p>
+        <p v-if="missingRanges.length">
+          Dates without stored campaign rows: {{ missingRanges.join(', ') }}.
+        </p>
+        <p v-for="receipt in context?.receipts" :key="receipt.account + receipt.start">
+          Google confirmed zero spend, clicks and impressions for account {{ receipt.account }} from {{ receipt.start }} to {{ receipt.end }}.
+        </p>
+        <p v-if="context && endDate >= context.today && startDate <= context.today">
+          Today’s figures are provisional.
+        </p>
+      </div>
+      <h3 class="font-medium">
+        Dealer outcomes
+      </h3>
+      <dl class="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt>Google-attributed conversions · {{ channels[channel] }}</dt><dd>{{ numeric(selected?.conversions ?? null) }}</dd></div>
+        <div><dt>Non-test CRM enquiries visible in the portal · all channels</dt><dd>{{ context ? numeric(context.leads) : 'Unavailable' }}</dd></div>
+        <div><dt>Recorded calls · Google Ads call reporting, all campaigns</dt><dd>{{ context?.calls ?? 'No verified count' }}</dd></div>
+        <div v-if="context?.journeys">
+          <dt>Tracked sessions with a vehicle view followed by a form submission · all channels</dt><dd>{{ numeric(context.journeys) }}</dd>
+        </div>
+      </dl>
+      <p class="text-xs text-muted">
+        These measures can describe the same enquiry. Each uses its own source and scope.
+      </p>
+      <div v-if="trends.length" class="space-y-2 print:break-inside-avoid">
         <div class="flex items-center gap-2">
           <h3 class="font-medium">
-            Daily trend
+            Daily trend <span class="hidden print:inline">· {{ trendMetric }}</span>
           </h3>
           <UButton
             label="Clicks"
@@ -133,7 +230,12 @@ const detailRows = computed(() => (data.value?.rows || [])
             <p class="text-xs text-muted">
               {{ trend.period.start }} – {{ trend.period.end }}
             </p>
-            <AnalyticsTrendChart :data="trend.points" :metric="trendMetric" resolution="day" />
+            <AnalyticsTrendChart
+              :data="trend.points"
+              :metric="trendMetric"
+              resolution="day"
+              :scale-max="sharedMax"
+            />
           </div>
         </div>
       </div>
@@ -171,12 +273,16 @@ const detailRows = computed(() => (data.value?.rows || [])
           />
         </template>
       </div>
+      <h3 class="hidden print:block">
+        {{ ({ Campaign: 'Campaigns', Day: 'Daily figures', actions: 'Conversion actions', adGroups: 'Ad groups', keywords: 'Keywords' })[detail] }}
+      </h3>
       <PortalGoogleCampaignDetail
         v-if="detail === 'actions' || detail === 'adGroups' || detail === 'keywords'"
         :channel="channel"
         :detail="detail"
         :start-date="startDate"
         :end-date="endDate"
+        @ready="liveDetailReady = $event"
       />
       <UTable
         v-else
@@ -187,3 +293,40 @@ const detailRows = computed(() => (data.value?.rows || [])
     </template>
   </section>
 </template>
+
+<style>
+@media print {
+  body:has(.google-report-print-target) :not(:has(.google-report-print-target), .google-report-print-target, .google-report-print-target *) {
+    display: none !important;
+  }
+  body:has(.google-report-print-target), body :has(.google-report-print-target) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+  }
+  .google-report-print-target { border: none; font-size: 9pt; }
+  .google-report-print-target button { display: none !important; }
+  .google-report-print-target, .google-report-print-target * {
+    color: #18212a !important;
+    background-color: transparent !important;
+    border-color: #ccd3d8 !important;
+  }
+  .google-report-print-target table { table-layout: fixed; font-size: 8pt; width: 100%; }
+  .google-report-print-target :is(th, td) {
+    padding: 4pt 2pt !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    font-size: 8pt;
+  }
+  .google-report-print-target :is(th, td):first-child { width: 22%; }
+  .google-report-print-target :is(th, td) * { white-space: normal !important; }
+  .google-report-print-target .overflow-auto { overflow: visible; }
+  .google-report-print-target tr { break-inside: avoid; }
+}
+</style>

@@ -915,6 +915,11 @@ const getClientPortalActions = (clientId?: string | null) => [
   ],
   [
     {
+      label: 'Google Ads client report',
+      icon: 'i-lucide-file-chart-column',
+      onSelect: () => openClientPortal(clientId, '/portal/analytics/google_ads')
+    },
+    {
       label: 'Campaign Analytics',
       icon: 'i-lucide-chart-no-axes-combined',
       onSelect: () => openClientPortal(clientId, '/portal/analytics?metric=leads')
