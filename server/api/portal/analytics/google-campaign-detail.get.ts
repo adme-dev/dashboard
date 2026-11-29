@@ -121,6 +121,9 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 502, statusMessage: 'Google detail unavailable. Try a shorter period or check the account connection.' })
   }
   const columns = ['Start date', 'End date', ...headers]
+  const sortColumn = columns.indexOf(detail === 'actions' ? 'Conversions' : 'Spend')
+  rows.sort((a, b) => Number(b[sortColumn]) - Number(a[sortColumn])
+    || JSON.stringify(a).localeCompare(JSON.stringify(b), 'en-AU'))
   setResponseHeader(event, 'Cache-Control', 'private, no-store')
   if (format === 'csv') {
     if (incomplete) throw createError({ statusCode: 409, statusMessage: 'Complete export unavailable for disconnected or unmapped campaigns' })

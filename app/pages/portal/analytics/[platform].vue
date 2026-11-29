@@ -287,7 +287,7 @@ await Promise.all([refreshOverview(), refreshTrend()])
       />
       <UButton
         icon="i-lucide-printer"
-        label="Export PDF"
+        :label="platform === 'google_ads' ? 'Print entire platform page' : 'Export PDF'"
         size="sm"
         variant="outline"
         color="neutral"

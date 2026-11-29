@@ -155,6 +155,7 @@ export function buildClientCondition(paramIdx: number): string {
              WHEN acm.campaign_name_pattern IS NOT NULL THEN 2 ELSE 4 END AS priority
       FROM ad_account_client_map acm
       LEFT JOIN agency_clients ac ON ac.name = acm.xero_client_name
+        OR (NULLIF(acm.xero_client_code, '') IS NOT NULL AND ac.xero_contact_id = acm.xero_client_code)
       WHERE acm.connection_id = ms.connection_id AND (
         acm.campaign_id = ms.campaign_id OR
         (acm.campaign_id IS NULL AND (acm.campaign_name_pattern IS NULL OR

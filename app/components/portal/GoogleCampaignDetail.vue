@@ -8,8 +8,14 @@ const emit = defineEmits<{ ready: [boolean] }>()
 watch([status, data], () => emit('ready', status.value === 'success' && !!data.value && !data.value.incomplete), { immediate: true })
 const columns = computed(() => data.value?.columns.map((header, index) => ({ accessorKey: 'c' + index, header })) || [])
 const formatter = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 })
+const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' })
+function formatCell(value: string | number | null, header?: string) {
+  if (typeof value !== 'number') return value ?? '—'
+  if (['Spend', 'Avg. CPC', 'Cost / conversion'].includes(header || '')) return currency.format(value)
+  return formatter.format(value) + (header === 'CTR (%)' ? '%' : '')
+}
 const rows = computed(() => data.value?.rows.map(row => Object.fromEntries(row.map((value, index) =>
-  ['c' + index, typeof value === 'number' ? formatter.format(value) : value ?? '—']))) || [])
+  ['c' + index, formatCell(value, data.value?.columns[index])]))) || [])
 </script>
 
 <template>
@@ -20,7 +26,7 @@ const rows = computed(() => data.value?.rows.map(row => Object.fromEntries(row.m
     v-else-if="error"
     color="warning"
     title="Google Ads detail unavailable"
-    :description="error.statusMessage"
+    :description="error.data?.statusMessage || error.statusMessage"
   />
   <div v-else-if="data" class="space-y-2">
     <p class="text-xs text-muted">

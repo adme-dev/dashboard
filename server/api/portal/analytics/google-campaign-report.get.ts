@@ -5,6 +5,8 @@ import { queryRows } from '~~/server/utils/db'
 import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 
+import { confirmedGoogleDeliverySql, previousReportStartSql } from '~~/server/utils/googleCampaignReportCoverage'
+
 const filters = z.object({
   channel: z.enum(['PERFORMANCE_MAX', 'SEARCH']),
   startDate: z.iso.date(),
@@ -43,10 +45,7 @@ export default defineEventHandler(async (event) => {
     WITH windows(period, first_day, last_day) AS (
       VALUES ('Selected', $1::date, $2::date),
         ('Previous period',
-          CASE WHEN $1::date = date_trunc('month', $2::date)::date
-            AND $2::date = (date_trunc('month', $2::date) + interval '1 month - 1 day')::date
-            THEN ($1::date - interval '1 month')::date
-            ELSE $1::date - ($2::date - $1::date + 1) END, $1::date - 1)
+          ${previousReportStartSql('$1', '$2')}, $1::date - 1)
     ), facts AS (
       SELECT ds.*, ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at
       FROM media_spend ms JOIN daily_spend ds ON ds.media_spend_id = ms.id
@@ -76,9 +75,21 @@ export default defineEventHandler(async (event) => {
   if (format === 'csv') {
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
     setResponseHeader(event, 'Content-Disposition', `attachment; filename="google-${channel.toLowerCase()}-${parsed.data.level.toLowerCase()}-${startDate}-${endDate}.csv"`)
+    let receipts: { start: string, end: string }[] = []
+    let exported: Partial<ReportRow>[] = rows.filter(r =>
+      r.level === parsed.data.level && (r.period === 'Selected' || r.level === 'Total'))
+    if (parsed.data.level === 'Day') {
+      receipts = await queryRows<{ start: string, end: string }>(confirmedGoogleDeliverySql('$1', '$2::date', '$3::date'), [client.clientId, startDate, endDate])
+      const observed = new Map(exported.map(row => [row.day, row]))
+      exported = []
+      for (let t = Date.parse(startDate); t <= Date.parse(endDate); t += 86400000) {
+        const day = new Date(t).toISOString().slice(0, 10)
+        exported.push(observed.get(day) ?? { period: 'Selected', level: 'Day', start: startDate, end: endDate, day, observedDays: 0 })
+      }
+    }
     return serializeSafeCsv(
-      ['Channel', 'Period', 'Start date', 'End date', 'Level', 'Campaign', 'Day', 'Observed days', 'Latest campaign sync', 'Spend', 'Impressions', 'Clicks', 'Avg. CPC', 'CTR (%)', 'Conversions', 'Cost / conversion'],
-      rows.filter(r => r.level === parsed.data.level && (r.period === 'Selected' || r.level === 'Total')).map(r => [channel, r.period, r.start, r.end, r.level, r.campaign, r.day, r.observedDays, r.syncedAt ? new Date(r.syncedAt).toISOString() : null, r.spend, r.impressions, r.clicks, r.cpc, r.ctr, r.conversions, r.cpa])
+      ['Channel', 'Period', 'Start date', 'End date', 'Level', 'Coverage', 'Campaign', 'Day', 'Observed days', 'Latest campaign sync', 'Spend', 'Impressions', 'Clicks', 'Avg. CPC', 'CTR (%)', 'Conversions', 'Cost / conversion'],
+      exported.map(r => [channel, r.period, r.start, r.end, r.level, r.observedDays ? 'Stored campaign rows' : receipts.some(p => r.day && r.day >= p.start && r.day <= p.end) ? 'No stored rows; linked account confirmed zero delivery' : 'No stored campaign rows', r.campaign, r.day, r.observedDays, r.syncedAt ? new Date(r.syncedAt).toISOString() : null, r.spend, r.impressions, r.clicks, r.cpc, r.ctr, r.conversions, r.cpa])
     )
   }
   return { rows }

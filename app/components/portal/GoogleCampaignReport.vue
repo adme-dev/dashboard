@@ -13,13 +13,16 @@ const printing = ref(false)
 async function printReport() {
   printing.value = true
   await nextTick()
-  window.addEventListener('afterprint', () => {
+  const reset = () => {
+    window.removeEventListener('afterprint', reset)
     printing.value = false
-  }, { once: true })
+  }
+  window.addEventListener('afterprint', reset, { once: true })
   window.print()
+  setTimeout(reset, 2000)
 }
 interface Context {
-  receipts: { account: string, start: string, end: string }[]
+  receipts: { start: string, end: string }[]
   leads: number
   calls: number | null
   journeys: number | null
@@ -27,7 +30,7 @@ interface Context {
   timezone: string
 }
 const dates = computed(() => ({ startDate: props.startDate, endDate: props.endDate }))
-const { data: context, status: contextStatus } = useLazyFetch<Context>('/api/portal/analytics/dealer-report-context', { query: dates })
+const { data: context, status: contextStatus, error: contextError, refresh: refreshContext } = useLazyFetch<Context>('/api/portal/analytics/dealer-report-context', { query: dates })
 interface Row {
   period: string
   start: string
@@ -82,12 +85,11 @@ const summary = computed(() => {
   return [...periods, { label: 'Relative change', spend: delta('spend'), impressions: delta('impressions'),
     clicks: delta('clicks'), cpc: delta('cpc'), ctr: delta('ctr'), conversions: delta('conversions'), cpa: delta('cpa') }]
 })
-const missingRanges = computed(() => {
-  if (!selected.value) return []
-  const days = new Set(data.value?.rows.filter(r => r.period === 'Selected' && r.level === 'Day').map(r => r.day))
+function missingRanges(period: Row) {
+  const days = new Set(data.value?.rows.filter(r => r.period === period.period && r.level === 'Day').map(r => r.day))
   const ranges: { first: string, last: string }[] = []
   let gap = false
-  for (let t = Date.parse(selected.value.start); t <= Date.parse(selected.value.end); t += 86400000) {
+  for (let t = Date.parse(period.start); t <= Date.parse(period.end); t += 86400000) {
     const day = new Date(t).toISOString().slice(0, 10)
     if (days.has(day)) gap = false
     else if (gap) ranges[ranges.length - 1]!.last = day
@@ -97,7 +99,7 @@ const missingRanges = computed(() => {
     }
   }
   return ranges.map(r => r.first === r.last ? r.first : r.first + ' – ' + r.last)
-})
+}
 const trendMetric = ref<'clicks' | 'impressions'>('clicks')
 const trends = computed(() => totals.value.filter(r => r.observedDays > 0).map((period) => {
   const daily = new Map((data.value?.rows || []).filter(r => r.level === 'Day' && r.period === period.period).map(r => [r.day, r]))
@@ -181,11 +183,13 @@ const detailRows = computed(() => (data.value?.rows || [])
         <p v-if="selected?.syncedAt">
           Latest campaign record synced {{ new Date(selected.syncedAt).toLocaleString('en-AU', { timeZone: context?.timezone || 'Australia/Brisbane', timeZoneName: 'short' }) }}.
         </p>
-        <p v-if="missingRanges.length">
-          Dates without stored campaign rows: {{ missingRanges.join(', ') }}.
-        </p>
-        <p v-for="receipt in context?.receipts" :key="receipt.account + receipt.start">
-          Google confirmed zero spend, clicks and impressions for account {{ receipt.account }} from {{ receipt.start }} to {{ receipt.end }}.
+        <template v-for="r in totals" :key="r.period">
+          <p v-if="missingRanges(r).length">
+            {{ r.period }} dates without stored campaign rows: {{ missingRanges(r).join(', ') }}.
+          </p>
+        </template>
+        <p v-for="receipt in context?.receipts" :key="receipt.start + receipt.end">
+          Google confirmed zero spend, clicks and impressions for a linked Google Ads account from {{ receipt.start }} to {{ receipt.end }}.
         </p>
         <p v-if="context && endDate >= context.today && startDate <= context.today">
           Today’s figures are provisional.
@@ -194,11 +198,16 @@ const detailRows = computed(() => (data.value?.rows || [])
       <h3 class="font-medium">
         Dealer outcomes
       </h3>
+      <UAlert v-if="contextError" color="warning" title="Dealer outcomes and coverage evidence could not be loaded">
+        <template #actions>
+          <UButton label="Retry" variant="outline" @click="refreshContext()" />
+        </template>
+      </UAlert>
       <dl class="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt>Google-attributed conversions · {{ channels[channel] }}</dt><dd>{{ numeric(selected?.conversions ?? null) }}</dd></div>
         <div><dt>Non-test CRM enquiries visible in the portal · all channels</dt><dd>{{ context ? numeric(context.leads) : 'Unavailable' }}</dd></div>
         <div><dt>Recorded calls · Google Ads call reporting, all campaigns</dt><dd>{{ context?.calls ?? 'No verified count' }}</dd></div>
-        <div v-if="context?.journeys">
+        <div v-if="context?.journeys != null">
           <dt>Tracked sessions with a vehicle view followed by a form submission · all channels</dt><dd>{{ numeric(context.journeys) }}</dd>
         </div>
       </dl>

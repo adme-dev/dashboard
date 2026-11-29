@@ -88,11 +88,24 @@ it('marks disconnected scopes as incomplete and refuses a partial CSV', async ()
 
 it.each(['Total', 'Campaign', 'Day'])('exports only the requested %s grain', async (level) => {
   const fixtures = ['Selected', 'Previous period'].flatMap(period =>
-    ['Total', 'Campaign', 'Day'].map(grain => ({ period, level: grain, campaign: period + '-' + grain })))
+    ['Total', 'Campaign', 'Day'].map(grain => ({ period, level: grain, day: grain === 'Day' ? '2026-10-06' : null, observedDays: 1, campaign: period + '-' + grain })))
   mocks.db.mockResolvedValue(fixtures)
   const csv = await summary(event(range + '&channel=SEARCH&format=csv&level=' + level))
   expect(typeof csv).toBe('string')
   const lines = String(csv).split('\r\n').slice(1)
-  expect(lines).toHaveLength(level === 'Total' ? 2 : 1)
+  expect(lines).toHaveLength(level === 'Total' ? 2 : level === 'Day' ? 31 : 1)
+  if (level === 'Day') {
+    expect(lines[0]).toContain('No stored campaign rows,,2026-10-01,0,')
+    expect(lines[5]).toContain('Stored campaign rows,Selected-Day,2026-10-06,1,')
+  }
   expect(lines.every(line => line.includes(',' + level + ','))).toBe(true)
+})
+
+it('labels a missing day covered by a receipt without inventing conversion counts', async () => {
+  mocks.db.mockResolvedValueOnce([]).mockResolvedValueOnce([{ start: '2026-10-01', end: '2026-10-05' }])
+  const csv = String(await summary(event(range + '&channel=SEARCH&format=csv&level=Day')))
+  const lines = csv.split('\r\n')
+  expect(lines[1]).toContain('linked account confirmed zero delivery,,2026-10-01,0,')
+  expect(lines[6]).toContain('No stored campaign rows,,2026-10-06,0,')
+  expect(lines[1]?.endsWith(',,,,,,,,')).toBe(true)
 })
