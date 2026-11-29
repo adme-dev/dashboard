@@ -401,6 +401,12 @@ onMounted(() => {
 }
 
 @media print {
+  html:has(.client-report-print-page),
+  body:has(.client-report-print-page) {
+    background: white;
+    color-scheme: light;
+  }
+
   .client-report-print-toolbar,
   .client-report-print-state {
     display: none !important;
