@@ -44,8 +44,8 @@ export function leadPlatformForSourceSql(alias = 'l'): string {
   END`
 }
 
-export function leadDateBucketSql(groupBy: string): string {
-  if (groupBy === 'week') return `DATE_TRUNC('week', l.submitted_at)::date`
-  if (groupBy === 'month') return `DATE_TRUNC('month', l.submitted_at)::date`
-  return `l.submitted_at::date`
+export function leadDateBucketSql(groupBy: string, timestamp = 'l.submitted_at'): string {
+  if (groupBy === 'week') return `DATE_TRUNC('week', ${timestamp})::date`
+  if (groupBy === 'month') return `DATE_TRUNC('month', ${timestamp})::date`
+  return `${timestamp}::date`
 }

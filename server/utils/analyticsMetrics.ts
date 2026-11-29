@@ -48,13 +48,13 @@ export function computeMetrics(
   impressions: number,
   clicks: number,
   conversions: number,
-  revenue: number
+  revenue: number | null
 ): ComputedMetrics {
   return {
     cpc: clicks > 0 ? spend / clicks : null,
     cpm: impressions > 0 ? (spend / impressions) * 1000 : null,
     ctr: impressions > 0 ? (clicks / impressions) * 100 : null,
-    roas: spend > 0 && revenue > 0 ? revenue / spend : null,
+    roas: spend > 0 && revenue != null && revenue > 0 ? revenue / spend : null,
     costPerConversion: conversions > 0 ? spend / conversions : null,
     conversionRate: clicks > 0 ? (conversions / clicks) * 100 : null
   }
@@ -143,35 +143,28 @@ export function formatCompact(value: number): string {
   return value.toFixed(0)
 }
 
-/**
- * Build a SQL WHERE condition to match media_spend rows for a given client.
- * Checks 3 paths:
- *  1. Direct ms.client_id match
- *  2. social_connections.client_id (ad account → client link)
- *  3. ad_account_client_map (campaign-level mapping, if configured)
- *
- * @param paramIdx - The $N placeholder index for the clientId parameter
- * @returns SQL condition string (caller must push clientId into params at paramIdx)
- */
+/** Resolve one reporting owner. Conflicting or unresolved mappings at the
+ * winning priority suppress the row for every client. */
 export function buildClientCondition(paramIdx: number): string {
-  return `(
-    ms.client_id = $${paramIdx}
-    OR EXISTS (
-      SELECT 1 FROM social_connections sc
-      WHERE sc.id = ms.connection_id AND sc.client_id = $${paramIdx}
-    )
-    OR EXISTS (
-      SELECT 1 FROM ad_account_client_map acm
-      JOIN agency_clients ac ON ac.name = acm.xero_client_name
-      WHERE ac.id = $${paramIdx}
-        AND acm.connection_id = ms.connection_id
-        AND (
-          acm.campaign_id = ms.campaign_id
-          OR (acm.campaign_name_pattern IS NOT NULL AND ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')
-          OR (acm.campaign_id IS NULL AND acm.campaign_name_pattern IS NULL)
-        )
-    )
-  )`
+  return `($${paramIdx}::uuid = (
+    SELECT CASE WHEN COUNT(owner) = COUNT(*) AND COUNT(DISTINCT owner) = 1
+                THEN MIN(owner::text)::uuid END
+    FROM (
+      SELECT ac.id AS owner,
+        CASE WHEN acm.campaign_id IS NOT NULL THEN 1
+             WHEN acm.campaign_name_pattern IS NOT NULL THEN 2 ELSE 4 END AS priority
+      FROM ad_account_client_map acm
+      LEFT JOIN agency_clients ac ON ac.name = acm.xero_client_name
+        OR (NULLIF(acm.xero_client_code, '') IS NOT NULL AND ac.xero_contact_id = acm.xero_client_code)
+      WHERE acm.connection_id = ms.connection_id AND (
+        acm.campaign_id = ms.campaign_id OR
+        (acm.campaign_id IS NULL AND (acm.campaign_name_pattern IS NULL OR
+          ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')))
+      UNION ALL SELECT ms.client_id, 3 WHERE ms.client_id IS NOT NULL
+      UNION ALL SELECT sc.client_id, 5 FROM social_connections sc
+        WHERE sc.id = ms.connection_id AND sc.client_id IS NOT NULL
+    ) candidates GROUP BY priority ORDER BY priority LIMIT 1
+  ))`
 }
 
 /**
@@ -187,6 +180,22 @@ export function buildClientCondition(paramIdx: number): string {
  */
 export function dailySpendWindow(startIdx: number, endIdx: number): string {
   return `ds.spend_date BETWEEN $${startIdx} AND $${endIdx}`
+}
+
+// Legacy campaigns without provider IDs retain their name-based identity.
+export const campaignGroupSql = 'ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END'
+
+// Match a campaign across the whole selected period, preserving all its daily rows.
+export function campaignHavingSql(searchParam?: number, runningOnly = false) {
+  const filters: string[] = []
+  if (searchParam) filters.push(`bool_or(ms.campaign_name ILIKE $${searchParam})`)
+  if (runningOnly) {
+    const latest = 'ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id'
+    filters.push(`(array_agg((ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
+      AND (ms.campaign_status IS NULL OR upper(ms.campaign_status) IN ('ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'))
+      ${latest}))[1]`)
+  }
+  return filters.length ? 'HAVING ' + filters.join(' AND ') : ''
 }
 
 /**

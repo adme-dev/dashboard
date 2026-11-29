@@ -126,7 +126,7 @@ describe('get_capabilities', () => {
       note: 'requires confirm_action with ack:true regardless of caller authority'
     })
     expect((result as any).data.governance.godModeBypass).toContain('direct-execute')
-    expect((result as any).data.dataSync.adSpend.cron).toBe('0 20 * * *')
+    expect((result as any).data.dataSync.adSpend.cron).toBe('30 19 * * *')
     expect((result as any).data.dataSync.adSpend).toHaveProperty('lastRunAt')
     expect((result as any).data.dataSync.adSpend).toHaveProperty('coverageBaselinePresent')
     expect((result as any).data.servedCatalog).toEqual({

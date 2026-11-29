@@ -164,7 +164,8 @@ const API_INVENTORY = {
   // Slide JPEG export adds one team-scoped Banner Studio GET.
   // Banner audio adds a project-scoped catalogue GET and an idempotent managed-asset POST.
   // Both use the shared write and project scope helper; the transaction lives in that service.
-  totalRouteFiles: 2417,
+  // The thirteen dealer reporting GETs require portal analytics access. Mutation registrations are unchanged.
+  totalRouteFiles: 2430,
   mutationRouteFiles: 1320,
   // Banner asset metadata now also checks write access and the asset’s client or owner.
   explicitlyGuardedMutationFiles: 441,
@@ -220,7 +221,7 @@ describe('God mode route isolation inventory', () => {
   // Governance phase 4 adds one client-scoped read (clients/[id]/change-history.get.ts).
       // Marketing alerts adds one cron-secret POST; no authority bypass.
       // Import image as layers adds a guarded POST and a GET and retires the unguarded decompose POST.
-      totalRouteFiles: 2417,
+      totalRouteFiles: 2430,
       mutationRouteFiles: 1320,
       explicitlyGuardedMutationFiles: 441,
       guardedMutationFilesWithTransactionCall: 59

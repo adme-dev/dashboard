@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
         SUM(ds.impressions) as impressions,
         SUM(ds.clicks) as clicks,
         SUM(ds.conversions) as conversions,
-        0 as revenue
+        NULLIF(SUM(ds.revenue), 0) as revenue
       FROM daily_spend ds
       JOIN media_spend ms ON ds.media_spend_id = ms.id
       WHERE ${where}
@@ -66,7 +66,7 @@ export default defineEventHandler(async (event) => {
       impressions: toNum(r.impressions),
       clicks: toNum(r.clicks),
       conversions: toNum(r.conversions),
-      revenue: toNum(r.revenue),
+      revenue: r.revenue == null ? null : toNum(r.revenue)
     }))
   } catch (error) {
     console.error('Analytics daily spend failed:', error)

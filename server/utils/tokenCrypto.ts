@@ -12,11 +12,13 @@
  * Postgres' `pg` driver accepts Uint8Array for bytea bindings.
  */
 
+import { getCachedCfBinding } from './cfBindings'
+
 const ALG = 'AES-GCM'
 const IV_LENGTH = 12 // 96-bit IV recommended for GCM
 const KEY_LENGTH_BYTES = 32 // 256-bit key
 
-let _cachedKey: CryptoKey | null = null
+let cachedKey: { source: string, key: CryptoKey } | undefined
 
 function base64ToBytes(b64: string): Uint8Array {
   // atob is available in Node 18+ and CF Workers.
@@ -31,31 +33,26 @@ function toUint8(input: Uint8Array | ArrayBuffer): Uint8Array {
 }
 
 async function getKey(): Promise<CryptoKey> {
-  if (_cachedKey) return _cachedKey
-
-  const keyB64 = process.env.REPO_TOKEN_ENCRYPTION_KEY
-  if (!keyB64) {
-    throw new Error(
-      'REPO_TOKEN_ENCRYPTION_KEY is not set. '
-      + 'Generate one with `node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'base64\'))"`',
-    )
-  }
+  const keyB64 = getCachedCfBinding('REPO_TOKEN_ENCRYPTION_KEY') || process.env.REPO_TOKEN_ENCRYPTION_KEY
+  if (!keyB64) throw new Error('REPO_TOKEN_ENCRYPTION_KEY is not configured')
+  if (cachedKey?.source === keyB64) return cachedKey.key
 
   const keyBytes = base64ToBytes(keyB64)
   if (keyBytes.length !== KEY_LENGTH_BYTES) {
     throw new Error(
-      `REPO_TOKEN_ENCRYPTION_KEY must decode to ${KEY_LENGTH_BYTES} bytes (got ${keyBytes.length})`,
+      `REPO_TOKEN_ENCRYPTION_KEY must decode to ${KEY_LENGTH_BYTES} bytes (got ${keyBytes.length})`
     )
   }
 
-  _cachedKey = await crypto.subtle.importKey(
+  const key = await crypto.subtle.importKey(
     'raw',
     keyBytes as BufferSource,
     ALG,
     false,
-    ['encrypt', 'decrypt'],
+    ['encrypt', 'decrypt']
   )
-  return _cachedKey
+  cachedKey = { source: keyB64, key }
+  return key
 }
 
 export interface EncryptedToken {
@@ -73,7 +70,7 @@ export async function encryptToken(plaintext: string): Promise<EncryptedToken> {
 
 export async function decryptToken(
   ciphertext: Uint8Array | ArrayBuffer,
-  iv: Uint8Array | ArrayBuffer,
+  iv: Uint8Array | ArrayBuffer
 ): Promise<string> {
   const key = await getKey()
   const ctBytes = toUint8(ciphertext)
@@ -81,7 +78,7 @@ export async function decryptToken(
   const decrypted = await crypto.subtle.decrypt(
     { name: ALG, iv: ivBytes as BufferSource },
     key,
-    ctBytes as BufferSource,
+    ctBytes as BufferSource
   )
   return new TextDecoder().decode(decrypted)
 }

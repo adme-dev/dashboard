@@ -87,11 +87,12 @@ export const ROUTES: Record<string, string[]> = {
   // daily — create review-only Auto Feed drafts. The endpoint is a no-op until
   // DEALER_FEEDS_ENABLED is set and deduplicates every feed item per rule.
   '10 4 * * *': ['/api/cron/feed-post-rules'],
-  // daily 20:00 UTC (06:00 AEST) — ad-spend sync, so the 9am Melbourne budget check reads same-day data instead of spend pulled at 4pm the previous day. Meta fans out per account via queue; other
+  // daily 19:30 UTC (05:30 AEST) — allow 30 minutes for the previous day’s reporting sync.
+  // Meta fans out per account via queue; other
   // platforms run as background syncs. The endpoint returns immediately so this
   // never hits the function time limit. Replaces the ai-agent-worker path,
   // which ran every platform synchronously and never completed.
-  '0 20 * * *': ['/api/cron/sync-spend'],
+  '30 19 * * *': ['/api/cron/sync-spend'],
   // daily 21:45 UTC (07:45 Melbourne) — pre-morning refresh so the 08:36
   // pacing check normally starts from same-morning provider data.
   '45 21 * * *': ['/api/cron/sync-spend'],

@@ -6,8 +6,9 @@
  *               groupBy (day|week|month), clientId?, platform? (comma-separated)
  */
 import { queryRows } from '~~/server/utils/db'
+import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 import { requireAuth } from '~~/server/utils/auth'
-import { computeMetrics, toNum, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { computeMetrics, toNum, toDateOnly, buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import {
   leadDateBucketSql,
   leadPlatformForSourceSql
@@ -16,6 +17,7 @@ import {
 const VALID_METRICS = ['spend', 'impressions', 'clicks', 'cpc', 'cpm', 'ctr', 'roas', 'leads', 'costPerLead'] as const
 
 interface TrendRaw {
+  hasSpend: boolean
   spend: number
   impressions: number
   clicks: number
@@ -47,84 +49,50 @@ export default defineEventHandler(async (event) => {
   const platforms = q.platform ? String(q.platform).split(',').map(p => p.trim()).filter(Boolean) : null
 
   try {
-    let rows: Record<string, unknown>[]
+    const conditions: string[] = [`ds.spend_date >= $1`, `ds.spend_date <= $2`]
+    const params: unknown[] = [startDate, endDate]
+    let idx = 3
 
-    if (groupBy === 'day' || groupBy === 'week') {
-      // Query daily_spend joined to media_spend for platform/client filtering
-      const conditions: string[] = [`ds.spend_date >= $1`, `ds.spend_date <= $2`]
-      const params: unknown[] = [startDate, endDate]
-      let idx = 3
-
-      if (clientId) {
-        conditions.push(buildClientCondition(idx))
-        params.push(clientId)
-        idx++
-      }
-      if (platforms && platforms.length > 0) {
-        conditions.push(`ms.platform = ANY($${idx})`)
-        params.push(platforms)
-        idx++
-      }
-
-      const dateExpr = groupBy === 'week'
-        ? `DATE_TRUNC('week', ds.spend_date)::date`
-        : `ds.spend_date`
-
-      rows = await queryRows(`
-        SELECT
-          ${dateExpr} as date,
-          ms.platform,
-          SUM(ds.spend) as spend,
-          SUM(ds.impressions) as impressions,
-          SUM(ds.clicks) as clicks,
-          SUM(ds.conversions) as conversions,
-          0 as revenue
-        FROM daily_spend ds
-        JOIN media_spend ms ON ds.media_spend_id = ms.id
-        WHERE ${conditions.join(' AND ')}
-        GROUP BY ${dateExpr}, ms.platform
-        ORDER BY date
-      `, params)
-    } else {
-      // groupBy === 'month' — query media_spend directly
-      const conditions: string[] = [`ms.period >= $1`, `ms.period <= $2`]
-      const params: unknown[] = [startDate.slice(0, 7), endDate.slice(0, 7)]
-      let idx = 3
-
-      if (clientId) {
-        conditions.push(buildClientCondition(idx))
-        params.push(clientId)
-        idx++
-      }
-      if (platforms && platforms.length > 0) {
-        conditions.push(`ms.platform = ANY($${idx})`)
-        params.push(platforms)
-        idx++
-      }
-
-      rows = await queryRows(`
-        SELECT
-          ms.period as date,
-          ms.platform,
-          SUM(ms.actual_spend) as spend,
-          SUM(ms.impressions) as impressions,
-          SUM(ms.clicks) as clicks,
-          SUM(ms.conversions) as conversions,
-          0 as revenue
-        FROM media_spend ms
-        WHERE ${conditions.join(' AND ')}
-        GROUP BY ms.period, ms.platform
-        ORDER BY ms.period
-      `, params)
+    if (clientId) {
+      conditions.push(buildClientCondition(idx))
+      params.push(clientId)
+      idx++
+    }
+    if (platforms && platforms.length > 0) {
+      conditions.push(`ms.platform = ANY($${idx})`)
+      params.push(platforms)
+      idx++
     }
 
+    const dateExpr = groupBy === 'week'
+      ? `DATE_TRUNC('week', ds.spend_date)::date`
+      : groupBy === 'month' ? `DATE_TRUNC('month', ds.spend_date)::date` : `ds.spend_date`
+
+    const rows = await queryRows(`
+      SELECT
+        ${dateExpr} as date,
+        ms.platform,
+        SUM(ds.spend) as spend,
+        SUM(ds.impressions) as impressions,
+        SUM(ds.clicks) as clicks,
+        SUM(ds.conversions) as conversions,
+        NULLIF(SUM(ds.revenue), 0) as revenue
+      FROM daily_spend ds
+      JOIN media_spend ms ON ds.media_spend_id = ms.id
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY ${dateExpr}, ms.platform
+      ORDER BY date
+    `, params)
+
+    const timezone = clientId ? await resolveClientTimezone(clientId) : 'UTC'
     const leadConditions = [
       'l.deleted_at IS NULL',
-      'l.submitted_at >= $1::date',
-      `l.submitted_at < ($2::date + INTERVAL '1 day')`
+      'l.is_test = FALSE',
+      'l.submitted_at >= ($1::timestamp AT TIME ZONE $3::text)',
+      `l.submitted_at < (($2::date + 1)::timestamp AT TIME ZONE $3::text)`
     ]
-    const leadParams: unknown[] = [startDate, endDate]
-    let leadIdx = 3
+    const leadParams: unknown[] = [startDate, endDate, timezone]
+    let leadIdx = 4
     if (clientId) {
       leadConditions.push(`l.client_id = $${leadIdx}`)
       leadParams.push(clientId)
@@ -136,7 +104,7 @@ export default defineEventHandler(async (event) => {
       leadIdx++
     }
 
-    const leadDateExpr = leadDateBucketSql(groupBy)
+    const leadDateExpr = leadDateBucketSql(groupBy, '(l.submitted_at AT TIME ZONE $3::text)')
     const leadRows = await queryRows<Record<string, unknown>>(`
       SELECT
         ${leadDateExpr} as date,
@@ -152,13 +120,16 @@ export default defineEventHandler(async (event) => {
     const dateMap = new Map<string, { byPlatform: Map<string, TrendRaw> }>()
 
     for (const r of rows) {
-      const dateKey = String(r.date).slice(0, groupBy === 'month' ? 7 : 10)
+      const date = toDateOnly(r.date)
+      if (!date) continue
+      const dateKey = date.slice(0, groupBy === 'month' ? 7 : 10)
       const platform = String(r.platform)
       if (!dateMap.has(dateKey)) {
         dateMap.set(dateKey, { byPlatform: new Map() })
       }
       const entry = dateMap.get(dateKey)!
       entry.byPlatform.set(platform, {
+        hasSpend: true,
         spend: toNum(r.spend),
         impressions: toNum(r.impressions),
         clicks: toNum(r.clicks),
@@ -169,13 +140,16 @@ export default defineEventHandler(async (event) => {
     }
 
     for (const r of leadRows) {
-      const dateKey = String(r.date).slice(0, groupBy === 'month' ? 7 : 10)
+      const date = toDateOnly(r.date)
+      if (!date) continue
+      const dateKey = date.slice(0, groupBy === 'month' ? 7 : 10)
       const platform = String(r.platform)
       if (!dateMap.has(dateKey)) {
         dateMap.set(dateKey, { byPlatform: new Map() })
       }
       const entry = dateMap.get(dateKey)!
       const current = entry.byPlatform.get(platform) ?? {
+        hasSpend: false,
         spend: 0,
         impressions: 0,
         clicks: 0,
@@ -197,7 +171,7 @@ export default defineEventHandler(async (event) => {
       let totalConversions = 0
       let totalRevenue = 0
       let totalLeads = 0
-      const byPlatform: Record<string, number> = {}
+      const byPlatform: Record<string, number | null> = {}
 
       for (const [platform, raw] of entry.byPlatform) {
         totalSpend += raw.spend
@@ -212,6 +186,7 @@ export default defineEventHandler(async (event) => {
       }
 
       const value = getMetricValue(metric, {
+        hasSpend: Array.from(entry.byPlatform.values()).some(row => row.hasSpend),
         spend: totalSpend,
         impressions: totalImpressions,
         clicks: totalClicks,
@@ -230,17 +205,18 @@ export default defineEventHandler(async (event) => {
   }
 })
 
-function getMetricValue(metric: string, raw: TrendRaw): number {
+function getMetricValue(metric: string, raw: TrendRaw): number | null {
+  if (!raw.hasSpend && metric !== 'leads') return null
   if (metric === 'spend') return raw.spend
   if (metric === 'impressions') return raw.impressions
   if (metric === 'clicks') return raw.clicks
   if (metric === 'leads') return raw.leads
-  if (metric === 'costPerLead') return raw.leads > 0 ? raw.spend / raw.leads : 0
+  if (metric === 'costPerLead') return raw.leads > 0 ? raw.spend / raw.leads : null
 
   const m = computeMetrics(raw.spend, raw.impressions, raw.clicks, raw.conversions, raw.revenue)
-  if (metric === 'cpc') return m.cpc ?? 0
-  if (metric === 'cpm') return m.cpm ?? 0
-  if (metric === 'ctr') return m.ctr ?? 0
-  if (metric === 'roas') return m.roas ?? 0
+  if (metric === 'cpc') return m.cpc
+  if (metric === 'cpm') return m.cpm
+  if (metric === 'ctr') return m.ctr
+  if (metric === 'roas') return m.roas
   return 0
 }

@@ -4,9 +4,12 @@
  *
  * Query params: startDate, endDate, platform?, search?
  */
+import { z } from 'zod'
+import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 import { queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
+import { dailySpendWindow, computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -25,15 +28,16 @@ export default defineEventHandler(async (event) => {
 
   const startDate = q.startDate as string
   const endDate = q.endDate as string
-  if (!startDate || !endDate) {
+  if (!z.iso.date().safeParse(startDate).success || !z.iso.date().safeParse(endDate).success || startDate > endDate) {
     throw createError({ statusCode: 400, statusMessage: 'startDate and endDate are required' })
   }
 
   const platforms = q.platform ? String(q.platform).split(',').map(p => p.trim()).filter(Boolean) : null
+  const runningOnly = ['1', 'true'].includes(String(q.runningOnly || '').toLowerCase())
   const search = q.search as string | undefined
 
-  const conditions: string[] = ['ms.period >= $1', 'ms.period <= $2', buildClientCondition(3)]
-  const params: unknown[] = [startDate.slice(0, 7), endDate.slice(0, 7), clientId]
+  const conditions: string[] = [dailySpendWindow(1, 2), buildClientCondition(3)]
+  const params: unknown[] = [startDate, endDate, clientId]
   let idx = 4
 
   if (platforms && platforms.length > 0) {
@@ -41,13 +45,15 @@ export default defineEventHandler(async (event) => {
     params.push(platforms)
     idx++
   }
+  if (runningOnly && !platforms?.length) conditions.push('ms.platform IN (\'google_ads\', \'meta\')')
+  const searchParam = search ? idx : undefined
   if (search) {
     const escaped = String(search).replace(/%/g, '\\%').replace(/_/g, '\\_')
-    conditions.push(`ms.campaign_name ILIKE $${idx}`)
     params.push(`%${escaped}%`)
     idx++
   }
 
+  const having = campaignHavingSql(searchParam, runningOnly)
   const where = conditions.join(' AND ')
 
   try {
@@ -56,21 +62,26 @@ export default defineEventHandler(async (event) => {
     idx++
     params.push(endDate)
     const leadEndIdx = idx
+    idx++
+    const timezoneIdx = idx
+    params.push(await resolveClientTimezone(clientId))
 
     const rows = await queryRows(`
       WITH campaigns AS (
         SELECT
-          ms.campaign_name,
+          (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
           ms.campaign_id,
-          SUM(ms.actual_spend) as spend,
-          SUM(ms.impressions) as impressions,
-          SUM(ms.clicks) as clicks,
-          SUM(ms.conversions) as conversions,
-          COALESCE(SUM(ms.revenue), 0) as revenue
+          SUM(ds.spend) as spend,
+          SUM(ds.impressions) as impressions,
+          SUM(ds.clicks) as clicks,
+          SUM(ds.conversions) as conversions,
+          NULLIF(SUM(ds.revenue), 0) as revenue
         FROM media_spend ms
+        JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.campaign_name, ms.platform, ms.campaign_id
+        GROUP BY ${campaignGroupSql}
+        ${having}
       )
       SELECT
         c.*,
@@ -86,8 +97,8 @@ export default defineEventHandler(async (event) => {
         FROM leads l
         WHERE l.client_id = $3
           AND l.deleted_at IS NULL
-          AND l.submitted_at >= $${leadStartIdx}::date
-          AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
+          AND l.submitted_at >= ($${leadStartIdx}::timestamp AT TIME ZONE $${timezoneIdx}::text)
+          AND l.submitted_at < (($${leadEndIdx}::date + 1)::timestamp AT TIME ZONE $${timezoneIdx}::text)
           AND l.source = ${leadSourceForPlatformSql('c')}
           AND (
             (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
@@ -124,13 +135,13 @@ export default defineEventHandler(async (event) => {
       const impressions = toNum(r.impressions)
       const clicks = toNum(r.clicks)
       const conversions = toNum(r.conversions)
-      const revenue = toNum(r.revenue)
+      const revenue = r.revenue == null ? null : toNum(r.revenue)
       const leadCount = Number(r.lead_count || 0)
       const m = computeMetrics(spend, impressions, clicks, conversions, revenue)
 
       return [
         ANALYTICS_PLATFORM_LABELS[r.platform] || r.platform,
-        escapeCsv(r.campaign_name || ''),
+        r.campaign_name || '',
         spend.toFixed(2),
         impressions,
         clicks,
@@ -142,15 +153,16 @@ export default defineEventHandler(async (event) => {
         Number(r.lead_lost_count || 0),
         leadCount > 0 ? (spend / leadCount).toFixed(2) : '',
         conversions,
-        revenue.toFixed(2),
+        revenue?.toFixed(2) ?? '',
         m.cpc !== null ? m.cpc.toFixed(2) : '',
         m.cpm !== null ? m.cpm.toFixed(2) : '',
         m.ctr !== null ? m.ctr.toFixed(2) : '',
         m.roas !== null ? m.roas.toFixed(2) : ''
-      ].join(',')
+      ]
     })
 
-    const csv = [headers.join(','), ...csvRows].join('\n')
+    const csv = serializeSafeCsv(headers, csvRows)
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
 
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
     setResponseHeader(event, 'Content-Disposition', `attachment; filename="portal-analytics-${startDate}-${endDate}.csv"`)
@@ -161,10 +173,3 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, statusMessage: 'Failed to export analytics data' })
   }
 })
-
-function escapeCsv(val: string): string {
-  if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-    return `"${val.replace(/"/g, '""')}"`
-  }
-  return val
-}

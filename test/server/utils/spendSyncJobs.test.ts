@@ -91,6 +91,14 @@ describe('spendSyncJobs', () => {
     ])
   })
 
+  it('flags failed daily coverage even when monthly campaigns were written', async () => {
+    const { recordSyncJobAccountResult } = await import('~~/server/utils/spendSyncJobs')
+    await recordSyncJobAccountResult('job-1', {
+      synced: 12, totalSpend: 100, failures: [{ account: 'A', reason: 'Daily coverage failed: provider unavailable' }]
+    })
+    expect(mockQueryOne.mock.calls[0]![1][4]).toBe(true)
+  })
+
   it('marks the final chunked fan-in update as failed when all accounts failed', async () => {
     const { recordSyncJobAccountResult } = await import('~~/server/utils/spendSyncJobs')
 

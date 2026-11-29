@@ -256,7 +256,7 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
         try {
           dailyInsights.push(...await getCampaignDailyInsightsById(known.campaign_id, conn.access_token, month, year))
         } catch (err: any) {
-          console.warn('[MetaSync] Direct daily campaign fallback failed:', sanitizeSpendSyncFailureReason(err?.message))
+          failures.push({ account: conn.account_name, reason: `Daily coverage failed for campaign fallback: ${sanitizeSpendSyncFailureReason(err?.message)}` })
         }
       }
     } else {
@@ -284,10 +284,7 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
       }
     }
   } catch (err: any) {
-    console.error(
-      `[MetaSync] Daily spend failed for ${conn.account_name}:`,
-      sanitizeSpendSyncFailureReason(err?.message)
-    )
+    failures.push({ account: conn.account_name, reason: `Daily coverage failed: ${sanitizeSpendSyncFailureReason(err?.message)}` })
   }
 
   // Persist succeeded (not halted) → this run becomes the next coverage baseline for the source.
@@ -560,7 +557,7 @@ async function processGoogleConnection(
   const ratioPercent = (value: unknown) => value == null || !Number.isFinite(Number(value)) ? null : Number(value) * 100
 
   for (const campaign of campaigns) {
-    if (campaign.spend === 0) continue
+    if ([campaign.spend, campaign.clicks, campaign.impressions, campaign.conversions, campaign.conversionsValue].every(value => value === 0)) continue
     totalSpend += campaign.spend
 
     let clientId: string | null = connectionClient?.id || conn.client_id || null
@@ -682,7 +679,7 @@ async function processGoogleConnection(
       }
     }
   } catch (err: any) {
-    console.error(`[GoogleSync] Daily spend failed for ${conn.account_name}:`, err.message)
+    failures.push({ account: conn.account_name, reason: `Daily coverage failed: ${sanitizeSpendSyncFailureReason(err?.message)}` })
   }
 
   // Persist succeeded (not halted) → this run becomes the next coverage baseline for the source.

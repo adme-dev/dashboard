@@ -17,6 +17,7 @@ import {
   sanitizeDiagnosticText,
   type PolicyIssue,
 } from '~~/server/utils/adDiagnostics'
+import { googleAdsRequest } from '~~/server/utils/googleAds/api'
 import { executeGoogleAdsQuery } from '~~/server/utils/googleAds/query'
 import { GOOGLE_ADS_BASE_URL } from '~~/server/utils/googleAds/version'
 
@@ -422,6 +423,45 @@ export function googleBudgetTypeFromPeriod(period: string | null | undefined): '
   return null
 }
 
+// Sync queries are fixed by this module and must retrieve the complete result set.
+async function readSpendPages(
+  customerId: string, accessToken: string, developerToken: string, query: string, loginCustomerId?: string
+) {
+  const id = customerId.replace(/-/g, '')
+  if (!/^\d{10}$/.test(id)) throw new Error('Invalid Google Ads customer ID')
+  const rows: GoogleSpendRow[] = []
+  const seen = new Set<string>()
+  let pageToken: string | undefined
+  do {
+    const { data } = await googleAdsRequest<{ results?: GoogleSpendRow[], nextPageToken?: string }>({
+      path: `/customers/${id}/googleAds:search`,
+      method: 'POST',
+      auth: { accessToken, developerToken, loginCustomerId },
+      body: pageToken ? { query, pageToken } : { query },
+      write: false,
+      normalizeErrors: false
+    })
+    if (!data || typeof data !== 'object' || Array.isArray(data)
+      || (data.results !== undefined && !Array.isArray(data.results))) {
+      throw new Error('Invalid Google Ads spend response')
+    }
+    for (const row of data.results ?? []) rows.push(row)
+    pageToken = data.nextPageToken
+    if (pageToken) {
+      if (seen.has(pageToken)) throw new Error('Google Ads repeated a spend page token')
+      seen.add(pageToken)
+    }
+  } while (pageToken)
+  return rows
+}
+
+interface GoogleSpendRow {
+  campaign: { id: string, name?: string, status?: string, advertisingChannelType?: string, endDateTime?: string, biddingStrategyType?: string }
+  campaignBudget?: { period?: string }
+  metrics?: { costMicros?: string, impressions?: string, clicks?: string, conversions?: string, conversionsValue?: string }
+  segments?: { date: string }
+}
+
 /**
  * Get monthly spend aggregated by campaign
  * Google Ads amounts are in cost_micros — divide by 1,000,000 for dollars
@@ -454,13 +494,13 @@ export async function getMonthlySpend(
     WHERE segments.date BETWEEN '${since}' AND '${until}'
     ORDER BY campaign.name
   `
-  const results = await gaqlQuery(customerId, token, developerToken, query, loginCustomerId)
+  const results = await readSpendPages(customerId, token, developerToken, query, loginCustomerId)
 
-  return results.map((r: any) => {
+  return results.map((r) => {
     const costMicros = r.metrics?.costMicros || '0'
     return {
       campaignId: String(r.campaign.id),
-      campaignName: r.campaign.name,
+      campaignName: r.campaign.name ?? '',
       costMicros,
       spend: parseInt(costMicros, 10) / 1_000_000,
       impressions: parseInt(r.metrics?.impressions || '0', 10),
@@ -518,13 +558,14 @@ export async function getDailySpend(
     WHERE segments.date BETWEEN '${since}' AND '${until}'
     ORDER BY segments.date
   `
-  const results = await gaqlQuery(customerId, token, developerToken, query, loginCustomerId)
+  const results = await readSpendPages(customerId, token, developerToken, query, loginCustomerId)
 
-  return results.map((r: any) => {
+  return results.map((r) => {
+    if (!r.segments?.date) throw new Error('Google Ads daily spend row is missing its date')
     const costMicros = r.metrics?.costMicros || '0'
     return {
       campaignId: String(r.campaign.id),
-      campaignName: r.campaign.name,
+      campaignName: r.campaign.name ?? '',
       date: r.segments.date,
       spend: parseInt(costMicros, 10) / 1_000_000,
       impressions: parseInt(r.metrics?.impressions || '0', 10),

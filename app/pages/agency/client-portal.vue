@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { format } from 'date-fns'
+import { apiErrorStatus } from '~/utils/apiError'
 import { navigateToPortalDocument } from '~/utils/portalAgencyAccessNavigation'
 import {
   createClientPortalAccessRequestSession,
@@ -17,6 +18,7 @@ definePageMeta({
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
+const { canAccessInvoices } = useAuth()
 const { fetch: apiFetch } = useAuthenticatedFetch()
 const portalAccessRequests = createClientPortalAccessRequestSession(apiFetch)
 
@@ -915,6 +917,16 @@ const getClientPortalActions = (clientId?: string | null) => [
   ],
   [
     {
+      label: 'Full client report',
+      icon: 'i-lucide-file-spreadsheet',
+      onSelect: () => openClientPortal(clientId, '/portal/analytics/report')
+    },
+    {
+      label: 'Google Ads client report',
+      icon: 'i-lucide-file-chart-column',
+      onSelect: () => openClientPortal(clientId, '/portal/analytics/google_ads')
+    },
+    {
       label: 'Campaign Analytics',
       icon: 'i-lucide-chart-no-axes-combined',
       onSelect: () => openClientPortal(clientId, '/portal/analytics?metric=leads')
@@ -981,25 +993,51 @@ const clientListInsight = computed(() => {
 const selectedDashboardQuery = computed(() => selectedAccessClientId.value
   ? { clientId: selectedAccessClientId.value }
   : undefined)
+const canLoadSelectedDashboard = computed(() => activeTab.value === 'enterprise'
+  && canAccessInvoices.value
+  && Boolean(selectedDashboardQuery.value))
 
 const selectedDashboardData = ref<AgencyPortalDashboard | null>(null)
 const selectedDashboardPending = ref(false)
+const selectedDashboardRestricted = ref(false)
+const selectedDashboardError = ref(false)
+let selectedDashboardRequestSeq = 0
 
 async function refreshSelectedDashboard() {
-  if (!selectedDashboardQuery.value) {
+  const requestId = ++selectedDashboardRequestSeq
+  const query = selectedDashboardQuery.value
+  if (!canLoadSelectedDashboard.value || !query) {
     selectedDashboardData.value = null
+    selectedDashboardPending.value = false
+    selectedDashboardRestricted.value = false
+    selectedDashboardError.value = false
     return
   }
+  selectedDashboardData.value = null
+  selectedDashboardRestricted.value = false
+  selectedDashboardError.value = false
   selectedDashboardPending.value = true
   try {
-    selectedDashboardData.value = await apiFetch('/api/agency/client-portal/dashboard', { query: selectedDashboardQuery.value })
+    const response = await apiFetch<AgencyPortalDashboard>('/api/agency/client-portal/dashboard', { query })
+    if (requestId !== selectedDashboardRequestSeq || !canLoadSelectedDashboard.value) return
+    selectedDashboardData.value = response
+  } catch (error: unknown) {
+    if (requestId !== selectedDashboardRequestSeq) return
+    selectedDashboardData.value = null
+    if (apiErrorStatus(error) === 403) {
+      selectedDashboardRestricted.value = true
+    } else {
+      selectedDashboardError.value = true
+    }
   } finally {
-    selectedDashboardPending.value = false
+    if (requestId === selectedDashboardRequestSeq) {
+      selectedDashboardPending.value = false
+    }
   }
 }
 
-watch(selectedAccessClientId, (clientId) => {
-  if (clientId) refreshSelectedDashboard()
+watch([activeTab, selectedAccessClientId, canAccessInvoices], () => {
+  void refreshSelectedDashboard()
 }, { immediate: true })
 
 onMounted(() => {
@@ -3438,7 +3476,7 @@ const enterpriseRollout = [
                     Selected Client Operating Health
                   </h2>
                 </div>
-                <UBadge v-if="selectedAccessClientId" color="primary" variant="subtle">
+                <UBadge v-if="selectedAccessClientId && selectedEnterprise" color="primary" variant="subtle">
                   Live portal data
                 </UBadge>
               </div>
@@ -3473,6 +3511,18 @@ const enterpriseRollout = [
                 </p>
               </button>
             </div>
+
+            <p v-else-if="!canAccessInvoices" class="text-sm text-[var(--ui-text-muted)] py-6">
+              Operating health includes client invoice totals and requires invoice access.
+            </p>
+
+            <p v-else-if="selectedDashboardRestricted" class="text-sm text-[var(--ui-text-muted)] py-6">
+              Invoice-scoped operating health is only available for clients assigned to your invoice access.
+            </p>
+
+            <p v-else-if="selectedDashboardError" class="text-sm text-[var(--ui-text-muted)] py-6">
+              Operating health could not be loaded for this client right now.
+            </p>
 
             <p v-else class="text-sm text-[var(--ui-text-muted)] py-6">
               Select a client to preview their portal operating health.

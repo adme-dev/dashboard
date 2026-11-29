@@ -6,7 +6,8 @@
  */
 import { queryRows, queryOne } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
+import { dailySpendWindow, computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -50,12 +51,12 @@ export default defineEventHandler(async (event) => {
       SELECT EXISTS (
         SELECT 1
         FROM media_spend ms
+        JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ms.platform = 'meta'
-          AND ms.period >= $1
-          AND ms.period <= $2
+          AND ${dailySpendWindow(1, 2)}
           AND ${buildClientCondition(3)}
       ) AS "hasMetaCampaigns"
-    `, [startDate.slice(0, 7), endDate.slice(0, 7), clientId])
+    `, [startDate, endDate, clientId])
 
     effectivePlatforms = ['google_ads']
     if (hasMetaCampaigns?.hasMetaCampaigns) {
@@ -64,14 +65,14 @@ export default defineEventHandler(async (event) => {
   }
 
   if (runningOnly && effectivePlatforms && effectivePlatforms.length > 0) {
-    const normalized = effectivePlatforms.map((p) => p.trim()).filter(Boolean)
+    const normalized = effectivePlatforms.map(p => p.trim()).filter(Boolean)
     if (normalized.length > 0) {
       effectivePlatforms.splice(0, effectivePlatforms.length, ...normalized)
     }
   }
 
-  const conditions: string[] = ['ms.period >= $1', 'ms.period <= $2', buildClientCondition(3)]
-  const params: unknown[] = [startDate.slice(0, 7), endDate.slice(0, 7), clientId]
+  const conditions: string[] = [dailySpendWindow(1, 2), buildClientCondition(3)]
+  const params: unknown[] = [startDate, endDate, clientId]
   let idx = 4
 
   if (effectivePlatforms && effectivePlatforms.length > 0) {
@@ -79,31 +80,24 @@ export default defineEventHandler(async (event) => {
     params.push(effectivePlatforms)
     idx++
   }
+  const searchParam = search ? idx : undefined
   if (search) {
     const escaped = String(search).replace(/%/g, '\\%').replace(/_/g, '\\_')
-    conditions.push(`ms.campaign_name ILIKE $${idx}`)
     params.push(`%${escaped}%`)
     idx++
   }
-  if (runningOnly) {
-    params.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map(s => s.toUpperCase()))
-    conditions.push(`(
-      (ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
-      AND (
-        ms.campaign_status IS NULL
-        OR UPPER(ms.campaign_status) = ANY($${idx}::text[])
-      )
-    )`)
-    idx++
-  }
-
+  const having = campaignHavingSql(searchParam, runningOnly)
   const where = conditions.join(' AND ')
 
   try {
     const countResult = await queryOne(`
-      SELECT COUNT(DISTINCT ms.campaign_id) as count
-      FROM media_spend ms
-      WHERE ${where}
+      SELECT COUNT(*) AS count FROM (
+        SELECT 1 FROM media_spend ms
+        JOIN daily_spend ds ON ds.media_spend_id = ms.id
+        WHERE ${where}
+        GROUP BY ${campaignGroupSql}
+        ${having}
+      ) matching_campaigns
     `, params)
     const total = Number(countResult?.count || 0)
 
@@ -113,35 +107,47 @@ export default defineEventHandler(async (event) => {
     params.push(endDate)
     const leadEndIdx = idx
     idx++
+    const timezoneIdx = idx
+    params.push(await resolveClientTimezone(clientId))
+    idx++
     params.push(limit)
     const limitIdx = idx
     idx++
     params.push(offset)
     const offsetIdx = idx
 
+    // Unique reach and provider cost per result are available at the monthly grain.
+    const wholeCampaignMonth = `COUNT(DISTINCT ms.id) = 1
+      AND MIN(ms.period) = to_char($1::date, 'YYYY-MM')
+      AND $1::date = date_trunc('month', $1::date)::date
+      AND $2::date = ($1::date + interval '1 month - 1 day')::date`
     const rows = await queryRows(`
       WITH campaigns AS (
         SELECT
           ms.campaign_id,
-          ms.campaign_name,
+          (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
-          ms.campaign_type,
-          ms.campaign_status,
-          SUM(ms.actual_spend) as spend,
-          SUM(ms.impressions) as impressions,
-          SUM(ms.clicks) as clicks,
-          SUM(ms.conversions) as conversions,
-          COALESCE(SUM(ms.revenue), 0) as revenue,
-          SUM(ms.reach) as reach,
-          (array_agg(ms.cost_per_result ORDER BY ms.synced_at DESC NULLS LAST))[1] as cost_per_result,
-          (array_agg(ms.result_type ORDER BY ms.synced_at DESC NULLS LAST))[1] as result_type,
-          (array_agg(ms.end_date ORDER BY ms.synced_at DESC NULLS LAST))[1] as end_date,
-          (array_agg(ms.bid_strategy ORDER BY ms.synced_at DESC NULLS LAST))[1] as bid_strategy,
-          (array_agg(ms.budget_type ORDER BY ms.synced_at DESC NULLS LAST))[1] as budget_type,
-          (array_agg(ms.id ORDER BY ms.synced_at DESC NULLS LAST))[1] as media_spend_id
+          (array_agg(ms.campaign_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_type,
+          (array_agg(ms.campaign_status ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_status,
+          SUM(ds.spend) as spend,
+          SUM(ds.impressions) as impressions,
+          SUM(ds.clicks) as clicks,
+          SUM(ds.conversions) as conversions,
+          NULLIF(SUM(ds.revenue), 0) as revenue,
+          CASE WHEN ${wholeCampaignMonth}
+            THEN MAX(ms.reach) END as reach,
+          CASE WHEN ${wholeCampaignMonth}
+            THEN MAX(ms.cost_per_result) END as cost_per_result,
+          (array_agg(ms.result_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as result_type,
+          (array_agg(ms.end_date ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as end_date,
+          (array_agg(ms.bid_strategy ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as bid_strategy,
+          (array_agg(ms.budget_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as budget_type,
+          (array_agg(ms.id ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as media_spend_id
         FROM media_spend ms
+        JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.campaign_id, ms.campaign_name, ms.platform, ms.campaign_type, ms.campaign_status
+        GROUP BY ${campaignGroupSql}
+        ${having}
       )
       SELECT
         c.*,
@@ -158,8 +164,8 @@ export default defineEventHandler(async (event) => {
         FROM leads l
         WHERE l.client_id = $3
           AND l.deleted_at IS NULL
-          AND l.submitted_at >= $${leadStartIdx}::date
-          AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
+          AND l.submitted_at >= ($${leadStartIdx}::timestamp AT TIME ZONE $${timezoneIdx}::text)
+          AND l.submitted_at < (($${leadEndIdx}::date + 1)::timestamp AT TIME ZONE $${timezoneIdx}::text)
           AND l.source = ${leadSourceForPlatformSql('c')}
           AND (
             (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
@@ -176,7 +182,7 @@ export default defineEventHandler(async (event) => {
       const impressions = toNum(r.impressions)
       const clicks = toNum(r.clicks)
       const conversions = toNum(r.conversions)
-      const revenue = toNum(r.revenue)
+      const revenue = r.revenue == null ? null : toNum(r.revenue)
       const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
 
       return {
@@ -193,7 +199,7 @@ export default defineEventHandler(async (event) => {
         conversions,
         revenue,
         ...metrics,
-        reach: toNum(r.reach),
+        reach: r.reach == null ? null : toNum(r.reach),
         costPerResult: r.cost_per_result != null
           ? toNum(r.cost_per_result)
           : (r.platform === 'google_ads' && conversions > 0 ? metrics.costPerConversion ?? null : null),

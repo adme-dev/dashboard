@@ -33,16 +33,16 @@ vi.mock('~~/server/utils/db', () => ({
 }))
 
 const { default: campaignsHandler } = await import(
-  '../../../../server/api/portal/analytics/campaigns.get'
+  '../../../server/api/portal/analytics/campaigns.get'
 )
 const { default: overviewHandler } = await import(
-  '../../../../server/api/portal/analytics/overview.get'
+  '../../../server/api/portal/analytics/overview.get'
 )
 const { default: trendsHandler } = await import(
-  '../../../../server/api/portal/analytics/trends.get'
+  '../../../server/api/portal/analytics/trends.get'
 )
 const { default: exportHandler } = await import(
-  '../../../../server/api/portal/analytics/export.get'
+  '../../../server/api/portal/analytics/export.get'
 )
 
 const authUser = {
@@ -56,6 +56,19 @@ describe('portal analytics lead metrics', () => {
     mockRequireClientAuth.mockResolvedValue(authUser)
     mockQueryRows.mockResolvedValue([])
     mockQueryOne.mockResolvedValue({ count: '0' })
+  })
+
+  it('applies search and running status to whole campaigns in the count, table and export', async () => {
+    const query = { startDate: '2026-08-01', endDate: '2026-10-31', platform: 'google_ads', search: 'Previous name', runningOnly: 'true' }
+    await campaignsHandler({ query })
+    await exportHandler({ query })
+    const count = mockQueryOne.mock.calls.find(([sql]) => String(sql).includes('matching_campaigns'))
+    for (const call of [count, ...mockQueryRows.mock.calls]) {
+      const sql = String(call?.[0])
+      expect(sql).toMatch(/GROUP BY ms.platform, ms.campaign_id,[^\n]+\s+HAVING bool_or\(ms.campaign_name ILIKE \$5\)/)
+      expect(sql).toContain('array_agg((ms.end_date IS NULL')
+      expect(call?.[1][4]).toBe('%Previous name%')
+    }
   })
 
   it('adds portal-visible lead metrics to campaign rows', async () => {
@@ -238,6 +251,34 @@ describe('portal analytics lead metrics', () => {
     const leadSql = String(mockQueryRows.mock.calls[1]?.[0])
     expect(leadSql).toContain('COUNT(*)::int as leads')
     expect(leadSql).toContain('d.destination_type = \'portal\'')
+  })
+
+  it('compares coverage only through yesterday in the reporting timezone', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-28T15:00:00Z'))
+      mockQueryOne.mockResolvedValueOnce({ reporting_timezone: 'Australia/Melbourne' })
+      mockQueryRows.mockResolvedValueOnce([{ platform: 'meta', observed_days: 2, last_observed_date: '2026-11-28' }])
+      const report = await overviewHandler({ query: { startDate: '2026-11-27', endDate: '2026-11-29' } })
+      expect(report.provisional).toBe(true)
+      expect(report.coverageNotes).toEqual([])
+      expect(mockQueryRows.mock.calls[0][1].at(-1)).toBe('2026-11-29')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('uses exact cross-month bounds and preserves unavailable spend', async () => {
+    const query = { startDate: '2026-10-29', endDate: '2026-11-27' }
+    const report = await overviewHandler({ query })
+    expect(mockQueryRows.mock.calls[0][1].slice(0, 3)).toEqual([query.startDate, query.endDate, authUser.clientId])
+    expect(mockQueryRows.mock.calls[1][1]).toEqual(['2026-09-29', '2026-10-28', authUser.clientId])
+    expect(mockQueryRows.mock.calls[0][0]).toContain('ds.spend_date BETWEEN $1 AND $2')
+    expect(report.totals).toMatchObject({ spend: null, revenue: null, roas: null })
+    const trends = await trendsHandler({ query })
+    expect(trends.resolution).toBe('day')
+    expect(trends.dataPoints).toHaveLength(30)
+    expect(trends.dataPoints.every(point => point.value === null)).toBe(true)
   })
 
   it('exports portal campaign analytics with lead metrics', async () => {

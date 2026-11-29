@@ -8,7 +8,7 @@
  */
 import { queryRows } from '~~/server/utils/db'
 import { requireAuth } from '~~/server/utils/auth'
-import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   leadSourceForPlatformSql
@@ -45,11 +45,10 @@ export default defineEventHandler(async (event) => {
     params.push(platforms)
     idx++
   }
+  const searchParam = search ? idx : undefined
   if (search) {
     const escaped = String(search).replace(/%/g, '\\%').replace(/_/g, '\\_')
-    conditions.push(`ms.campaign_name ILIKE $${idx}`)
     params.push(`%${escaped}%`)
-    idx++
   }
 
   const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''
@@ -60,7 +59,7 @@ export default defineEventHandler(async (event) => {
 
     const rows = await queryRows(`
       WITH daily AS (
-        SELECT ds.media_spend_id,
+        SELECT ds.media_spend_id, MAX(ds.spend_date) AS latest_day,
                SUM(ds.spend) as spend,
                SUM(ds.impressions) as impressions,
                SUM(ds.clicks) as clicks,
@@ -72,7 +71,7 @@ export default defineEventHandler(async (event) => {
       ),
       campaigns AS (
         SELECT
-          ms.campaign_name,
+          (array_agg(ms.campaign_name ORDER BY d.latest_day DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
           ms.campaign_id,
           ms.client_id,
@@ -83,12 +82,13 @@ export default defineEventHandler(async (event) => {
           SUM(d.clicks) as clicks,
           SUM(d.conversions) as conversions,
           COALESCE(SUM(d.revenue), 0) as revenue,
-          (array_agg(ms.id ORDER BY ms.synced_at DESC NULLS LAST))[1] as media_spend_id
+          array_agg(ms.id) AS media_spend_ids
         FROM media_spend ms
         JOIN daily d ON d.media_spend_id = ms.id
         LEFT JOIN agency_clients c ON ms.client_id = c.id
         ${where}
-        GROUP BY ms.campaign_name, ms.platform, ms.campaign_id, ms.client_id, c.name
+        GROUP BY ${campaignGroupSql}, ms.client_id, c.name
+        ${campaignHavingSql(searchParam)}
       )
       SELECT
         c.*,
@@ -104,6 +104,7 @@ export default defineEventHandler(async (event) => {
         SELECT ${PORTAL_LEAD_STATUS_SELECT}
         FROM leads l
         WHERE l.deleted_at IS NULL
+          AND l.is_test = false
           AND l.submitted_at >= $${leadStartIdx}::date
           AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
           AND l.source = ${leadSourceForPlatformSql('c')}
@@ -178,7 +179,11 @@ export default defineEventHandler(async (event) => {
 
     // Breakdown data (optional)
     if (includeBreakdowns) {
-      const spendIds = rows.map(r => r.media_spend_id).filter(Boolean)
+      const spendLookup = new Map<string, { name: string, platform: string }>()
+      for (const row of rows) {
+        for (const id of row.media_spend_ids) spendLookup.set(id, { name: row.campaign_name, platform: row.platform })
+      }
+      const spendIds = [...spendLookup.keys()]
       if (spendIds.length > 0) {
         const breakdownRows = await queryRows(`
           SELECT
@@ -196,9 +201,6 @@ export default defineEventHandler(async (event) => {
         `, [spendIds])
 
         if (breakdownRows.length > 0) {
-          // Build lookup: media_spend_id → campaign name + platform
-          const spendLookup = new Map(rows.map(r => [r.media_spend_id, { name: r.campaign_name, platform: r.platform }]))
-
           sections.push('')
           sections.push('--- Demographic & Device Breakdowns ---')
           sections.push('Platform,Campaign,Dimension,Value,Spend,Impressions,Clicks,Conversions,Revenue,CTR,CPC')

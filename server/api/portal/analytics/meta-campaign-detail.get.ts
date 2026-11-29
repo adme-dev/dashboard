@@ -1,0 +1,443 @@
+import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
+import { z } from 'zod'
+import { requireClientAuth } from '~~/server/utils/clientAuth'
+import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { queryRows } from '~~/server/utils/db'
+import { serializeSafeCsv } from '~~/server/utils/safeCsv'
+import {
+  fetchMetaReportInsights,
+  formatMetaActId,
+  formatMetaActionLabel,
+  formatPlatformPosition,
+  formatPublisherPlatform,
+  isMetaTokenExpired,
+  mergeScopedWindows,
+  META_CAMPAIGN_FALLBACK_MAX_IDS,
+  normalizeCurrencyCode,
+  parseMetaInsightMetrics,
+  type MetaActionEntry,
+  type MetaParsedMetrics,
+  type MetaRawInsightRow,
+  type MetaReportDetail,
+  type MetaScopeWindow,
+  type MetaUnavailableField
+} from '~~/server/utils/metaClientReport'
+
+const filters = z.object({
+  startDate: z.iso.date(),
+  endDate: z.iso.date(),
+  detail: z.enum(['account', 'campaign', 'adset', 'ad', 'placement', 'actions']),
+  format: z.enum(['json', 'csv']).default('json')
+}).refine(q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86400000)
+
+interface ScopedMetaConnection {
+  id: string | null
+  account_id: string | null
+  account_name: string | null
+  metadata: Record<string, unknown> | null
+  status: string | null
+  access_token: string | null
+  token_expires_at: string | Date | null
+  windows: MetaScopeWindow[]
+}
+
+const METRIC_COLUMNS = [
+  'Spend',
+  'Impressions',
+  'Period reach',
+  'Frequency',
+  'All clicks',
+  'Link clicks',
+  'All-click CTR (%)',
+  'Link CTR (%)',
+  'CPC (all clicks)',
+  'CPC (link clicks)',
+  'CPM',
+  'Landing page views',
+  '3s video views',
+  'ThruPlay',
+  'Meta leads',
+  'Meta CPL'
+]
+
+function columnsForDetail(detail: MetaReportDetail): string[] {
+  if (detail === 'actions') {
+    return [
+      'Start date',
+      'End date',
+      'Account',
+      'Currency',
+      'Campaign',
+      'Action',
+      'Action type',
+      'Default attribution',
+      '7d click',
+      '1d view',
+      'Action value'
+    ]
+  }
+  const dimensions: Record<Exclude<MetaReportDetail, 'actions'>, string[]> = {
+    account: ['Account', 'Currency'],
+    campaign: ['Account', 'Currency', 'Campaign'],
+    adset: ['Account', 'Currency', 'Campaign', 'Ad set'],
+    ad: ['Account', 'Currency', 'Campaign', 'Ad set', 'Ad'],
+    placement: ['Account', 'Currency', 'Campaign', 'Platform', 'Placement']
+  }
+  return ['Start date', 'End date', ...dimensions[detail], ...METRIC_COLUMNS]
+}
+
+function metricCells(m: MetaParsedMetrics): (number | null)[] {
+  return [
+    m.spend,
+    m.impressions,
+    m.reach,
+    m.frequency,
+    m.allClicks,
+    m.linkClicks,
+    m.allCtr,
+    m.linkCtr,
+    m.allCpc,
+    m.linkCpc,
+    m.cpm,
+    m.landingPageViews,
+    m.videoViews3s,
+    m.thruPlay,
+    m.metaLeads,
+    m.metaCpl
+  ]
+}
+
+function parseOptionalCount(raw: string | undefined): number | null {
+  if (raw == null || raw === '') return null
+  const num = Number.parseFloat(raw)
+  return Number.isFinite(num) ? num : null
+}
+
+function aggregateAdditiveMetrics(rows: MetaRawInsightRow[]): MetaParsedMetrics {
+  let spend = 0
+  let impressions = 0
+  let allClicks = 0
+  let linkClicks = 0
+  let landingPageViews = 0
+  let videoViews3s = 0
+  let thruPlay = 0
+  let metaLeads = 0
+  let metaConversions = 0
+  let revenue = 0
+
+  for (const row of rows) {
+    const m = parseMetaInsightMetrics(row, { allowReach: false })
+    spend += m.spend
+    impressions += m.impressions
+    allClicks += m.allClicks
+    linkClicks += m.linkClicks
+    landingPageViews += m.landingPageViews
+    videoViews3s += m.videoViews3s
+    thruPlay += m.thruPlay
+    metaLeads += m.metaLeads
+    metaConversions += m.metaConversions
+    revenue += m.revenue ?? 0
+  }
+
+  return {
+    spend,
+    impressions,
+    reach: null,
+    frequency: null,
+    allClicks,
+    linkClicks,
+    allCtr: impressions > 0 ? (100 * allClicks) / impressions : null,
+    linkCtr: impressions > 0 ? (100 * linkClicks) / impressions : null,
+    allCpc: allClicks > 0 ? spend / allClicks : null,
+    linkCpc: linkClicks > 0 ? spend / linkClicks : null,
+    cpm: impressions > 0 ? (1000 * spend) / impressions : null,
+    landingPageViews,
+    videoViews3s,
+    thruPlay,
+    metaLeads,
+    metaCpl: metaLeads > 0 ? spend / metaLeads : null,
+    metaConversions,
+    revenue: revenue > 0 ? revenue : null
+  }
+}
+
+export default defineEventHandler(async (event) => {
+  const client = await requireClientAuth(event)
+  if (!client.permissions.canViewAnalytics) {
+    throw createError({ statusCode: 403, statusMessage: 'Analytics access required' })
+  }
+
+  const input = filters.safeParse(getQuery(event))
+  if (!input.success) {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid Meta report dates or detail level' })
+  }
+
+  const { startDate, endDate, detail, format } = input.data
+
+  // A Meta ad account connection can serve multiple dealers. Restrict every live
+  // Graph API read to the exact campaign IDs attributed to this dealer per month.
+  const sources = await queryRows<ScopedMetaConnection>(`
+    WITH months AS (
+      SELECT ms.connection_id, ms.period,
+        bool_or(ms.campaign_id IS NULL) AS missing_ids,
+        array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids
+      FROM media_spend ms
+      WHERE ms.platform = 'meta'
+        AND ms.period BETWEEN left($1, 7) AND left($2, 7)
+        AND ${buildClientCondition(3)}
+      GROUP BY ms.connection_id, ms.period
+    ), scopes AS (
+      SELECT connection_id, jsonb_agg(jsonb_build_object(
+        'ids', ids,
+        'missingIds', missing_ids,
+        'start', greatest($1::date, (period || '-01')::date)::text,
+        'end', least($2::date, ((period || '-01')::date + interval '1 month - 1 day')::date)::text
+      )) AS windows
+      FROM months GROUP BY connection_id
+    )
+    SELECT sc.id, sc.account_id, sc.account_name, sc.metadata, sc.status,
+      sc.access_token, sc.token_expires_at, scopes.windows
+    FROM scopes
+    LEFT JOIN social_connections sc ON sc.id = scopes.connection_id AND sc.platform = 'meta'
+  `, [startDate, endDate, client.clientId])
+
+  const columns = columnsForDetail(detail)
+  const rows: (number | string | null)[][] = []
+  const unavailableByField = new Map<string, string>()
+  const coverageNotes = new Set<string>()
+  const observedCurrencies = new Set<string>()
+  let incomplete = false
+
+  const addUnavailable = (field: string, reason: string) => {
+    if (!unavailableByField.has(field)) {
+      unavailableByField.set(field, reason)
+    }
+  }
+
+  const resolveRowCurrency = (rowCurrency: string | undefined, fallbackMetadata: Record<string, unknown> | null): string | null => {
+    const resolved = normalizeCurrencyCode(rowCurrency) ?? normalizeCurrencyCode(fallbackMetadata?.currency)
+    if (resolved) observedCurrencies.add(resolved)
+    return resolved
+  }
+
+  if (sources.length === 0) {
+    coverageNotes.add('No synced Meta campaigns were attributed to this dealer in the selected period.')
+  } else if (sources.length > 1 && detail !== 'actions') {
+    coverageNotes.add('Period-unique reach and frequency are reported per Meta ad account and cannot be summed across accounts.')
+  }
+
+  try {
+    for (const source of sources) {
+      const accountLabel = source.account_name || source.account_id || 'Unlinked Meta account'
+      if (!source.id || !source.account_id) {
+        incomplete = true
+        coverageNotes.add('Some stored Meta spend rows are not linked to a Meta ad account connection.')
+        continue
+      }
+      if (source.status !== 'active') {
+        incomplete = true
+        coverageNotes.add(`Meta account ${accountLabel} is disconnected or inactive; reconnect to load live detail.`)
+        continue
+      }
+      if (!source.access_token || isMetaTokenExpired(source.token_expires_at)) {
+        incomplete = true
+        coverageNotes.add(`Meta access token for ${accountLabel} is missing or expired; reconnect to load live detail.`)
+        continue
+      }
+
+      const { merged: windows, incomplete: scopeIncomplete } = mergeScopedWindows(source.windows || [])
+      if (scopeIncomplete) {
+        incomplete = true
+        coverageNotes.add(`Some stored Meta rows in ${accountLabel} lack campaign IDs and are omitted from live detail.`)
+      }
+      if (!windows.length) continue
+      if (windows.length > 1 && detail !== 'actions') {
+        coverageNotes.add(`Campaign attribution in ${accountLabel} changed during this period; rows are split by historical scope window so period-unique reach is not summed across scopes.`)
+      }
+
+      const actId = formatMetaActId(source.account_id, source.metadata)
+
+      for (const w of windows) {
+        const result = await fetchMetaReportInsights({
+          actId,
+          accessToken: source.access_token,
+          detail,
+          since: w.start,
+          until: w.end,
+          campaignIds: w.ids
+        })
+
+        if (result.truncatedFallback) {
+          incomplete = true
+          coverageNotes.add(`Live Meta fallback for ${accountLabel} was capped at ${META_CAMPAIGN_FALLBACK_MAX_IDS} campaigns.`)
+        }
+
+        if (result.reachOmittedForHistoryLimit) {
+          addUnavailable(
+            'Period reach & frequency',
+            'Meta Marketing API does not return reach with placement breakdowns for dates older than 13 months.'
+          )
+        }
+
+        if (detail === 'account') {
+          if (result.rows.length === 0) continue
+          const aggregatedFromParts = result.usedCampaignFallback || result.rows.length > 1
+          if (aggregatedFromParts) {
+            addUnavailable(
+              'Period reach & frequency',
+              result.usedCampaignFallback
+                ? 'Account-level insights were unavailable under the current Meta app access tier; period-unique reach cannot be summed from campaign reads.'
+                : 'Period-unique reach cannot be summed across chunked campaign filters (>50 campaigns).'
+            )
+            const rowCurrency = resolveRowCurrency(result.rows.find(r => r.account_currency)?.account_currency, source.metadata)
+            const metrics = aggregateAdditiveMetrics(result.rows)
+            rows.push([w.start, w.end, accountLabel, rowCurrency, ...metricCells(metrics)])
+          } else {
+            const firstRow = result.rows[0]!
+            const rowCurrency = resolveRowCurrency(firstRow.account_currency, source.metadata)
+            const metrics = parseMetaInsightMetrics(firstRow, { allowReach: true })
+            rows.push([w.start, w.end, firstRow.account_name || accountLabel, rowCurrency, ...metricCells(metrics)])
+          }
+          continue
+        }
+
+        if (detail === 'actions') {
+          for (const r of result.rows) {
+            const rowCurrency = resolveRowCurrency(r.account_currency, source.metadata)
+            const campaignName = r.campaign_name || r.campaign_id || 'Unnamed campaign'
+            const valueByType = new Map<string, number>()
+            for (const av of r.action_values || []) {
+              const parsedVal = parseOptionalCount(av.value)
+              if (av.action_type && parsedVal != null) {
+                valueByType.set(av.action_type, parsedVal)
+              }
+            }
+            for (const action of r.actions || []) {
+              if (!action.action_type) continue
+              rows.push([
+                w.start,
+                w.end,
+                accountLabel,
+                rowCurrency,
+                campaignName,
+                formatMetaActionLabel(action.action_type),
+                action.action_type,
+                parseOptionalCount(action.value),
+                parseOptionalCount(action['7d_click']),
+                parseOptionalCount(action['1d_view']),
+                valueByType.get(action.action_type) ?? null
+              ])
+            }
+            const thruEntry: MetaActionEntry | undefined = r.video_thruplay_watched_actions?.find(a => a.action_type === 'video_view')
+              ?? r.video_thruplay_watched_actions?.[0]
+            if (thruEntry) {
+              rows.push([
+                w.start,
+                w.end,
+                accountLabel,
+                rowCurrency,
+                campaignName,
+                formatMetaActionLabel('thruplay'),
+                'video_thruplay_watched_actions',
+                parseOptionalCount(thruEntry.value),
+                parseOptionalCount(thruEntry['7d_click']),
+                parseOptionalCount(thruEntry['1d_view']),
+                null
+              ])
+            }
+          }
+          continue
+        }
+
+        for (const r of result.rows) {
+          const rowCurrency = resolveRowCurrency(r.account_currency, source.metadata)
+          const metrics = parseMetaInsightMetrics(r, { allowReach: !result.reachOmittedForHistoryLimit })
+          const campaignName = r.campaign_name || r.campaign_id || 'Unnamed campaign'
+          if (detail === 'campaign') {
+            rows.push([w.start, w.end, accountLabel, rowCurrency, campaignName, ...metricCells(metrics)])
+          } else if (detail === 'adset') {
+            rows.push([
+              w.start,
+              w.end,
+              accountLabel,
+              rowCurrency,
+              campaignName,
+              r.adset_name || r.adset_id || 'Unnamed ad set',
+              ...metricCells(metrics)
+            ])
+          } else if (detail === 'ad') {
+            rows.push([
+              w.start,
+              w.end,
+              accountLabel,
+              rowCurrency,
+              campaignName,
+              r.adset_name || r.adset_id || 'Unnamed ad set',
+              r.ad_name || r.ad_id || 'Unnamed ad',
+              ...metricCells(metrics)
+            ])
+          } else if (detail === 'placement') {
+            rows.push([
+              w.start,
+              w.end,
+              accountLabel,
+              rowCurrency,
+              campaignName,
+              formatPublisherPlatform(r.publisher_platform),
+              formatPlatformPosition(r.platform_position),
+              ...metricCells(metrics)
+            ])
+          }
+        }
+      }
+    }
+  } catch {
+    throw createError({
+      statusCode: 502,
+      statusMessage: 'Meta detail unavailable. Try a shorter period or check the Meta account connection.'
+    })
+  }
+
+  const sortColumn = columns.indexOf(detail === 'actions' ? 'Default attribution' : 'Spend')
+  rows.sort((a, b) => Number(b[sortColumn] ?? -1) - Number(a[sortColumn] ?? -1)
+    || JSON.stringify(a).localeCompare(JSON.stringify(b), 'en-AU'))
+
+  setResponseHeader(event, 'Cache-Control', 'private, no-store')
+
+  if (format === 'csv') {
+    if (incomplete) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Complete export unavailable for disconnected, expired, or unmapped Meta campaigns'
+      })
+    }
+    setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
+    setResponseHeader(event, 'Content-Disposition', `attachment; filename="meta-${detail}-${startDate}-${endDate}.csv"`)
+    return serializeSafeCsv(columns, rows)
+  }
+
+  const currencies = [...observedCurrencies].sort()
+  if (currencies.length > 1) {
+    coverageNotes.add(`Multiple Meta account currencies detected (${currencies.join(', ')}); compare monetary figures per row currency only.`)
+  } else if (currencies.length === 1 && currencies[0] !== 'AUD') {
+    coverageNotes.add(`Meta account reports in ${currencies[0]} rather than AUD.`)
+  }
+
+  const unavailableFields: MetaUnavailableField[] = [...unavailableByField.entries()]
+    .map(([field, reason]) => ({ field, reason }))
+
+  return {
+    detail,
+    columns,
+    rows,
+    incomplete,
+    source: 'live_meta' as const,
+    currency: currencies.length === 1 ? currencies[0] : null,
+    currencies,
+    attributionNote: detail === 'actions'
+      ? 'Meta actions show default, 7-day click and 1-day view attribution windows separately from XeroFlow CRM leads.'
+      : 'Link clicks and all clicks are reported separately. Period-unique reach and frequency are scoped to each row and are not summed across rows.',
+    unavailableFields,
+    coverageNotes: [...coverageNotes]
+  }
+})

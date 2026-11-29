@@ -55,6 +55,8 @@ function validDateString(value: unknown, fallback: string) {
 }
 
 interface AnalyticsOverview {
+  provisional?: boolean
+  coverageNotes?: string[]
   totals: AnalyticsTotals
 }
 
@@ -64,11 +66,11 @@ interface TrendResponse {
 }
 
 interface AnalyticsTotals {
-  spend: number
-  impressions: number
-  clicks: number
-  conversions: number
-  revenue: number
+  spend: number | null
+  impressions: number | null
+  clicks: number | null
+  conversions: number | null
+  revenue: number | null
   cpc: number | null
   cpm: number | null
   ctr: number | null
@@ -81,8 +83,8 @@ interface AnalyticsTotals {
 
 interface AnalyticsTrendPoint {
   date: string
-  value: number
-  byPlatform: Record<string, number>
+  value: number | null
+  byPlatform: Record<string, number | null>
 }
 const startDate = ref(validDateString(queryString(route.query.startDate), formatDateISO(thirtyDaysAgo)))
 const endDate = ref(validDateString(queryString(route.query.endDate), formatDateISO(now)))
@@ -285,7 +287,7 @@ await Promise.all([refreshOverview(), refreshTrend()])
       />
       <UButton
         icon="i-lucide-printer"
-        label="Export PDF"
+        :label="platform === 'google_ads' || platform === 'meta' ? 'Print entire platform page' : 'Export PDF'"
         size="sm"
         variant="outline"
         color="neutral"
@@ -293,6 +295,20 @@ await Promise.all([refreshOverview(), refreshTrend()])
         @click="exportPdf"
       />
     </div>
+
+    <p v-if="!loading && overview?.provisional" class="text-sm text-muted">
+      Today’s figures are provisional.
+    </p>
+    <UAlert
+      v-if="!loading && overview?.coverageNotes?.length"
+      color="warning"
+      variant="subtle"
+      title="Paid-media data coverage"
+      :description="overview.coverageNotes.join(' ')"
+    />
+
+    <PortalGoogleCampaignReport v-if="platform === 'google_ads'" :start-date="startDate" :end-date="endDate" />
+    <PortalMetaCampaignReport v-else-if="platform === 'meta'" :start-date="startDate" :end-date="endDate" />
 
     <!-- KPI Summary -->
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

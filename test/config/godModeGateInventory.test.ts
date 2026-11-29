@@ -589,7 +589,13 @@ describe('God mode gate inventory', () => {
     expect(inventory.rows).toContain(bannerAudioGate)
     const bannerAssetEditGate = 'server/api/agency/banner-studio/assets/[id].patch.ts\tconst user = await requireWriteAccess(event)\tapplication_governance_bypass'
     expect(inventory.rows).toContain(bannerAssetEditGate)
-    const previousRows = inventory.rows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate)
+    // Pages reads the provider key from its binding with the same local environment fallback.
+    // Assert the new line and its classification, then compare the rest against the historical hashes.
+    const keyGate = "server/utils/tokenCrypto.ts\tconst keyB64 = getCachedCfBinding('REPO_TOKEN_ENCRYPTION_KEY') || process.env.REPO_TOKEN_ENCRYPTION_KEY\tprovider_infrastructure_availability"
+    const priorKeyGate = 'server/utils/tokenCrypto.ts\tconst keyB64 = process.env.REPO_TOKEN_ENCRYPTION_KEY\tprovider_infrastructure_availability'
+    expect(inventory.rows.filter(row => row.startsWith('server/utils/tokenCrypto.ts\t'))).toEqual([keyGate])
+    const historicalRows = inventory.rows.map(row => row === keyGate ? priorKeyGate : row)
+    const previousRows = historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate)
     expect(previousRows).toHaveLength(1870)
     expect(inventory.rows).toHaveLength(1889)
     expect(inventory.counts).toEqual({
@@ -634,7 +640,7 @@ describe('God mode gate inventory', () => {
     expect(createHash('sha256').update(previousRows.filter(row => row !== campaignReadGate && row !== canonicalMcpGate && row !== changeHistoryGate && !editableCopyGates.has(row)).join('\n')).digest('hex')).toBe('6823174c9c4c345945510df91cb41f4d8dd7cf37656471221c2926ad9da6a939')
     // Pins the complete reviewed inventory, including the video funding boundaries.
     expect(createHash('sha256').update(previousRows.join('\n')).digest('hex')).toBe('57024038c87fcbe6d775987181303b04f5070f8477774e097e10f0def3c2bab2')
-    expect(createHash('sha256').update(inventory.rows.filter(row => !folderAndBinGates.includes(row) && row !== ownerDealerFeedAdminGate && row !== bannerAudioGate && row !== bannerAssetEditGate).join('\n')).digest('hex')).toBe('981704e6bfc86e8b868de1159c2ddf091cbd0fc375b92d742b4d62b58dd7f522')
+    expect(createHash('sha256').update(historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== ownerDealerFeedAdminGate && row !== bannerAudioGate && row !== bannerAssetEditGate).join('\n')).digest('hex')).toBe('981704e6bfc86e8b868de1159c2ddf091cbd0fc375b92d742b4d62b58dd7f522')
     expect(inventory.rows).toContain(
       'app/composables/usePageStudioLauncher.ts\tconst config = useRuntimeConfig()\tunrelated_configuration'
     )
