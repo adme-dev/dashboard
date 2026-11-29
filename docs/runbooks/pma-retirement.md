@@ -51,3 +51,13 @@ The comparison checks each platform at a 2% tolerance against the reference and 
 3. Measure previous-day completeness by 06:00 AEST. Prove the trailing seven-day daily and 28-day weekly restatement runs, 13 months of attainable history, retention of inactive and deleted campaigns, and a 12-month signed-in report load under 10 seconds. Document provider history limits and uncovered periods per source.
 4. Have Clara and Gareth review one immutable monthly report version, its provenance, visible gaps, figures and commentary. Retain approval history and publish the same approved figures to the portal and PDF. Current print-on-demand output alone does not establish this workflow.
 5. Switch each template or client portal individually once required sources pass. Keep the old report available during a full parallel month. Check GBP and TikTok for every dependent report. Kellie confirms renewal and notice dates. Cancel only after the parallel month, client acceptance and a complete dependency inventory.
+
+### Morning sync evidence
+
+The primary spend sync is scheduled for 05:30 AEST (19:30 UTC the previous day). The backup runs at 21:45 UTC. A schedule change takes effect when the pages-cron Worker is deployed. Use completed morning dates and a read-only reporting connection to run:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v start_date=2026-11-22 -v end_date=2026-11-28 -f scripts/reporting/check-spend-freshness.sql
+```
+
+The audit shows the first clean, non-empty, unattended Google and Meta job for the previous day's calendar month. It uses Brisbane time to keep the deadline fixed at 06:00 AEST through daylight saving. Check each dealer's mapped accounts, daily figures and confirmed zero-delivery dates separately before signing off freshness. For a month boundary, also reconcile the previous month's final days against the providers. The current monthly sync stops revisiting them once it switches reporting periods.

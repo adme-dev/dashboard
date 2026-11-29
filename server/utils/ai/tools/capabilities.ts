@@ -184,14 +184,14 @@ export async function inspectGodModeActions(
 
 /** G-4: when data next moves. The ad-spend sync runs from the pages-cron Worker. */
 export function describeDataSyncSchedule(now: Date = new Date(), runs: DataSyncRunStatus | null = null) {
-  const cron = '0 20 * * *'
-  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 20, 0, 0))
+  const cron = '30 19 * * *'
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 19, 30, 0))
   if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1)
   return {
     adSpend: {
       cron,
       timezone: 'UTC',
-      note: '06:00 Melbourne — moved from 06:00 UTC so the 9am budget check reads same-day data',
+      note: '05:30 AEST year-round, ahead of the 06:00 AEST reporting deadline',
       nextRunAt: next.toISOString(),
       nextRunBasis: 'computed from the cron expression, not a scheduler record',
       // P-01: the as-of of the sync itself. null = the job table could not be read.
