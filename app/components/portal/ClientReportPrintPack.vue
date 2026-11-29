@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClientReportGlance from './ClientReportGlance.vue'
 import {
   CLIENT_REPORT_PRINT_LIMITS,
   boundPrintRows,
@@ -251,6 +252,10 @@ export interface ClientReportPrintPackData {
       ga4PropertyNames: string[]
     }
     channelSummaries?: Array<{
+      available?: boolean
+      observedDays?: number
+      spend?: number | null
+      conversions?: number | null
       key: string
       currency?: string | null
       currencies?: string[]
@@ -715,14 +720,6 @@ const conversionActions = computed(() =>
   )
 )
 
-const googleCombinedConversions = computed(() => {
-  if (!pmaxHasData.value && !searchHasData.value) return null
-  const pmaxConv = pmaxHasData.value ? pmaxSelected.value?.conversions : null
-  const searchConv = searchHasData.value ? searchSelected.value?.conversions : null
-  if (pmaxConv == null && searchConv == null) return null
-  return (pmaxConv ?? 0) + (searchConv ?? 0)
-})
-
 function formatChannelAvailabilityStatus(cov: GoogleChannelDayCoverage | null, observedDays: number, expectedDays: number): string {
   if (cov?.hasDailyBreakdown && cov.receiptedZeroDaysCount > 0) {
     return `Included (${cov.observedDaysCount} stored + ${cov.receiptedZeroDaysCount} confirmed zero = ${cov.accountedDaysCount}/${cov.expectedDays})`
@@ -901,17 +898,19 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
         <strong>Currency note:</strong> {{ pack.core.cover.currencyNote }}
       </div>
 
+      <ClientReportGlance
+        :channels="pack.core.channelSummaries ?? []"
+        :period="pack.core.cover.period"
+        :expected-days="pack.core.cover.expectedDays"
+        :crm="pack.core.cover.crmLeadsSelected"
+      />
+
       <!-- Dealer Outcomes -->
       <div class="print-subsection">
         <h2>
           Dealership outcomes ({{ pack.startDate }} – {{ pack.endDate }})
         </h2>
         <div class="print-kpi-grid">
-          <div class="print-kpi-card">
-            <span class="print-kpi-label">CRM enquiries (all channels)</span>
-            <strong class="print-kpi-value">{{ fmtInt(pack.dealerContext?.leads ?? pack.core.cover.crmLeadsSelected) }}</strong>
-            <span class="print-kpi-note">Non-test enquiries in {{ pack.core.cover.reportingTimezone }}</span>
-          </div>
           <div class="print-kpi-card">
             <span class="print-kpi-label">Recorded phone calls (Google Ads)</span>
             <strong class="print-kpi-value">{{ pack.dealerContext?.calls != null ? fmtInt(pack.dealerContext.calls) : 'Not available' }}</strong>
@@ -921,11 +920,6 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
             <span class="print-kpi-label">Vehicle-to-enquiry journeys</span>
             <strong class="print-kpi-value">{{ pack.dealerContext?.journeys != null ? fmtInt(pack.dealerContext.journeys) : 'Not available' }}</strong>
             <span class="print-kpi-note">Website sessions with a vehicle view before enquiry</span>
-          </div>
-          <div class="print-kpi-card">
-            <span class="print-kpi-label">Google Ads conversions (PMax + Search)</span>
-            <strong class="print-kpi-value">{{ fmtDec(googleCombinedConversions) }}</strong>
-            <span class="print-kpi-note">Platform-attributed conversions (may overlap CRM &amp; calls)</span>
           </div>
         </div>
         <p class="print-footnote">
