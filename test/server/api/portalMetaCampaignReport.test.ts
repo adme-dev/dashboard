@@ -1,0 +1,744 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createEvent } from 'h3'
+import summary from '~~/server/api/portal/analytics/meta-campaign-report.get'
+import detail from '~~/server/api/portal/analytics/meta-campaign-detail.get'
+import {
+  extractMetaLeads,
+  fetchMetaReportInsights,
+  formatMetaActId,
+  isMetaTokenExpired,
+  mergeScopedWindows,
+  parseMetaInsightMetrics
+} from '~~/server/utils/metaClientReport'
+
+const mocks = vi.hoisted(() => ({
+  auth: vi.fn(),
+  queryRows: vi.fn(),
+  queryOne: vi.fn(),
+  ofetch: vi.fn(),
+  timezone: vi.fn()
+}))
+
+vi.mock('~~/server/utils/clientAuth', () => ({ requireClientAuth: mocks.auth }))
+vi.mock('~~/server/utils/db', () => ({ queryRows: mocks.queryRows, queryOne: mocks.queryOne }))
+vi.mock('~~/server/utils/tracking/analytics-window', () => ({ resolveClientTimezone: mocks.timezone }))
+vi.mock('ofetch', () => ({ ofetch: mocks.ofetch }))
+
+function makeEvent(params: string) {
+  return createEvent(
+    { url: '/?' + params, headers: {} } as Parameters<typeof createEvent>[0],
+    { setHeader: vi.fn() } as unknown as Parameters<typeof createEvent>[1]
+  )
+}
+
+const range = 'startDate=2026-10-01&endDate=2026-10-31'
+
+function defaultContext(overrides: Record<string, unknown> = {}) {
+  return {
+    metaCrmLeadsSelected: 12,
+    metaCrmLeadsPrevious: 8,
+    allCrmLeadsSelected: 30,
+    today: '2026-11-29',
+    timezone: 'Australia/Melbourne',
+    earliestMetaConversionDate: '2026-09-01',
+    activeMetaAccounts: 1,
+    inactiveMetaAccounts: 0,
+    currencies: ['AUD'],
+    receipts: [],
+    ...overrides
+  }
+}
+
+function activeScope(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'conn-1',
+    account_id: '1234567890',
+    account_name: 'Knox Meta Account',
+    metadata: { actId: 'act_1234567890', currency: 'AUD' },
+    status: 'active',
+    access_token: 'meta-token-1',
+    token_expires_at: '2027-01-01T00:00:00Z',
+    windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'] }],
+    ...overrides
+  }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.auth.mockResolvedValue({
+    clientId: 'authenticated-client',
+    permissions: { canViewAnalytics: true }
+  })
+  mocks.timezone.mockResolvedValue('Australia/Melbourne')
+  mocks.queryRows.mockResolvedValue([])
+  mocks.queryOne.mockResolvedValue(defaultContext())
+  mocks.ofetch.mockResolvedValue({ data: [] })
+})
+
+describe('Portal Meta campaign report & detail authorization and validation', () => {
+  it.each([summary, detail])('requires portal analytics permission before any lookup', async (handler) => {
+    mocks.auth.mockResolvedValue({ clientId: 'authenticated-client', permissions: { canViewAnalytics: false } })
+    await expect(handler(makeEvent(range + '&detail=campaign'))).rejects.toMatchObject({ statusCode: 403 })
+    expect(mocks.queryRows).not.toHaveBeenCalled()
+    expect(mocks.queryOne).not.toHaveBeenCalled()
+    expect(mocks.ofetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects invalid dates, over-year ranges, and unsupported levels/details before DB calls', async () => {
+    for (const q of [
+      'startDate=2026-02-30&endDate=2026-03-02',
+      'startDate=2026-11-01&endDate=2026-10-01',
+      'startDate=2025-01-01&endDate=2026-06-01',
+      range + '&level=AdSet'
+    ]) {
+      await expect(summary(makeEvent(q))).rejects.toMatchObject({ statusCode: 400 })
+    }
+    for (const q of [
+      range + '&detail=keywords',
+      'startDate=2026-02-30&endDate=2026-03-02&detail=campaign',
+      'startDate=2026-11-01&endDate=2026-10-01&detail=account'
+    ]) {
+      await expect(detail(makeEvent(q))).rejects.toMatchObject({ statusCode: 400 })
+    }
+    expect(mocks.queryRows).not.toHaveBeenCalled()
+    expect(mocks.ofetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('Stored Meta report endpoint (meta-campaign-report.get)', () => {
+  it('uses identical authenticated dealer scope and dates for JSON and CSV and ignores clientId param', async () => {
+    const params = range + '&clientId=other-dealer'
+    const json = await summary(makeEvent(params))
+    const csv = await summary(makeEvent(params + '&format=csv'))
+
+    expect(mocks.queryRows.mock.calls[0]).toEqual(mocks.queryRows.mock.calls[1])
+    expect(mocks.queryRows.mock.calls[0]![1]).toEqual(['2026-10-01', '2026-10-31', 'authenticated-client'])
+    expect(mocks.queryOne.mock.calls[0]![1]).toEqual(['authenticated-client', '2026-10-01', '2026-10-31', 'Australia/Melbourne'])
+    expect(typeof csv).toBe('string')
+    expect(csv).toContain('All clicks')
+    expect(csv).toContain('Meta-reported conversions')
+    expect(csv).toContain('XeroFlow Meta CRM leads')
+    expect(csv).toContain('XeroFlow Meta CPL')
+    expect((json as { unavailableFields: unknown[] }).unavailableFields.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it.each(['Total', 'Account', 'Campaign', 'Day'] as const)('exports only the requested %s grain and separates Meta conversions from CRM leads', async (level) => {
+    const fixtures = ['Selected', 'Previous period'].flatMap(period =>
+      (['Total', 'Account', 'Campaign', 'Day'] as const).map(grain => ({
+        period,
+        start: period === 'Selected' ? '2026-10-01' : '2026-09-01',
+        end: period === 'Selected' ? '2026-10-31' : '2026-09-30',
+        level: grain,
+        accountId: grain === 'Account' || grain === 'Campaign' ? '1234567890' : null,
+        accountName: grain === 'Account' || grain === 'Campaign' ? 'Knox Meta Account' : null,
+        accountStatus: 'active',
+        campaignId: grain === 'Campaign' ? '111' : null,
+        campaign: grain === 'Campaign' ? '=InjectedCampaign' : null,
+        day: grain === 'Day' ? '2026-10-06' : null,
+        observedDays: 1,
+        syncedAt: '2026-10-31T20:00:00Z',
+        spend: 240,
+        impressions: 12000,
+        allClicks: 300,
+        metaConversions: 5,
+        allCpc: 0.8,
+        allCtr: 2.5,
+        cpm: 20,
+        costPerMetaConversion: 48
+      }))
+    )
+    mocks.queryRows.mockResolvedValue(fixtures)
+
+    const csv = String(await summary(makeEvent(range + '&format=csv&level=' + level)))
+    const lines = csv.split('\r\n')
+    const dataLines = lines.slice(1)
+    expect(dataLines).toHaveLength(level === 'Total' ? 2 : level === 'Day' ? 31 : 1)
+    expect(dataLines.every(line => line.includes(',' + level + ','))).toBe(true)
+
+    if (level === 'Total') {
+      // Selected row: spend=240, metaConversions=5, metaCrmLeadsSelected=12, metaCrmCpl=20
+      expect(dataLines[0]).toContain(',5,48,12,20')
+      // Previous row: spend=240, metaConversions=5, metaCrmLeadsPrevious=8, metaCrmCpl=30
+      expect(dataLines[1]).toContain(',5,48,8,30')
+    }
+    if (level === 'Campaign') {
+      // Formula injection neutralization on campaign name
+      expect(dataLines[0]).toContain('\'=InjectedCampaign')
+    }
+    if (level === 'Day') {
+      expect(dataLines[0]).toContain('No stored campaign rows,,AUD,,2026-10-01,0,')
+      expect(dataLines[5]).toContain('Stored campaign rows,,AUD,,2026-10-06,1,')
+      // Missing day has blank metric cells, never 0
+      expect(dataLines[0]?.endsWith(',,,,,,,,,')).toBe(true)
+    }
+  })
+
+  it('labels missing days covered by a Meta zero-delivery receipt without inventing metrics', async () => {
+    mocks.queryRows.mockResolvedValue([])
+    mocks.queryOne.mockResolvedValue(defaultContext({
+      receipts: [{ start: '2026-10-01', end: '2026-10-03' }]
+    }))
+
+    const csv = String(await summary(makeEvent(range + '&format=csv&level=Day')))
+    const lines = csv.split('\r\n')
+    expect(lines[1]).toContain('No stored rows; linked Meta account confirmed zero delivery,,AUD,,2026-10-01,0,')
+    expect(lines[4]).toContain('No stored campaign rows,,AUD,,2026-10-04,0,')
+    expect(lines[1]?.endsWith(',,,,,,,,,')).toBe(true)
+  })
+
+  it('flags mixed account currencies and surfaces non-AUD currency truthfully', async () => {
+    mocks.queryOne.mockResolvedValue(defaultContext({ currencies: ['AUD', 'USD'], hasUnknownCurrency: false }))
+    const mixed = await summary(makeEvent(range)) as {
+      currency: string | null
+      currencies: string[]
+      hasUnknownCurrency: boolean
+      unavailableFields: Array<{ field: string, reason: string }>
+    }
+    const groupedSql = String(mocks.queryRows.mock.calls[0]?.[0] ?? '')
+    expect(groupedSql).toContain('COUNT(f.id) FILTER (WHERE f.account_currency IS NULL) = 0')
+    expect(groupedSql).toContain('COUNT(DISTINCT f.account_currency) = 1')
+    expect(mixed.currency).toBeNull()
+    expect(mixed.currencies).toEqual(['AUD', 'USD'])
+    expect(mixed.hasUnknownCurrency).toBe(false)
+    expect(mixed.unavailableFields[0]?.field).toContain('multi-currency')
+
+    mocks.queryOne.mockResolvedValue(defaultContext({ currencies: ['USD'], hasUnknownCurrency: false }))
+    mocks.queryRows.mockResolvedValue([{
+      period: 'Selected',
+      start: '2026-10-01',
+      end: '2026-10-31',
+      level: 'Total',
+      accountId: null,
+      accountName: null,
+      accountStatus: null,
+      accountCurrency: 'USD',
+      campaignId: null,
+      campaign: null,
+      day: null,
+      observedDays: 31,
+      syncedAt: '2026-10-31T20:00:00Z',
+      spend: 600,
+      impressions: 20000,
+      allClicks: 400,
+      metaConversions: 10,
+      allCpc: 1.5,
+      allCtr: 2,
+      cpm: 30,
+      costPerMetaConversion: 60
+    }])
+    const usd = await summary(makeEvent(range)) as { currency: string | null, currencies: string[], hasUnknownCurrency: boolean }
+    expect(usd.currency).toBe('USD')
+    expect(usd.currencies).toEqual(['USD'])
+    expect(usd.hasUnknownCurrency).toBe(false)
+    const usdCsv = String(await summary(makeEvent(range + '&format=csv&level=Total')))
+    expect(usdCsv).toContain(',USD,,,31,')
+    expect(usdCsv).toContain(',600,20000,400,1.5,2,30,10,60,12,50')
+    expect(usdCsv).not.toContain(',AUD,')
+  })
+
+  it('withholds monetary totals and CSV spend/CPL when unknown (NULL) currency is mixed with AUD', async () => {
+    mocks.queryOne.mockResolvedValue(defaultContext({ currencies: ['AUD'], hasUnknownCurrency: true }))
+    mocks.queryRows.mockResolvedValue([
+      {
+        period: 'Selected',
+        start: '2026-10-01',
+        end: '2026-10-31',
+        level: 'Total',
+        accountId: null,
+        accountName: null,
+        accountStatus: null,
+        accountCurrency: null,
+        campaignId: null,
+        campaign: null,
+        day: null,
+        observedDays: 31,
+        syncedAt: '2026-10-31T20:00:00Z',
+        spend: null,
+        impressions: 20000,
+        allClicks: 400,
+        metaConversions: 10,
+        allCpc: null,
+        allCtr: 2,
+        cpm: null,
+        costPerMetaConversion: null
+      }
+    ])
+
+    const json = await summary(makeEvent(range)) as {
+      currency: string | null
+      currencies: string[]
+      hasUnknownCurrency: boolean
+      unavailableFields: Array<{ field: string, reason: string }>
+    }
+    expect(json.currency).toBeNull()
+    expect(json.currencies).toEqual(['AUD'])
+    expect(json.hasUnknownCurrency).toBe(true)
+    expect(json.unavailableFields[0]?.field).toContain('Unverified account currency')
+    expect(json.unavailableFields[0]?.reason).toContain('AUD')
+
+    const csv = String(await summary(makeEvent(range + '&format=csv&level=Total')))
+    const dataLine = csv.split('\r\n')[1] ?? ''
+    expect(dataLine).not.toContain(',AUD,')
+    // Spend, CPC, CPM, Cost/conv, and XeroFlow Meta CPL must be blank when currency is unverified; non-monetary metrics remain
+    expect(dataLine).toContain(',,20000,400,,2,,10,,12,')
+  })
+
+  it('keeps single-currency Account rows in CSV while withholding mixed Total monetary rollups', async () => {
+    mocks.queryOne.mockResolvedValue(defaultContext({ currencies: ['AUD', 'USD'], hasUnknownCurrency: false }))
+    mocks.queryRows.mockResolvedValue([
+      {
+        period: 'Selected',
+        start: '2026-10-01',
+        end: '2026-10-31',
+        level: 'Total',
+        accountId: null,
+        accountName: null,
+        accountStatus: null,
+        accountCurrency: null,
+        campaignId: null,
+        campaign: null,
+        day: null,
+        observedDays: 31,
+        syncedAt: '2026-10-31T20:00:00Z',
+        spend: null,
+        impressions: 30000,
+        allClicks: 500,
+        metaConversions: 15,
+        allCpc: null,
+        allCtr: 1.67,
+        cpm: null,
+        costPerMetaConversion: null
+      },
+      {
+        period: 'Selected',
+        start: '2026-10-01',
+        end: '2026-10-31',
+        level: 'Account',
+        accountId: '111',
+        accountName: 'AU Account',
+        accountStatus: 'active',
+        accountCurrency: 'AUD',
+        campaignId: null,
+        campaign: null,
+        day: null,
+        observedDays: 31,
+        syncedAt: '2026-10-31T20:00:00Z',
+        spend: 300,
+        impressions: 15000,
+        allClicks: 250,
+        metaConversions: 8,
+        allCpc: 1.2,
+        allCtr: 1.67,
+        cpm: 20,
+        costPerMetaConversion: 37.5
+      },
+      {
+        period: 'Selected',
+        start: '2026-10-01',
+        end: '2026-10-31',
+        level: 'Account',
+        accountId: '222',
+        accountName: 'US Account',
+        accountStatus: 'active',
+        accountCurrency: 'USD',
+        campaignId: null,
+        campaign: null,
+        day: null,
+        observedDays: 31,
+        syncedAt: '2026-10-31T20:00:00Z',
+        spend: 400,
+        impressions: 15000,
+        allClicks: 250,
+        metaConversions: 7,
+        allCpc: 1.6,
+        allCtr: 1.67,
+        cpm: 26.67,
+        costPerMetaConversion: 57.14
+      }
+    ])
+
+    const totalCsv = String(await summary(makeEvent(range + '&format=csv&level=Total')))
+    const totalLine = totalCsv.split('\r\n')[1] ?? ''
+    expect(totalLine).toContain(',,30000,500,,1.67,,15,,12,')
+
+    const accountCsv = String(await summary(makeEvent(range + '&format=csv&level=Account')))
+    expect(accountCsv).toContain('AU Account,AUD,,,31,')
+    expect(accountCsv).toContain('US Account,USD,,,31,')
+  })
+})
+
+describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
+  it('returns account-level period reach, link vs all clicks, video views, ThruPlay and Meta leads without double counting', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope()])
+    mocks.ofetch.mockResolvedValue({
+      data: [{
+        account_id: '1234567890',
+        account_name: 'Knox Meta Account',
+        spend: '500.00',
+        impressions: '20000',
+        reach: '10000',
+        frequency: '2.0',
+        clicks: '400',
+        inline_link_clicks: '250',
+        actions: [
+          { action_type: 'link_click', value: '250' },
+          { action_type: 'landing_page_view', value: '180' },
+          { action_type: 'video_view', value: '3200' },
+          { action_type: 'lead', value: '10' },
+          { action_type: 'onsite_conversion.lead_grouped', value: '8' },
+          { action_type: 'offsite_conversion.fb_pixel_lead', value: '6' }
+        ],
+        video_thruplay_watched_actions: [
+          { action_type: 'video_view', value: '950' }
+        ]
+      }]
+    })
+
+    const res = await detail(makeEvent(range + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+    }
+
+    expect(res.incomplete).toBe(false)
+    expect(mocks.ofetch).toHaveBeenCalledTimes(1)
+    const callQuery = mocks.ofetch.mock.calls[0]![1].query
+    expect(callQuery.level).toBe('account')
+    expect(callQuery.filtering).toBe(JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: ['111'] }]))
+    expect(callQuery.fields).toContain('inline_link_clicks')
+    expect(callQuery.fields).toContain('video_thruplay_watched_actions')
+
+    const row = res.rows[0]!
+    const byCol = Object.fromEntries(res.columns.map((c, i) => [c, row[i]]))
+    expect(byCol['Account']).toBe('Knox Meta Account')
+    expect(byCol['Spend']).toBe(500)
+    expect(byCol['Impressions']).toBe(20000)
+    expect(byCol['Period reach']).toBe(10000)
+    expect(byCol['Frequency']).toBe(2)
+    expect(byCol['All clicks']).toBe(400)
+    expect(byCol['Link clicks']).toBe(250)
+    expect(byCol['All-click CTR (%)']).toBeCloseTo(2.0, 5)
+    expect(byCol['Link CTR (%)']).toBeCloseTo(1.25, 5)
+    expect(byCol['CPC (all clicks)']).toBeCloseTo(1.25, 5)
+    expect(byCol['CPC (link clicks)']).toBeCloseTo(2.0, 5)
+    expect(byCol['CPM']).toBeCloseTo(25.0, 5)
+    expect(byCol['Landing page views']).toBe(180)
+    expect(byCol['3s video views']).toBe(3200)
+    expect(byCol['ThruPlay']).toBe(950)
+    // Max of lead family (10), NOT sum (10+8+6=24)
+    expect(byCol['Meta leads']).toBe(10)
+    expect(byCol['Meta CPL']).toBeCloseTo(50.0, 5)
+  })
+
+  it('supports campaign, ad set, ad, and placement granularity with human-readable placement labels', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope()])
+    mocks.ofetch.mockResolvedValue({
+      data: [{
+        campaign_id: '111',
+        campaign_name: 'Oct Offer',
+        adset_id: '222',
+        adset_name: 'Melbourne Buyers',
+        ad_id: '333',
+        ad_name: 'SUV Video 15s',
+        publisher_platform: 'instagram',
+        platform_position: 'instagram_reels',
+        spend: '120',
+        impressions: '6000',
+        reach: '4000',
+        frequency: '1.5',
+        clicks: '150',
+        inline_link_clicks: '90',
+        actions: [{ action_type: 'landing_page_view', value: '60' }]
+      }]
+    })
+
+    for (const d of ['campaign', 'adset', 'ad', 'placement'] as const) {
+      const res = await detail(makeEvent(range + '&detail=' + d)) as { columns: string[], rows: (string | number | null)[][] }
+      const row = Object.fromEntries(res.columns.map((c, i) => [c, res.rows[0]![i]]))
+      expect(row['Campaign']).toBe('Oct Offer')
+      expect(row['All clicks']).toBe(150)
+      expect(row['Link clicks']).toBe(90)
+      if (d === 'adset') expect(row['Ad set']).toBe('Melbourne Buyers')
+      if (d === 'ad') {
+        expect(row['Ad set']).toBe('Melbourne Buyers')
+        expect(row['Ad']).toBe('SUV Video 15s')
+      }
+      if (d === 'placement') {
+        expect(row['Platform']).toBe('Instagram')
+        expect(row['Placement']).toBe('Reels')
+      }
+    }
+  })
+
+  it('returns actions with default, 7d_click and 1d_view attribution windows and CSV export', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope()])
+    mocks.ofetch.mockResolvedValue({
+      data: [{
+        campaign_id: '111',
+        campaign_name: 'Lead Gen Oct',
+        actions: [
+          { 'action_type': 'onsite_conversion.lead_grouped', 'value': '14', '7d_click': '11', '1d_view': '3' },
+          { action_type: 'link_click', value: '120' }
+        ],
+        action_values: [
+          { action_type: 'onsite_conversion.lead_grouped', value: '700' }
+        ],
+        video_thruplay_watched_actions: [
+          { 'action_type': 'video_view', 'value': '410', '7d_click': '410' }
+        ]
+      }]
+    })
+
+    const csv = String(await detail(makeEvent(range + '&detail=actions&format=csv')))
+    expect(mocks.ofetch.mock.calls[0]![1].query.action_attribution_windows).toBe(JSON.stringify(['default', '7d_click', '1d_view']))
+    expect(csv).toContain('Knox Meta Account,AUD,Lead Gen Oct,On-Facebook lead,onsite_conversion.lead_grouped,14,11,3,700')
+    expect(csv).toContain('Knox Meta Account,AUD,Lead Gen Oct,Link click,link_click,120,,,')
+    expect(csv).toContain('Knox Meta Account,AUD,Lead Gen Oct,ThruPlay (15s / complete),video_thruplay_watched_actions,410,410,,')
+  })
+
+  it('keeps historical campaign scopes separate when dealer campaign mapping changes across months', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [
+        { start: '2026-10-01', end: '2026-10-31', ids: ['111'] },
+        { start: '2026-11-01', end: '2026-11-15', ids: ['222'] }
+      ]
+    })])
+    mocks.ofetch
+      .mockResolvedValueOnce({ data: [{ campaign_id: '111', campaign_name: 'Oct Campaign', spend: '100', impressions: '1000', clicks: '20' }] })
+      .mockResolvedValueOnce({ data: [{ campaign_id: '222', campaign_name: 'Nov Campaign', spend: '80', impressions: '800', clicks: '15' }] })
+
+    const res = await detail(makeEvent('startDate=2026-10-01&endDate=2026-11-15&detail=campaign')) as {
+      rows: (string | number | null)[][]
+      coverageNotes: string[]
+    }
+    expect(mocks.ofetch).toHaveBeenCalledTimes(2)
+    expect(mocks.ofetch.mock.calls[0]![1].query.filtering).toBe(JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: ['111'] }]))
+    expect(mocks.ofetch.mock.calls[0]![1].query.time_range).toBe(JSON.stringify({ since: '2026-10-01', until: '2026-10-31' }))
+    expect(mocks.ofetch.mock.calls[1]![1].query.filtering).toBe(JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: ['222'] }]))
+    expect(mocks.ofetch.mock.calls[1]![1].query.time_range).toBe(JSON.stringify({ since: '2026-11-01', until: '2026-11-15' }))
+    expect(res.rows).toHaveLength(2)
+    expect(res.coverageNotes.some(n => n.includes('split by historical scope window'))).toBe(true)
+  })
+
+  it('marks scopes with missing campaign IDs or capped fallback as incomplete and blocks CSV with 409', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'], missingIds: true }]
+    })])
+    mocks.ofetch.mockResolvedValueOnce({ data: [{ campaign_id: '111', campaign_name: 'Mapped', spend: '40' }] })
+    const partial = await detail(makeEvent(range + '&detail=campaign')) as { incomplete: boolean, coverageNotes: string[] }
+    expect(partial.incomplete).toBe(true)
+    expect(partial.coverageNotes.some(n => n.includes('lack campaign IDs'))).toBe(true)
+
+    mocks.ofetch.mockResolvedValueOnce({ data: [{ campaign_id: '111', campaign_name: 'Mapped', spend: '40' }] })
+    await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+
+    // >25 campaigns triggering capped campaign-node fallback
+    const thirtyIds = Array.from({ length: 30 }, (_, i) => String(1000 + i))
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: thirtyIds }]
+    })])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+    const capped = await detail(makeEvent(range + '&detail=campaign')) as { incomplete: boolean, coverageNotes: string[] }
+    expect(capped.incomplete).toBe(true)
+    expect(capped.coverageNotes.some(n => n.includes('capped at 25 campaigns'))).toBe(true)
+    await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('keeps multi-account period reach separated per account and adds a non-summable reach note', async () => {
+    mocks.queryRows.mockResolvedValue([
+      activeScope({ id: 'conn-1', account_id: '1111', account_name: 'Dealer Primary', metadata: { actId: 'act_1111', currency: 'AUD' }, windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['101'] }] }),
+      activeScope({ id: 'conn-2', account_id: '2222', account_name: 'Dealer Secondary', metadata: { actId: 'act_2222', currency: 'USD' }, windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['202'] }] })
+    ])
+    mocks.ofetch
+      .mockResolvedValueOnce({ data: [{ account_id: '1111', account_name: 'Dealer Primary', account_currency: 'AUD', spend: '300', impressions: '6000', reach: '4000', frequency: '1.5', clicks: '90', inline_link_clicks: '60' }] })
+      .mockResolvedValueOnce({ data: [{ account_id: '2222', account_name: 'Dealer Secondary', account_currency: 'USD', spend: '200', impressions: '4000', reach: '3000', frequency: '1.33', clicks: '50', inline_link_clicks: '35' }] })
+
+    const res = await detail(makeEvent(range + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      currency: string | null
+      currencies: string[]
+      coverageNotes: string[]
+    }
+    expect(res.rows).toHaveLength(2)
+    expect(res.currency).toBeNull()
+    expect(res.currencies).toEqual(['AUD', 'USD'])
+    expect(res.coverageNotes.some(n => n.includes('cannot be summed across accounts'))).toBe(true)
+    expect(res.coverageNotes.some(n => n.includes('Multiple Meta account currencies'))).toBe(true)
+  })
+
+  it('rejects out-of-scope campaigns or accounts returned by Meta API with 502', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope()])
+    mocks.ofetch.mockResolvedValueOnce({ data: [{ campaign_id: '999', campaign_name: 'Other Dealer Campaign', spend: '100' }] })
+    await expect(detail(makeEvent(range + '&detail=campaign'))).rejects.toMatchObject({ statusCode: 502 })
+
+    mocks.ofetch.mockResolvedValueOnce({ data: [{ account_id: '9999999999', account_name: 'Other Account', spend: '100' }] })
+    await expect(detail(makeEvent(range + '&detail=account'))).rejects.toMatchObject({ statusCode: 502 })
+  })
+
+  it('omits reach cleanly on placement breakdowns older than 13 months and reports unavailableFields', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2024-01-01', end: '2024-01-31', ids: ['111'] }]
+    })])
+    mocks.ofetch.mockResolvedValue({
+      data: [{
+        campaign_id: '111',
+        campaign_name: 'Old Campaign',
+        publisher_platform: 'facebook',
+        platform_position: 'feed',
+        spend: '50',
+        impressions: '1000',
+        clicks: '25',
+        inline_link_clicks: '20'
+      }]
+    })
+
+    const res = await detail(makeEvent('startDate=2024-01-01&endDate=2024-01-31&detail=placement')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      unavailableFields: Array<{ field: string, reason: string }>
+    }
+
+    expect(mocks.ofetch.mock.calls[0]![1].query.fields).not.toContain('reach')
+    const row = Object.fromEntries(res.columns.map((c, i) => [c, res.rows[0]![i]]))
+    expect(row['Period reach']).toBeNull()
+    expect(row['Frequency']).toBeNull()
+    expect(res.unavailableFields.some(f => f.field.includes('Period reach'))).toBe(true)
+  })
+
+  it('falls back to bounded campaign-node reads when account insights return empty and keeps account reach null', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111', '222'] }]
+    })])
+    mocks.ofetch
+      .mockResolvedValueOnce({ data: [] }) // empty account-level collection
+      .mockResolvedValueOnce({ data: [{ campaign_id: '111', spend: '100', impressions: '2000', clicks: '40', inline_link_clicks: '30' }] })
+      .mockResolvedValueOnce({ data: [{ campaign_id: '222', spend: '50', impressions: '1000', clicks: '20', inline_link_clicks: '10' }] })
+
+    const res = await detail(makeEvent(range + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      unavailableFields: Array<{ field: string, reason: string }>
+      incomplete: boolean
+    }
+
+    expect(res.incomplete).toBe(false)
+    expect(res.rows).toHaveLength(1)
+    const row = Object.fromEntries(res.columns.map((c, i) => [c, res.rows[0]![i]]))
+    expect(row['Spend']).toBe(150)
+    expect(row['Impressions']).toBe(3000)
+    expect(row['All clicks']).toBe(60)
+    expect(row['Link clicks']).toBe(40)
+    // Reach cannot be summed from campaign reads — must stay null
+    expect(row['Period reach']).toBeNull()
+    expect(row['Frequency']).toBeNull()
+    expect(res.unavailableFields.some(f => f.reason.includes('cannot be summed from campaign reads'))).toBe(true)
+  })
+
+  it('marks disconnected, expired-token, or unmapped scopes as incomplete and refuses partial CSV with 409', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({ status: 'disconnected' })])
+    expect(await detail(makeEvent(range + '&detail=adset'))).toMatchObject({ incomplete: true, rows: [] })
+    await expect(detail(makeEvent(range + '&detail=adset&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+    expect(mocks.ofetch).not.toHaveBeenCalled()
+
+    mocks.queryRows.mockResolvedValue([activeScope({ token_expires_at: '2020-01-01T00:00:00Z' })])
+    expect(await detail(makeEvent(range + '&detail=ad'))).toMatchObject({ incomplete: true, rows: [] })
+    await expect(detail(makeEvent(range + '&detail=ad&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+    expect(mocks.ofetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects truncated pagination beyond META_DETAIL_MAX_PAGES and untrusted pagination hosts with 502', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope()])
+    mocks.ofetch.mockResolvedValue({
+      data: [{ campaign_id: '111', campaign_name: 'Paged', spend: '10', impressions: '100', clicks: '2' }],
+      paging: { next: 'https://graph.facebook.com/v25.0/next-page' }
+    })
+
+    await expect(detail(makeEvent(range + '&detail=campaign'))).rejects.toMatchObject({ statusCode: 502 })
+
+    mocks.ofetch.mockResolvedValueOnce({
+      data: [{ campaign_id: '111', campaign_name: 'BadNext', spend: '10' }],
+      paging: { next: 'https://evil.example.com/steal-token' }
+    })
+    await expect(detail(makeEvent(range + '&detail=campaign'))).rejects.toMatchObject({ statusCode: 502 })
+  })
+})
+
+describe('metaClientReport pure helpers', () => {
+  it('merges adjacent months only when campaign membership is identical', () => {
+    const merged = mergeScopedWindows([
+      { start: '2026-09-01', end: '2026-09-30', ids: ['222', '111'] },
+      { start: '2026-10-01', end: '2026-10-31', ids: ['111', '222'] },
+      { start: '2026-11-01', end: '2026-11-15', ids: ['111', '333'] }
+    ])
+    expect(merged.incomplete).toBe(false)
+    expect(merged.merged).toEqual([
+      { start: '2026-09-01', end: '2026-10-31', ids: ['111', '222'] },
+      { start: '2026-11-01', end: '2026-11-15', ids: ['111', '333'] }
+    ])
+  })
+
+  it('validates act_ account IDs, token expiry, lead extraction, and link_click fallback', () => {
+    expect(formatMetaActId('12345')).toBe('act_12345')
+    expect(formatMetaActId('act_12345')).toBe('act_12345')
+    expect(() => formatMetaActId('not-numeric')).toThrow()
+    expect(isMetaTokenExpired('2020-01-01T00:00:00Z', Date.parse('2026-11-29T00:00:00Z'))).toBe(true)
+    expect(isMetaTokenExpired('2027-01-01T00:00:00Z', Date.parse('2026-11-29T00:00:00Z'))).toBe(false)
+    expect(extractMetaLeads([
+      { action_type: 'lead', value: '5' },
+      { action_type: 'onsite_conversion.lead_grouped', value: '7' },
+      { action_type: 'offsite_conversion.fb_pixel_lead', value: '2' }
+    ])).toBe(7)
+    const fallbackLink = parseMetaInsightMetrics({
+      spend: '100',
+      impressions: '2000',
+      clicks: '80',
+      actions: [{ action_type: 'link_click', value: '50' }]
+    })
+    expect(fallbackLink.allClicks).toBe(80)
+    expect(fallbackLink.linkClicks).toBe(50)
+    expect(fallbackLink.reach).toBeNull()
+    expect(fallbackLink.frequency).toBeNull()
+
+    // Attribution-only placement row with zero delivery denominators (real Knox Meta edge case)
+    const zeroDelivery = parseMetaInsightMetrics({
+      spend: '0',
+      impressions: '0',
+      reach: '0',
+      frequency: '0',
+      clicks: '0',
+      inline_link_clicks: '0',
+      actions: [{ action_type: 'landing_page_view', value: '3' }]
+    })
+    expect(zeroDelivery.reach).toBe(0)
+    expect(zeroDelivery.frequency).toBeNull()
+    expect(zeroDelivery.allCtr).toBeNull()
+    expect(zeroDelivery.linkCtr).toBeNull()
+    expect(zeroDelivery.allCpc).toBeNull()
+    expect(zeroDelivery.linkCpc).toBeNull()
+    expect(zeroDelivery.cpm).toBeNull()
+    expect(zeroDelivery.metaCpl).toBeNull()
+    expect(zeroDelivery.landingPageViews).toBe(3)
+  })
+
+  it('retries placement breakdown without reach when Meta returns a 13-month breakdown reach error', async () => {
+    const mockFetcher = vi.fn()
+      .mockRejectedValueOnce({ data: { error: { message: 'Cannot request reach with breakdowns for date range beyond 13 months' } } })
+      .mockResolvedValueOnce({ data: [{ campaign_id: '111', publisher_platform: 'facebook', platform_position: 'feed', spend: '20' }] })
+
+    const res = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'placement',
+      since: '2026-01-01',
+      until: '2026-01-31',
+      campaignIds: ['111'],
+      nowMs: Date.parse('2026-11-29T00:00:00Z'),
+      fetcher: mockFetcher as unknown as typeof import('ofetch').ofetch
+    })
+    expect(res.reachOmittedForHistoryLimit).toBe(true)
+    expect(res.rows).toHaveLength(1)
+    expect(mockFetcher).toHaveBeenCalledTimes(2)
+    expect(mockFetcher.mock.calls[1]![1].query.fields).not.toContain('reach')
+  })
+})

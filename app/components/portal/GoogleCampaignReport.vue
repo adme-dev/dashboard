@@ -40,6 +40,7 @@ interface Row {
   day: string | null
   syncedAt: string | null
   observedDays: number
+  currency: string | null
   spend: number | null
   clicks: number | null
   impressions: number | null
@@ -49,10 +50,12 @@ interface Row {
   cpa: number | null
 }
 const { data, status, error } = await useFetch<{ rows: Row[] }>(url, { query })
-const { fmtCurrency, fmtPercent } = useAnalytics()
+const { fmtPercent } = useAnalytics()
 const number = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 })
 const numeric = (value: number | null) => value == null ? '—' : number.format(value)
-const money = (value: number | null) => value == null ? '—' : fmtCurrency(value, 2)
+const money = (value: number | null, currency: string | null) => value == null || !currency
+  ? '—'
+  : new Intl.NumberFormat('en-AU', { style: 'currency', currency, currencyDisplay: 'code' }).format(value)
 const columns = [
   { accessorKey: 'spend', header: 'Spend' },
   { accessorKey: 'impressions', header: 'Impressions' },
@@ -64,9 +67,9 @@ const columns = [
 ]
 function display(row: Row, label: string) {
   return {
-    label, spend: money(row.spend), impressions: numeric(row.impressions), clicks: numeric(row.clicks),
-    cpc: money(row.cpc), ctr: row.ctr == null ? '—' : fmtPercent(row.ctr),
-    conversions: numeric(row.conversions), cpa: money(row.cpa)
+    label, spend: money(row.spend, row.currency), impressions: numeric(row.impressions), clicks: numeric(row.clicks),
+    cpc: money(row.cpc, row.currency), ctr: row.ctr == null ? '—' : fmtPercent(row.ctr),
+    conversions: numeric(row.conversions), cpa: money(row.cpa, row.currency)
   }
 }
 const totals = computed(() => (data.value?.rows || []).filter(r => r.level === 'Total'))
@@ -77,6 +80,7 @@ const summary = computed(() => {
   const previous = totals.value.find(r => r.period === 'Previous period')
   if (!current || !previous) return periods
   function delta(key: keyof Pick<Row, 'spend' | 'impressions' | 'clicks' | 'cpc' | 'ctr' | 'conversions' | 'cpa'>) {
+    if (['spend', 'cpa', 'cpc'].includes(key) && current!.currency !== previous!.currency) return '—'
     const a = current![key], b = previous![key]
     if (a == null || b == null || b === 0) return '—'
     const change = 100 * (a - b) / b
@@ -112,12 +116,41 @@ const trends = computed(() => totals.value.filter(r => r.observedDays > 0).map((
 }))
 const sharedMax = computed(() => Math.max(0, ...trends.value.flatMap(t => t.points.map(p => p.value ?? 0))))
 const liveDetailReady = ref(false)
-const detail = ref<'Campaign' | 'Day' | 'actions' | 'adGroups' | 'keywords'>('Campaign')
+type LiveDetail = 'actions' | 'adGroups' | 'keywords' | 'searchTerms' | 'devices' | 'networks' | 'impressionShare'
+type DetailTab = 'Campaign' | 'Day' | LiveDetail
+const detail = ref<DetailTab>('Campaign')
+const detailLabels: Record<DetailTab, string> = {
+  Campaign: 'Campaigns',
+  Day: 'Daily figures',
+  actions: 'Conversion actions',
+  adGroups: 'Ad groups',
+  keywords: 'Keywords',
+  searchTerms: 'Search terms',
+  devices: 'Device',
+  networks: 'Network',
+  impressionShare: 'Impression share'
+}
+const activeLiveDetail = computed<LiveDetail | null>(() =>
+  detail.value === 'Campaign' || detail.value === 'Day' ? null : detail.value)
+function selectChannel(next: keyof typeof channels) {
+  if (next !== 'SEARCH' && (detail.value === 'adGroups' || detail.value === 'keywords')) {
+    detail.value = 'Campaign'
+  }
+  channel.value = next
+}
+function selectTrendMetric(next: 'clicks' | 'impressions') {
+  trendMetric.value = next
+}
+function selectDetail(next: DetailTab) {
+  detail.value = next
+}
 watch([detail, channel, dates], () => {
   liveDetailReady.value = false
 })
-watch(channel, () => {
-  detail.value = 'Campaign'
+watch(channel, (next) => {
+  if (next !== 'SEARCH' && (detail.value === 'adGroups' || detail.value === 'keywords')) {
+    detail.value = 'Campaign'
+  }
 })
 const detailRows = computed(() => (data.value?.rows || [])
   .filter(r => r.level === detail.value && r.period === 'Selected')
@@ -146,7 +179,7 @@ const detailRows = computed(() => (data.value?.rows || [])
           icon="i-lucide-printer"
           variant="outline"
           size="sm"
-          :disabled="status !== 'success' || contextStatus !== 'success' || (!['Campaign', 'Day'].includes(detail) && !liveDetailReady)"
+          :disabled="status !== 'success' || contextStatus !== 'success' || (!!activeLiveDetail && !liveDetailReady)"
           @click="printReport"
         />
       </div>
@@ -162,7 +195,7 @@ const detailRows = computed(() => (data.value?.rows || [])
         :aria-pressed="channel === key"
         :variant="channel === key ? 'solid' : 'outline'"
         size="sm"
-        @click="channel = key"
+        @click="selectChannel(key)"
       />
     </div>
     <p v-if="status === 'pending'" class="text-sm text-muted" role="status">
@@ -224,14 +257,14 @@ const detailRows = computed(() => (data.value?.rows || [])
             size="xs"
             :variant="trendMetric === 'clicks' ? 'soft' : 'ghost'"
             :aria-pressed="trendMetric === 'clicks'"
-            @click="trendMetric = 'clicks'"
+            @click="selectTrendMetric('clicks')"
           />
           <UButton
             label="Impressions"
             size="xs"
             :variant="trendMetric === 'impressions' ? 'soft' : 'ghost'"
             :aria-pressed="trendMetric === 'impressions'"
-            @click="trendMetric = 'impressions'"
+            @click="selectTrendMetric('impressions')"
           />
         </div>
         <div class="grid gap-4 lg:grid-cols-2">
@@ -253,42 +286,66 @@ const detailRows = computed(() => (data.value?.rows || [])
           label="By campaign"
           :aria-pressed="detail === 'Campaign'"
           variant="link"
-          @click="detail = 'Campaign'"
+          @click="selectDetail('Campaign')"
         />
         <UButton
           label="By day"
           :aria-pressed="detail === 'Day'"
           variant="link"
-          @click="detail = 'Day'"
+          @click="selectDetail('Day')"
         />
         <UButton
           label="Conversion actions"
           :aria-pressed="detail === 'actions'"
           variant="link"
-          @click="detail = 'actions'"
+          @click="selectDetail('actions')"
         />
         <template v-if="channel === 'SEARCH'">
           <UButton
             label="Ad groups"
             :aria-pressed="detail === 'adGroups'"
             variant="link"
-            @click="detail = 'adGroups'"
+            @click="selectDetail('adGroups')"
           />
           <UButton
             label="Keywords"
             :aria-pressed="detail === 'keywords'"
             variant="link"
-            @click="detail = 'keywords'"
+            @click="selectDetail('keywords')"
           />
         </template>
+        <UButton
+          label="Search terms"
+          :aria-pressed="detail === 'searchTerms'"
+          variant="link"
+          @click="selectDetail('searchTerms')"
+        />
+        <UButton
+          label="Device"
+          :aria-pressed="detail === 'devices'"
+          variant="link"
+          @click="selectDetail('devices')"
+        />
+        <UButton
+          label="Network"
+          :aria-pressed="detail === 'networks'"
+          variant="link"
+          @click="selectDetail('networks')"
+        />
+        <UButton
+          label="Impression share"
+          :aria-pressed="detail === 'impressionShare'"
+          variant="link"
+          @click="selectDetail('impressionShare')"
+        />
       </div>
       <h3 class="hidden print:block">
-        {{ ({ Campaign: 'Campaigns', Day: 'Daily figures', actions: 'Conversion actions', adGroups: 'Ad groups', keywords: 'Keywords' })[detail] }}
+        {{ detailLabels[detail] }}
       </h3>
       <PortalGoogleCampaignDetail
-        v-if="detail === 'actions' || detail === 'adGroups' || detail === 'keywords'"
+        v-if="activeLiveDetail"
         :channel="channel"
-        :detail="detail"
+        :detail="activeLiveDetail"
         :start-date="startDate"
         :end-date="endDate"
         @ready="liveDetailReady = $event"

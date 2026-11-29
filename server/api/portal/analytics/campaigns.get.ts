@@ -7,7 +7,7 @@
 import { queryRows, queryOne } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
-import { dailySpendWindow, computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { dailySpendWindow, computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -80,32 +80,24 @@ export default defineEventHandler(async (event) => {
     params.push(effectivePlatforms)
     idx++
   }
+  const searchParam = search ? idx : undefined
   if (search) {
     const escaped = String(search).replace(/%/g, '\\%').replace(/_/g, '\\_')
-    conditions.push(`ms.campaign_name ILIKE $${idx}`)
     params.push(`%${escaped}%`)
     idx++
   }
-  if (runningOnly) {
-    params.push(['ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'].map(s => s.toUpperCase()))
-    conditions.push(`(
-      (ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
-      AND (
-        ms.campaign_status IS NULL
-        OR UPPER(ms.campaign_status) = ANY($${idx}::text[])
-      )
-    )`)
-    idx++
-  }
-
+  const having = campaignHavingSql(searchParam, runningOnly)
   const where = conditions.join(' AND ')
 
   try {
     const countResult = await queryOne(`
-      SELECT COUNT(DISTINCT (ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END)) as count
-      FROM media_spend ms
+      SELECT COUNT(*) AS count FROM (
+        SELECT 1 FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
-      WHERE ${where}
+        WHERE ${where}
+        GROUP BY ${campaignGroupSql}
+        ${having}
+      ) matching_campaigns
     `, params)
     const total = Number(countResult?.count || 0)
 
@@ -154,7 +146,8 @@ export default defineEventHandler(async (event) => {
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END
+        GROUP BY ${campaignGroupSql}
+        ${having}
       )
       SELECT
         c.*,

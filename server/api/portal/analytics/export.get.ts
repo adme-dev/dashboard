@@ -9,7 +9,7 @@ import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 import { queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
-import { dailySpendWindow, computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { dailySpendWindow, computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -45,18 +45,15 @@ export default defineEventHandler(async (event) => {
     params.push(platforms)
     idx++
   }
-  if (runningOnly) {
-    if (!platforms?.length) conditions.push('ms.platform IN (\'google_ads\', \'meta\')')
-    conditions.push(`(ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
-      AND (ms.campaign_status IS NULL OR UPPER(ms.campaign_status) IN ('ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'))`)
-  }
+  if (runningOnly && !platforms?.length) conditions.push('ms.platform IN (\'google_ads\', \'meta\')')
+  const searchParam = search ? idx : undefined
   if (search) {
     const escaped = String(search).replace(/%/g, '\\%').replace(/_/g, '\\_')
-    conditions.push(`ms.campaign_name ILIKE $${idx}`)
     params.push(`%${escaped}%`)
     idx++
   }
 
+  const having = campaignHavingSql(searchParam, runningOnly)
   const where = conditions.join(' AND ')
 
   try {
@@ -83,7 +80,8 @@ export default defineEventHandler(async (event) => {
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
-        GROUP BY ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END
+        GROUP BY ${campaignGroupSql}
+        ${having}
       )
       SELECT
         c.*,

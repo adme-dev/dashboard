@@ -90,6 +90,11 @@ const mainNav = computed<NavigationMenuItem[]>(() => {
             defaultOpen: analyticsMenuOpen.value,
             children: [
               {
+                label: 'Client report',
+                to: '/portal/analytics/report',
+                onSelect: close
+              },
+              {
                 label: 'Overview',
                 to: '/portal/analytics?metric=leads',
                 onSelect: close

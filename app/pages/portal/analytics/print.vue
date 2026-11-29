@@ -174,6 +174,10 @@ onMounted(() => {
 }
 
 @media print {
+  .analytics-print-toolbar {
+    display: none;
+  }
+
   .analytics-print-page {
     min-height: 0;
     padding: 0;

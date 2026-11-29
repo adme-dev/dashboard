@@ -287,7 +287,7 @@ await Promise.all([refreshOverview(), refreshTrend()])
       />
       <UButton
         icon="i-lucide-printer"
-        :label="platform === 'google_ads' ? 'Print entire platform page' : 'Export PDF'"
+        :label="platform === 'google_ads' || platform === 'meta' ? 'Print entire platform page' : 'Export PDF'"
         size="sm"
         variant="outline"
         color="neutral"
@@ -308,6 +308,7 @@ await Promise.all([refreshOverview(), refreshTrend()])
     />
 
     <PortalGoogleCampaignReport v-if="platform === 'google_ads'" :start-date="startDate" :end-date="endDate" />
+    <PortalMetaCampaignReport v-else-if="platform === 'meta'" :start-date="startDate" :end-date="endDate" />
 
     <!-- KPI Summary -->
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

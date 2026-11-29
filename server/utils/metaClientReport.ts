@@ -1,0 +1,573 @@
+import { ofetch } from 'ofetch'
+import { extractConversions, extractRevenue } from '~~/server/utils/metaClient'
+
+export const META_GRAPH_BASE = 'https://graph.facebook.com/v25.0'
+export const META_DETAIL_MAX_PAGES = 10
+export const META_DETAIL_MAX_ROWS = 5000
+export const META_CAMPAIGN_FALLBACK_MAX_IDS = 25
+export const META_FILTER_CHUNK_SIZE = 50
+// Meta enforces a 13-month (~394 day) history window when requesting reach with breakdowns.
+export const META_BREAKDOWN_REACH_MAX_DAYS = 394
+
+export type MetaReportDetail = 'account' | 'campaign' | 'adset' | 'ad' | 'placement' | 'actions'
+
+export interface MetaScopeWindow {
+  start: string
+  end: string
+  ids: string[]
+  missingIds?: boolean
+}
+
+export interface MetaActionEntry {
+  'action_type': string
+  'value'?: string
+  '7d_click'?: string
+  '1d_view'?: string
+  [key: string]: string | undefined
+}
+
+export interface MetaRawInsightRow {
+  account_id?: string
+  account_name?: string
+  account_currency?: string
+  campaign_id?: string
+  campaign_name?: string
+  adset_id?: string
+  adset_name?: string
+  ad_id?: string
+  ad_name?: string
+  publisher_platform?: string
+  platform_position?: string
+  date_start?: string
+  date_stop?: string
+  spend?: string
+  impressions?: string
+  clicks?: string
+  inline_link_clicks?: string
+  reach?: string
+  frequency?: string
+  actions?: MetaActionEntry[]
+  action_values?: MetaActionEntry[]
+  video_thruplay_watched_actions?: MetaActionEntry[]
+}
+
+export interface MetaParsedMetrics {
+  spend: number
+  impressions: number
+  reach: number | null
+  frequency: number | null
+  allClicks: number
+  linkClicks: number
+  allCtr: number | null
+  linkCtr: number | null
+  allCpc: number | null
+  linkCpc: number | null
+  cpm: number | null
+  landingPageViews: number
+  videoViews3s: number
+  thruPlay: number
+  metaLeads: number
+  metaCpl: number | null
+  metaConversions: number
+  revenue: number | null
+}
+
+export interface MetaFetchResult {
+  rows: MetaRawInsightRow[]
+  usedCampaignFallback: boolean
+  truncatedFallback: boolean
+  reachOmittedForHistoryLimit: boolean
+}
+
+export interface MetaUnavailableField {
+  field: string
+  reason: string
+}
+
+export const STORED_META_UNAVAILABLE_FIELDS: MetaUnavailableField[] = [
+  {
+    field: 'Link clicks, Link CTR & Link CPC',
+    reason: 'Stored daily_spend rows record Meta all clicks only. Open a live Meta breakdown tab for link clicks versus all clicks.'
+  },
+  {
+    field: 'Period reach & frequency',
+    reason: 'Unique reach cannot be summed from daily rows. Open a live Meta breakdown tab for period-unique reach and frequency.'
+  },
+  {
+    field: 'Landing page views, 3s video views & ThruPlay',
+    reason: 'Stored daily_spend rows do not capture video or landing-page actions. Open a live Meta breakdown tab for supported metrics.'
+  },
+  {
+    field: 'Ad set, ad, placement & action attribution windows',
+    reason: 'Stored records are synced at campaign and day grain. Open the live Ad sets, Ads, Placements or Actions tabs for deeper granularity.'
+  }
+]
+
+const LEAD_ACTION_FAMILY = [
+  'lead',
+  'onsite_conversion.lead_grouped',
+  'offsite_conversion.fb_pixel_lead'
+] as const
+
+const PUBLISHER_PLATFORM_LABELS: Record<string, string> = {
+  facebook: 'Facebook',
+  instagram: 'Instagram',
+  messenger: 'Messenger',
+  audience_network: 'Audience Network',
+  threads: 'Threads',
+  whatsapp: 'WhatsApp',
+  unknown: 'Unknown'
+}
+
+const PLATFORM_POSITION_LABELS: Record<string, string> = {
+  feed: 'Feed',
+  story: 'Stories',
+  reels: 'Reels',
+  reels_overlay: 'Reels Overlay',
+  an_classic: 'Audience Network Classic',
+  instant_article: 'Instant Article',
+  marketplace: 'Marketplace',
+  search: 'Search',
+  video_feeds: 'Video Feeds',
+  right_hand_column: 'Right Column',
+  instagram_explore: 'Explore',
+  instagram_explore_grid_home: 'Explore Home',
+  instagram_profile_feed: 'Profile Feed',
+  instagram_profile_reels: 'Profile Reels',
+  instagram_reels: 'Reels',
+  instagram_stories: 'Stories',
+  instagram_search: 'Search',
+  facebook_reels: 'Reels',
+  facebook_reels_overlay: 'Reels Overlay',
+  facebook_stories: 'Stories',
+  instream_video: 'In-Stream Video',
+  rewarded_video: 'Rewarded Video',
+  messenger_inbox: 'Inbox',
+  messenger_stories: 'Stories',
+  biz_disco_feed: 'Business Explore',
+  profile_feed: 'Profile Feed',
+  unknown: 'Unknown'
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  'lead': 'Lead (aggregate)',
+  'onsite_conversion.lead_grouped': 'On-Facebook lead',
+  'offsite_conversion.fb_pixel_lead': 'Website pixel lead',
+  'landing_page_view': 'Landing page view',
+  'link_click': 'Link click',
+  'video_view': '3-second video view',
+  'thruplay': 'ThruPlay (15s / complete)',
+  'omni_purchase': 'Purchase (omni)',
+  'purchase': 'Purchase',
+  'offsite_conversion.fb_pixel_purchase': 'Website pixel purchase',
+  'post_engagement': 'Post engagement',
+  'page_engagement': 'Page engagement',
+  'post_reaction': 'Post reaction',
+  'comment': 'Comment',
+  'post': 'Share',
+  'onsite_conversion.post_save': 'Post save',
+  'onsite_conversion.messaging_conversation_started_7d': 'Messaging conversation started'
+}
+
+/**
+ * Confirmed zero-delivery receipts for Meta ad accounts owned by a dealer.
+ * Reuses migration 523 `reporting_zero_delivery_receipts` without altering its schema.
+ */
+export function confirmedMetaDeliverySql(client: string, start: string, end: string): string {
+  return `SELECT DISTINCT greatest(r.first_day, ${start})::text AS start,
+             least(r.last_day, ${end})::text AS "end"
+           FROM reporting_zero_delivery_receipts r
+              JOIN social_connections sc ON sc.id = r.connection_id AND sc.client_id = r.client_id
+                AND sc.account_id = r.account_id AND sc.platform = 'meta'
+              WHERE r.client_id = ${client} AND r.first_day <= ${end} AND r.last_day >= ${start}
+                AND NOT EXISTS (SELECT 1 FROM media_spend ms JOIN daily_spend ds ON ds.media_spend_id = ms.id
+                  WHERE ms.connection_id = r.connection_id AND ms.platform = 'meta'
+                    AND ds.spend_date BETWEEN r.first_day AND r.last_day
+                    AND (ds.spend > 0 OR ds.clicks > 0 OR ds.impressions > 0))`
+}
+
+export function normalizeCurrencyCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const code = raw.trim().toUpperCase()
+  return /^[A-Z]{3}$/.test(code) ? code : null
+}
+
+export function formatMetaActId(accountId: string, metadata?: Record<string, unknown> | null): string {
+  const raw = typeof metadata?.actId === 'string' && metadata.actId.trim()
+    ? metadata.actId.trim()
+    : String(accountId || '').trim()
+  const normalized = raw.startsWith('act_') ? raw : `act_${raw}`
+  if (!/^act_\d+$/.test(normalized)) {
+    throw new Error('Invalid Meta ad account scope')
+  }
+  return normalized
+}
+
+export function isMetaTokenExpired(tokenExpiresAt: string | Date | null | undefined, nowMs = Date.now()): boolean {
+  if (!tokenExpiresAt) return false
+  const parsed = tokenExpiresAt instanceof Date ? tokenExpiresAt.getTime() : Date.parse(String(tokenExpiresAt))
+  return Number.isFinite(parsed) && parsed <= nowMs
+}
+
+/**
+ * Combine adjacent monthly scopes ONLY when their dealer-attributed campaign ID
+ * membership is identical. Never merge across a reassignment boundary.
+ */
+export function mergeScopedWindows(windows: MetaScopeWindow[]): {
+  merged: MetaScopeWindow[]
+  incomplete: boolean
+} {
+  let incomplete = false
+  const valid = windows
+    .filter((w) => {
+      if (w.missingIds) incomplete = true
+      if (w.ids?.length) return true
+      incomplete = true
+      return false
+    })
+    .map((w) => {
+      const uniqueIds = [...new Set(w.ids.map(id => String(id).trim()))].sort()
+      if (!uniqueIds.every(id => /^\d+$/.test(id))) {
+        throw new Error('Invalid Meta campaign scope')
+      }
+      return { start: w.start, end: w.end, ids: uniqueIds }
+    })
+    .sort((a, b) => a.start.localeCompare(b.start))
+
+  const merged: MetaScopeWindow[] = []
+  for (const w of valid) {
+    const last = merged.at(-1)
+    if (
+      last
+      && Date.parse(w.start) - Date.parse(last.end) === 86400000
+      && last.ids.join(',') === w.ids.join(',')
+    ) {
+      last.end = w.end
+    } else {
+      merged.push({ ...w })
+    }
+  }
+  return { merged, incomplete }
+}
+
+export function formatPublisherPlatform(raw?: string | null): string {
+  if (!raw) return 'Unknown'
+  const key = raw.trim().toLowerCase()
+  return PUBLISHER_PLATFORM_LABELS[key] || raw.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+}
+
+export function formatPlatformPosition(raw?: string | null): string {
+  if (!raw) return 'Unknown'
+  const key = raw.trim().toLowerCase()
+  return PLATFORM_POSITION_LABELS[key] || raw.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+}
+
+export function formatMetaActionLabel(actionType: string): string {
+  const key = actionType.trim().toLowerCase()
+  return ACTION_LABELS[key] || actionType.replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+}
+
+function parseFinite(value: string | number | null | undefined): number | null {
+  if (value == null || value === '') return null
+  const num = typeof value === 'number' ? value : Number.parseFloat(String(value))
+  return Number.isFinite(num) ? num : null
+}
+
+export function extractActionValue(actions: MetaActionEntry[] | undefined, actionType: string): number {
+  if (!Array.isArray(actions)) return 0
+  const found = actions.find(a => a.action_type === actionType)
+  const parsed = parseFinite(found?.value)
+  return parsed != null ? Math.max(0, parsed) : 0
+}
+
+/**
+ * Extract Meta-reported leads without double-counting overlapping aggregate and
+ * leaf lead action types (lead vs onsite_conversion.lead_grouped vs fb_pixel_lead).
+ */
+export function extractMetaLeads(actions?: MetaActionEntry[]): number {
+  if (!Array.isArray(actions)) return 0
+  const values = actions
+    .filter(a => (LEAD_ACTION_FAMILY as readonly string[]).includes(a.action_type))
+    .map(a => parseFinite(a.value))
+    .filter((v): v is number => v != null)
+  return values.length > 0 ? Math.max(0, ...values) : 0
+}
+
+export function extractThruPlay(thruplayActions?: MetaActionEntry[]): number {
+  if (!Array.isArray(thruplayActions)) return 0
+  const match = thruplayActions.find(a => a.action_type === 'video_view') ?? thruplayActions[0]
+  const parsed = parseFinite(match?.value)
+  return parsed != null ? Math.max(0, parsed) : 0
+}
+
+export function parseMetaInsightMetrics(
+  row: MetaRawInsightRow,
+  options: { allowReach?: boolean } = {}
+): MetaParsedMetrics {
+  const allowReach = options.allowReach !== false
+  const spend = Math.max(0, parseFinite(row.spend) ?? 0)
+  const impressions = Math.max(0, parseFinite(row.impressions) ?? 0)
+  const allClicks = Math.max(0, parseFinite(row.clicks) ?? 0)
+  const inlineLink = parseFinite(row.inline_link_clicks)
+  const linkClicks = inlineLink != null
+    ? Math.max(0, inlineLink)
+    : extractActionValue(row.actions, 'link_click')
+
+  const rawReach = allowReach ? parseFinite(row.reach) : null
+  const reach = rawReach != null && rawReach >= 0 ? rawReach : null
+  const rawFrequency = allowReach ? parseFinite(row.frequency) : null
+  const frequency = reach != null && reach > 0
+    ? (rawFrequency != null ? rawFrequency : impressions / reach)
+    : null
+
+  const landingPageViews = extractActionValue(row.actions, 'landing_page_view')
+  const videoViews3s = extractActionValue(row.actions, 'video_view')
+  const thruPlay = extractThruPlay(row.video_thruplay_watched_actions)
+  const metaLeads = extractMetaLeads(row.actions)
+  const metaConversions = extractConversions(row.actions as Array<{ action_type: string, value: string }> | undefined)
+  const rev = extractRevenue(row.action_values as Array<{ action_type: string, value: string }> | undefined)
+
+  return {
+    spend,
+    impressions,
+    reach,
+    frequency,
+    allClicks,
+    linkClicks,
+    allCtr: impressions > 0 ? (100 * allClicks) / impressions : null,
+    linkCtr: impressions > 0 ? (100 * linkClicks) / impressions : null,
+    allCpc: allClicks > 0 ? spend / allClicks : null,
+    linkCpc: linkClicks > 0 ? spend / linkClicks : null,
+    cpm: impressions > 0 ? (1000 * spend) / impressions : null,
+    landingPageViews,
+    videoViews3s,
+    thruPlay,
+    metaLeads,
+    metaCpl: metaLeads > 0 ? spend / metaLeads : null,
+    metaConversions,
+    revenue: rev > 0 ? rev : null
+  }
+}
+
+export function isBeyondMetaBreakdownReachLimit(startDate: string, nowMs = Date.now()): boolean {
+  const startMs = Date.parse(startDate)
+  if (!Number.isFinite(startMs)) return false
+  return nowMs - startMs > META_BREAKDOWN_REACH_MAX_DAYS * 86400000
+}
+
+function buildMetaFields(detail: MetaReportDetail, includeReach: boolean): string {
+  if (detail === 'actions') {
+    return 'account_currency,campaign_id,campaign_name,actions,action_values,video_thruplay_watched_actions'
+  }
+  const entityFields: Record<Exclude<MetaReportDetail, 'actions'>, string> = {
+    account: 'account_id,account_name,account_currency',
+    campaign: 'account_currency,campaign_id,campaign_name',
+    adset: 'account_currency,campaign_id,campaign_name,adset_id,adset_name',
+    ad: 'account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name',
+    placement: 'account_currency,campaign_id,campaign_name'
+  }
+  const metricFields = [
+    'spend',
+    'impressions',
+    ...(includeReach ? ['reach', 'frequency'] : []),
+    'clicks',
+    'inline_link_clicks',
+    'actions',
+    'action_values',
+    'video_thruplay_watched_actions'
+  ]
+  return `${entityFields[detail]},${metricFields.join(',')}`
+}
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size))
+  }
+  return chunks
+}
+
+function isBreakdownReachHistoryError(err: unknown): boolean {
+  const e = err as { data?: { error?: { message?: string, error_subcode?: number } }, message?: string }
+  const msg = String(e?.data?.error?.message || e?.message || '').toLowerCase()
+  return msg.includes('reach') && (msg.includes('13 months') || msg.includes('394') || msg.includes('breakdown') || msg.includes('date'))
+}
+
+async function fetchPaginatedInsights(
+  endpoint: string,
+  query: Record<string, string>,
+  fetcher: typeof ofetch
+): Promise<MetaRawInsightRow[]> {
+  const rows: MetaRawInsightRow[] = []
+  let url: string | null = endpoint
+  let pages = 0
+
+  while (url) {
+    if (pages >= META_DETAIL_MAX_PAGES) {
+      throw new Error('Meta detail exceeds pagination limit')
+    }
+    const response: { data?: MetaRawInsightRow[], paging?: { next?: string } } = await fetcher(url, {
+      method: 'GET',
+      query: pages === 0 ? query : undefined
+    })
+    pages++
+    const batch = Array.isArray(response?.data) ? response.data : []
+    rows.push(...batch)
+    if (rows.length > META_DETAIL_MAX_ROWS) {
+      throw new Error('Meta detail exceeds response row limit')
+    }
+    const nextUrl = response?.paging?.next || null
+    if (nextUrl) {
+      let parsedNext: URL
+      try {
+        parsedNext = new URL(nextUrl)
+      } catch {
+        throw new Error('Invalid Meta pagination URL')
+      }
+      if (parsedNext.protocol !== 'https:' || parsedNext.hostname !== 'graph.facebook.com') {
+        throw new Error('Untrusted Meta pagination host')
+      }
+    }
+    url = nextUrl
+  }
+
+  return rows
+}
+
+/**
+ * Fetch dealer-scoped Meta Marketing API v25.0 insights for one contiguous window.
+ *
+ * - Always filters by the exact dealer-attributed `campaign.id` list.
+ * - Verifies every returned row containing `campaign_id` belongs to `campaignIds`.
+ * - Falls back to bounded `/{campaignId}/insights` reads if Meta returns an empty
+ *   account-level collection under a restricted app access tier.
+ * - Omits `reach,frequency` cleanly when requesting placement breakdowns beyond
+ *   Meta's 13-month historical breakdown reach limit.
+ */
+export async function fetchMetaReportInsights(params: {
+  actId: string
+  accessToken: string
+  detail: MetaReportDetail
+  since: string
+  until: string
+  campaignIds: string[]
+  nowMs?: number
+  fetcher?: typeof ofetch
+}): Promise<MetaFetchResult> {
+  const fetcher = params.fetcher ?? ofetch
+  const allowedIds = new Set(params.campaignIds)
+  const level = params.detail === 'placement' || params.detail === 'actions'
+    ? 'campaign'
+    : params.detail
+
+  let includeReach = params.detail !== 'actions'
+  let reachOmittedForHistoryLimit = false
+  if (params.detail === 'placement' && isBeyondMetaBreakdownReachLimit(params.since, params.nowMs)) {
+    includeReach = false
+    reachOmittedForHistoryLimit = true
+  }
+
+  const chunks = chunkArray(params.campaignIds, META_FILTER_CHUNK_SIZE)
+  // Account-level reach cannot be summed across chunks; omit reach if >1 chunk.
+  if (params.detail === 'account' && chunks.length > 1) {
+    includeReach = false
+  }
+
+  const runAccountQuery = async (withReach: boolean): Promise<MetaRawInsightRow[]> => {
+    const collected: MetaRawInsightRow[] = []
+    for (const chunk of chunks) {
+      const query: Record<string, string> = {
+        level,
+        fields: buildMetaFields(params.detail, withReach),
+        time_range: JSON.stringify({ since: params.since, until: params.until }),
+        filtering: JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: chunk }]),
+        limit: '500',
+        access_token: params.accessToken
+      }
+      if (params.detail === 'placement') {
+        query.breakdowns = 'publisher_platform,platform_position'
+      }
+      if (params.detail === 'actions') {
+        query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
+      }
+      const batch = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${params.actId}/insights`, query, fetcher)
+      collected.push(...batch)
+    }
+    return collected
+  }
+
+  let rows: MetaRawInsightRow[]
+  try {
+    rows = await runAccountQuery(includeReach)
+  } catch (err) {
+    if (params.detail === 'placement' && includeReach && isBreakdownReachHistoryError(err)) {
+      includeReach = false
+      reachOmittedForHistoryLimit = true
+      rows = await runAccountQuery(false)
+    } else {
+      throw err
+    }
+  }
+
+  let usedCampaignFallback = false
+  let truncatedFallback = false
+
+  // Bounded campaign-node fallback for restricted Meta app access tiers that
+  // return HTTP 200 + empty array on /{actId}/insights from datacenter egress.
+  if (rows.length === 0 && params.campaignIds.length > 0) {
+    const fallbackLevel = params.detail === 'account' ? 'campaign' : level
+    const fallbackIncludeReach = params.detail === 'account' ? false : includeReach
+    const targetIds = params.campaignIds.slice(0, META_CAMPAIGN_FALLBACK_MAX_IDS)
+    truncatedFallback = params.campaignIds.length > META_CAMPAIGN_FALLBACK_MAX_IDS
+
+    const fallbackRows: MetaRawInsightRow[] = []
+    for (const campaignId of targetIds) {
+      const query: Record<string, string> = {
+        level: fallbackLevel,
+        fields: buildMetaFields(params.detail === 'account' ? 'campaign' : params.detail, fallbackIncludeReach),
+        time_range: JSON.stringify({ since: params.since, until: params.until }),
+        limit: '500',
+        access_token: params.accessToken
+      }
+      if (params.detail === 'placement') {
+        query.breakdowns = 'publisher_platform,platform_position'
+      }
+      if (params.detail === 'actions') {
+        query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
+      }
+      const batch = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${campaignId}/insights`, query, fetcher)
+      for (const item of batch) {
+        fallbackRows.push({
+          ...item,
+          campaign_id: item.campaign_id || campaignId
+        })
+      }
+    }
+    if (fallbackRows.length > 0) {
+      rows = fallbackRows
+      usedCampaignFallback = true
+    }
+  }
+
+  // Strictly enforce dealer scope on every returned row that carries account_id or campaign_id.
+  for (const row of rows) {
+    if (row.account_id != null) {
+      const normalizedAccountId = String(row.account_id).startsWith('act_')
+        ? String(row.account_id)
+        : `act_${row.account_id}`
+      if (normalizedAccountId !== params.actId) {
+        throw new Error('Meta account outside report scope')
+      }
+    }
+    if (row.campaign_id != null && !allowedIds.has(String(row.campaign_id))) {
+      throw new Error('Meta campaign outside report scope')
+    }
+  }
+
+  return {
+    rows,
+    usedCampaignFallback,
+    truncatedFallback,
+    reachOmittedForHistoryLimit
+  }
+}

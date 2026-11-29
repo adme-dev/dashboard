@@ -58,6 +58,19 @@ describe('portal analytics lead metrics', () => {
     mockQueryOne.mockResolvedValue({ count: '0' })
   })
 
+  it('applies search and running status to whole campaigns in the count, table and export', async () => {
+    const query = { startDate: '2026-08-01', endDate: '2026-10-31', platform: 'google_ads', search: 'Previous name', runningOnly: 'true' }
+    await campaignsHandler({ query })
+    await exportHandler({ query })
+    const count = mockQueryOne.mock.calls.find(([sql]) => String(sql).includes('matching_campaigns'))
+    for (const call of [count, ...mockQueryRows.mock.calls]) {
+      const sql = String(call?.[0])
+      expect(sql).toMatch(/GROUP BY ms.platform, ms.campaign_id,[^\n]+\s+HAVING bool_or\(ms.campaign_name ILIKE \$5\)/)
+      expect(sql).toContain('array_agg((ms.end_date IS NULL')
+      expect(call?.[1][4]).toBe('%Previous name%')
+    }
+  })
+
   it('adds portal-visible lead metrics to campaign rows', async () => {
     mockQueryOne.mockResolvedValueOnce({ count: '1' })
     mockQueryRows.mockResolvedValueOnce([

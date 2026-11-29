@@ -182,6 +182,22 @@ export function dailySpendWindow(startIdx: number, endIdx: number): string {
   return `ds.spend_date BETWEEN $${startIdx} AND $${endIdx}`
 }
 
+// Legacy campaigns without provider IDs retain their name-based identity.
+export const campaignGroupSql = 'ms.platform, ms.campaign_id, CASE WHEN ms.campaign_id IS NULL THEN ms.campaign_name END'
+
+// Match a campaign across the whole selected period, preserving all its daily rows.
+export function campaignHavingSql(searchParam?: number, runningOnly = false) {
+  const filters: string[] = []
+  if (searchParam) filters.push(`bool_or(ms.campaign_name ILIKE $${searchParam})`)
+  if (runningOnly) {
+    const latest = 'ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id'
+    filters.push(`(array_agg((ms.end_date IS NULL OR ms.end_date >= CURRENT_DATE)
+      AND (ms.campaign_status IS NULL OR upper(ms.campaign_status) IN ('ACTIVE', 'ENABLED', 'DELIVERING', 'RUNNING'))
+      ${latest}))[1]`)
+  }
+  return filters.length ? 'HAVING ' + filters.join(' AND ') : ''
+}
+
 /**
  * Parse numeric DB values that may come as strings.
  */
