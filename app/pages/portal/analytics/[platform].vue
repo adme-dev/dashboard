@@ -55,6 +55,7 @@ function validDateString(value: unknown, fallback: string) {
 }
 
 interface AnalyticsOverview {
+  provisional?: boolean
   coverageNotes?: string[]
   totals: AnalyticsTotals
 }
@@ -295,6 +296,9 @@ await Promise.all([refreshOverview(), refreshTrend()])
       />
     </div>
 
+    <p v-if="!loading && overview?.provisional" class="text-sm text-muted">
+      Today’s figures are provisional.
+    </p>
     <UAlert
       v-if="!loading && overview?.coverageNotes?.length"
       color="warning"

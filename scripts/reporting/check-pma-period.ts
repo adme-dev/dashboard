@@ -7,6 +7,10 @@ import { buildClientCondition } from '../../server/utils/analyticsMetrics'
 import { PORTAL_VISIBLE_LEADS_EXISTS } from '../../server/utils/leads/portalAnalytics'
 
 const metric = z.number().finite().nonnegative()
+const platformReference = z.object({
+  spend: metric, clicks: metric, impressions: metric,
+  confirmedZeroDelivery: z.object({ dates: z.array(z.iso.date()).min(1), evidence: z.string().trim().min(1) }).optional()
+})
 const referenceSchema = z.object({
   clientId: z.uuid(),
   startDate: z.iso.date(),
@@ -14,7 +18,7 @@ const referenceSchema = z.object({
   currency: z.literal('AUD'),
   timezone: z.string().min(1),
   eligibleCrmLeads: z.number().int().nonnegative(),
-  platforms: z.record(z.string(), z.object({ spend: metric, clicks: metric, impressions: metric }))
+  platforms: z.record(z.string(), platformReference)
 })
 
 async function main() {
@@ -43,7 +47,7 @@ async function main() {
     const { rows } = await db.query(`
       SELECT ms.platform, SUM(ds.spend)::float8 AS spend, SUM(ds.clicks)::float8 AS clicks,
              SUM(ds.impressions)::float8 AS impressions, COUNT(DISTINCT ds.spend_date)::int AS observed_days,
-             MAX(ds.spend_date)::text AS last_observed_date
+             ARRAY_AGG(DISTINCT ds.spend_date::text) AS observed_dates, MAX(ds.spend_date)::text AS last_observed_date
       FROM daily_spend ds JOIN media_spend ms ON ms.id = ds.media_spend_id
       WHERE ds.spend_date BETWEEN $1 AND $2 AND ${buildClientCondition(3)}
       GROUP BY ms.platform ORDER BY ms.platform
@@ -59,7 +63,15 @@ async function main() {
     const days = 1 + (Date.parse(endDate) - Date.parse(startDate)) / 86400000
     if (!rows.length) issues.push('No paid-media daily rows')
     for (const row of rows) {
-      if (row.observed_days !== days) issues.push(`${row.platform}: ${row.observed_days} observed dates of ${days}`)
+      const observed = new Set<string>(row.observed_dates)
+      const confirmed = reference?.platforms[row.platform]?.confirmedZeroDelivery
+      for (const date of confirmed?.dates || []) {
+        if (date < startDate || date > endDate || observed.has(date)) {
+          throw new Error(`Invalid or overlapping confirmed zero date for ${row.platform}: ${date}`)
+        }
+      }
+      const coveredDays = observed.size + new Set(confirmed?.dates).size
+      if (coveredDays !== days) issues.push(`${row.platform}: ${days - coveredDays} dates require delivery evidence`)
       if (!reference) continue
       const expected = reference.platforms[row.platform]
       if (!expected) {

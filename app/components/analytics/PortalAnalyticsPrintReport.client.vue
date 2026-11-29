@@ -130,6 +130,9 @@ const platformMaxSpend = computed(() => Math.max(...props.report.overview.byPlat
         <p>{{ report.filters.platforms.length ? report.filters.platforms.map(titleCase).join(', ') : 'All connected platforms' }}<span v-if="report.filters.runningOnly"> · Running campaigns only</span></p>
       </div>
 
+      <p v-if="report.overview.provisional">
+        Today’s figures are provisional.
+      </p>
       <p v-if="report.overview.coverageNotes?.length">
         {{ report.overview.coverageNotes.join(' ') }}
       </p>

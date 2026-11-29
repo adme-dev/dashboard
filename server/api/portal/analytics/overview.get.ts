@@ -116,6 +116,8 @@ export default defineEventHandler(async (event) => {
   const { prevStart, prevEnd } = previousWindow(startDate, endDate)
 
   try {
+    const timezone = await resolveClientTimezone(clientId)
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
     // By platform
     const byPlatformRows = await queryRows(`
       SELECT
@@ -125,7 +127,7 @@ export default defineEventHandler(async (event) => {
         SUM(ds.clicks) as clicks,
         SUM(ds.conversions) as conversions,
         NULLIF(SUM(ds.revenue), 0) as revenue,
-        COUNT(DISTINCT ds.spend_date)::int AS observed_days,
+        (COUNT(DISTINCT ds.spend_date) FILTER (WHERE ds.spend_date < $${params.length + 1}::date))::int AS observed_days,
         MAX(ds.spend_date)::text AS last_observed_date,
         COUNT(DISTINCT ms.campaign_id) as campaign_count
       FROM media_spend ms
@@ -133,7 +135,7 @@ export default defineEventHandler(async (event) => {
       WHERE ${where}
       GROUP BY ms.platform
       ORDER BY spend DESC
-    `, params)
+    `, [...params, today])
 
     // Previous period
     const prevConditions: string[] = [dailySpendWindow(1, 2), buildClientCondition(3)]
@@ -168,7 +170,6 @@ export default defineEventHandler(async (event) => {
       WHERE ${prevConditions.join(' AND ')}
     `, prevParams)
 
-    const timezone = await resolveClientTimezone(clientId)
     const leadConditions = [
       'l.client_id = $1',
       'l.deleted_at IS NULL',
@@ -299,21 +300,23 @@ export default defineEventHandler(async (event) => {
     const leadTotals = leadRows[0] || {}
     const previousLeadTotals = prevLeadRows[0] || {}
 
-    const daysRequested = 1 + (Date.parse(endDate) - Date.parse(startDate)) / 86400000
+    const lastClosedDay = Math.min(Date.parse(endDate), Date.parse(today) - 86400000)
+    const daysRequested = Math.max(0, 1 + (lastClosedDay - Date.parse(startDate)) / 86400000)
     const coverageNotes = byPlatformRows.flatMap((row) => {
       if (row.observed_days >= daysRequested) return []
       const name = ANALYTICS_PLATFORM_LABELS[row.platform] || row.platform
-      return [`${name} has recorded data on ${row.observed_days} of ${daysRequested} dates. Latest recorded date: ${row.last_observed_date}.`]
+      return [`${name} has recorded data on ${row.observed_days} of ${daysRequested} closed dates. Latest recorded date: ${row.last_observed_date}.`]
     })
     for (const platform of effectivePlatforms || []) {
-      if (!byPlatformRows.some(row => row.platform === platform)) {
+      if (daysRequested && !byPlatformRows.some(row => row.platform === platform)) {
         coverageNotes.push(`No daily figures are available for ${ANALYTICS_PLATFORM_LABELS[platform] || platform} in this period.`)
       }
     }
-    if (!byPlatformRows.length && !coverageNotes.length) coverageNotes.push('No daily paid-media figures are available for this period.')
+    if (daysRequested && !byPlatformRows.length && !coverageNotes.length) coverageNotes.push('No daily paid-media figures are available for this period.')
 
     // Note: no budget or commission fields exposed to clients
     return {
+      provisional: startDate <= today && endDate >= today,
       coverageNotes,
       totals: {
         spend: byPlatformRows.length ? totalSpend : null,

@@ -2841,6 +2841,7 @@ export interface PortalAnalyticsPlatformRow extends PortalAnalyticsTotals {
 }
 
 export interface PortalAnalyticsOverview {
+  provisional?: boolean
   coverageNotes?: string[]
   totals: PortalAnalyticsTotals
   previousPeriod: PortalAnalyticsTotals

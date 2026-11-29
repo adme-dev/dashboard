@@ -240,10 +240,25 @@ describe('portal analytics lead metrics', () => {
     expect(leadSql).toContain('d.destination_type = \'portal\'')
   })
 
+  it('compares coverage only through yesterday in the reporting timezone', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-28T15:00:00Z'))
+      mockQueryOne.mockResolvedValueOnce({ reporting_timezone: 'Australia/Melbourne' })
+      mockQueryRows.mockResolvedValueOnce([{ platform: 'meta', observed_days: 2, last_observed_date: '2026-11-28' }])
+      const report = await overviewHandler({ query: { startDate: '2026-11-27', endDate: '2026-11-29' } })
+      expect(report.provisional).toBe(true)
+      expect(report.coverageNotes).toEqual([])
+      expect(mockQueryRows.mock.calls[0][1].at(-1)).toBe('2026-11-29')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('uses exact cross-month bounds and preserves unavailable spend', async () => {
     const query = { startDate: '2026-10-29', endDate: '2026-11-27' }
     const report = await overviewHandler({ query })
-    expect(mockQueryRows.mock.calls[0][1]).toEqual([query.startDate, query.endDate, authUser.clientId])
+    expect(mockQueryRows.mock.calls[0][1].slice(0, 3)).toEqual([query.startDate, query.endDate, authUser.clientId])
     expect(mockQueryRows.mock.calls[1][1]).toEqual(['2026-09-29', '2026-10-28', authUser.clientId])
     expect(mockQueryRows.mock.calls[0][0]).toContain('ds.spend_date BETWEEN $1 AND $2')
     expect(report.totals).toMatchObject({ spend: null, revenue: null, roas: null })

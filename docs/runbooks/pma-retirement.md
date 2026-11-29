@@ -42,7 +42,7 @@ Optionally append a reference JSON filename. Transcribe spend, clicks and impres
 }
 ```
 
-The comparison checks each platform at a 2% tolerance against the reference and expects the exact eligible CRM count. A missing reference is reported explicitly. Missing dates require investigation, including possible confirmed zero-delivery days. A date containing one row proves only that some data arrived. Verify account and campaign completeness separately. Historical daily revenue defaults to zero, so the portal treats an all-zero revenue aggregate as unavailable until measurement coverage is established.
+The comparison checks each platform at a 2% tolerance against the reference and expects the exact eligible CRM count. A missing reference is reported explicitly. Missing dates require investigation. When the provider confirms zero delivery for a missing date, include the dates and a private evidence reference under that platform, for example `"confirmedZeroDelivery": {"dates": ["2026-10-01"], "evidence": "provider receipt identifier"}`. The checker rejects overlapping and out-of-period dates. Verify the exact account set and distinguish Meta all clicks from link clicks before comparing. A date containing one row proves only that some data arrived. Verify account and campaign completeness separately. Historical daily revenue defaults to zero, so the portal treats an all-zero revenue aggregate as unavailable until measurement coverage is established.
 
 ## Migration and sign-off
 
