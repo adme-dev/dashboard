@@ -307,6 +307,8 @@ await Promise.all([refreshOverview(), refreshTrend()])
       :description="overview.coverageNotes.join(' ')"
     />
 
+    <PortalGoogleCampaignReport v-if="platform === 'google_ads'" :start-date="startDate" :end-date="endDate" />
+
     <!-- KPI Summary -->
     <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
       <USkeleton v-for="i in 6" :key="i" class="h-20 rounded-lg" />

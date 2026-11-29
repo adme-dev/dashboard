@@ -77,7 +77,7 @@ interface LoadGoogleAiMaxScanContextDependencies {
   ) => Promise<{ accessToken: string, loginCustomerId?: string }>
 }
 
-async function resolveAccountAuth(
+export async function resolveGoogleReportAccountAuth(
   row: GoogleAiMaxConnectionRow,
   config: GoogleAiMaxRuntimeConfig
 ): Promise<{ accessToken: string, loginCustomerId?: string }> {
@@ -115,7 +115,7 @@ async function resolveAccountAuth(
 const defaultDependencies: LoadGoogleAiMaxScanContextDependencies = {
   listRows: listGoogleAiMaxConnectionRows,
   getConfig: resolveGoogleAdsRuntimeConfig,
-  resolveAccountAuth
+  resolveAccountAuth: resolveGoogleReportAccountAuth
 }
 
 export async function loadGoogleAiMaxScanContext(

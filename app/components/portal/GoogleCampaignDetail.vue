@@ -1,0 +1,36 @@
+<script setup lang="ts">
+const props = defineProps<{ detail: 'actions' | 'adGroups' | 'keywords', startDate: string, endDate: string }>()
+const query = computed(() => ({ detail: props.detail, startDate: props.startDate, endDate: props.endDate }))
+const url = '/api/portal/analytics/google-campaign-detail'
+const exportUrl = computed(() => url + '?' + new URLSearchParams({ ...query.value, format: 'csv' }))
+const { data, status, error } = await useFetch<{ columns: string[], rows: (number | string | null)[][] }>(url, { query, lazy: true })
+const columns = computed(() => data.value?.columns.map((header, index) => ({ accessorKey: 'c' + index, header })) || [])
+const formatter = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 })
+const rows = computed(() => data.value?.rows.map(row => Object.fromEntries(row.map((value, index) =>
+  ['c' + index, typeof value === 'number' ? formatter.format(value) : value ?? '—']))) || [])
+</script>
+
+<template>
+  <p v-if="status === 'pending'" class="text-sm text-muted" role="status">
+    Loading Google Ads detail…
+  </p>
+  <UAlert
+    v-else-if="error"
+    color="warning"
+    title="Google Ads detail unavailable"
+    :description="error.statusMessage"
+  />
+  <div v-else-if="data" class="space-y-2">
+    <UButton
+      :to="exportUrl"
+      external
+      label="Export detail CSV"
+      icon="i-lucide-download"
+      variant="outline"
+      color="neutral"
+      size="sm"
+      class="print:hidden"
+    />
+    <UTable :columns="columns" :data="rows" empty="No reported detail for this selection." />
+  </div>
+</template>

@@ -20,6 +20,12 @@ Use the Kevin Dennis Volkswagen report as the first template for the agency dash
 | Benchmarks & Glossary | Dated Australian automotive benchmarks by campaign type, cited sources and client-friendly metric definitions | Record benchmark vintage and owner |
 | About Google Ads All Conversions | Existing explanatory page, headed Google Ads – Local Conversions | Recover its full content and check the definitions against the dealer's conversion actions |
 
+### Verify the Google Ads pages
+
+Open Google Ads from the client portal analytics page. Use the platform date controls and select Performance Max or Search under **Google Ads campaign report**. Compare the period totals, daily clicks and impressions, and campaign table. The previous-month comparison shifts the date range back one calendar month and preserves a full-month selection. The coverage counts describe days with stored rows. Investigate missing days against the provider.
+
+Use **Export report CSV** for the channel-specific totals, campaign rows and daily values. Use **Conversion actions**, **Ad groups** or **Keywords** for live Google detail and its separate CSV. Google detail respects the dealer’s mapped campaigns for each month and can reflect attribution changes since the stored totals were synced. Check both the signed-in display and downloaded files for the pilot periods.
+
 ## XeroFlow additions
 
 Add an outcomes section showing accepted non-test CRM enquiries, measured calls and, for dealers with verified first-party coverage, journeys from vehicle or offer pages to enquiry. Label the source and period for each measure. A journey, phone click, Google-reported conversion and CRM lead may describe the same customer. Show a combined unique count only where a verified matching rule supports it. Expose date last updated, missing sources and partial coverage on the client-facing figures. Use the same definitions and filters in the staff view and approved client export.
