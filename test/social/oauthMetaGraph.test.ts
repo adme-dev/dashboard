@@ -37,6 +37,20 @@ describe('subscribePageWebhook', () => {
     expect(url).toContain('/P1/subscribed_apps')
     expect(decodeURIComponent(url)).toContain('feed')
   })
+  it('keeps leadgen subscribed so instant-form leads keep arriving after a reconnect', async () => {
+    const f = fakeFetch({ success: true })
+    await subscribePageWebhook('P1', 'PT1', f as any, 'feed')
+    const url = decodeURIComponent((f as any).mock.calls[0][0] as string)
+    expect(url).toContain('subscribed_fields=feed,leadgen')
+  })
+  it('falls back to the engagement fields when the Page token cannot subscribe leadgen', async () => {
+    const f = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: { message: 'leads_retrieval required' } }), text: async () => '{"error":{"message":"leads_retrieval required"}}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }), text: async () => '{"success":true}' })
+    const r = await subscribePageWebhook('P1', 'PT1', f as any, 'feed')
+    expect(r.ok).toBe(true)
+    expect(decodeURIComponent(f.mock.calls[1][0] as string)).toContain('subscribed_fields=feed&')
+  })
   it('returns ok:false + error on a Graph failure (does not throw — caller records last_error)', async () => {
     const r = await subscribePageWebhook('P1', 'PT1', fakeFetch({ error: { message: 'no perm' } }, false, 403) as any)
     expect(r.ok).toBe(false)

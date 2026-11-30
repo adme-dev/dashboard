@@ -50,6 +50,12 @@ export function metaScopeSet(
 }
 
 /** Webhook fields to subscribe a Page to: comments always; mentions + DMs only when enabled. */
+/** Adds the instant-form `leadgen` field to a Page webhook field set (idempotent). */
+export function withMetaLeadgenField(fields: string): string {
+  const list = fields.split(',').map(x => x.trim()).filter(Boolean)
+  return list.includes('leadgen') ? list.join(',') : [...list, 'leadgen'].join(',')
+}
+
 export function metaSubscribedFields(includeMessaging = false): string {
   return includeMessaging ? 'feed,mention,messages' : 'feed'
 }
@@ -154,18 +160,30 @@ export async function subscribePageWebhook(
   fields: string = metaSubscribedFields(isSocialDmEnabled()),
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const url = `${GRAPH}/${pageId}/subscribed_apps?subscribed_fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageToken)}`
-    // Cap the call: webhook subscription is non-critical to the connection, and a
-    // slow/hanging Graph response must not stall the /complete request into a 524.
-    // On timeout we report ok:false; the caller persists webhook_subscribed=false
-    // and the subscription can be retried later.
-    const result = await Promise.race([
-      graphJson(f, url, { method: 'POST' }).then(() => ({ ok: true as const })),
-      new Promise<{ ok: false; error: string }>(resolve =>
-        setTimeout(() => resolve({ ok: false, error: 'webhook subscribe timed out' }), 15_000)
-      ),
-    ])
-    return result
+    const subscribe = (fieldSet: string) => {
+      const url = `${GRAPH}/${pageId}/subscribed_apps?subscribed_fields=${encodeURIComponent(fieldSet)}&access_token=${encodeURIComponent(pageToken)}`
+      // Cap the call: webhook subscription is non-critical to the connection, and a
+      // slow/hanging Graph response must not stall the /complete request into a 524.
+      // On timeout we report ok:false; the caller persists webhook_subscribed=false
+      // and the subscription can be retried later.
+      return Promise.race([
+        graphJson(f, url, { method: 'POST' }).then(() => ({ ok: true as const })),
+        new Promise<{ ok: false; error: string }>(resolve =>
+          setTimeout(() => resolve({ ok: false, error: 'webhook subscribe timed out' }), 15_000)
+        ),
+      ])
+    }
+    // Meta REPLACES the app's field set on every POST. Subscribing `feed` alone on a
+    // (re)connect silently dropped `leadgen`, so instant-form leads stopped arriving
+    // at /api/leads/webhook/meta (Knox GWM Haval). Always request leadgen too; if the
+    // Page token cannot grant it (no leads_retrieval), keep the engagement fields.
+    const withLeadgen = withMetaLeadgenField(fields)
+    if (withLeadgen === fields) return await subscribe(fields)
+    try {
+      const result = await subscribe(withLeadgen)
+      if (result.ok) return result
+    } catch { /* fall through to the engagement-only subscription */ }
+    return await subscribe(fields)
   } catch (e: any) {
     return { ok: false, error: String(e?.message ?? e) }
   }
