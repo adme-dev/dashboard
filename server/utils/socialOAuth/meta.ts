@@ -152,6 +152,8 @@ export interface PageWebhookSubscription {
   /** Requested fields Meta did not grant (e.g. leadgen without leads_retrieval). */
   missingFields?: string[]
   partial?: boolean
+  /** True when nothing was changed and the call can be retried safely. */
+  retryable?: boolean
 }
 
 function splitFields(value: unknown): string[] {
@@ -166,7 +168,8 @@ function splitFields(value: unknown): string[] {
  * Meta REPLACES the app's field set on every subscribed_apps POST, so this reads the app's
  * current fields first and only ever ADDS: existing fields (including a working `leadgen`)
  * are never removed. `leadgen` is always requested; if the Page token cannot grant it, the
- * call falls back to existing + engagement fields and reports a partial grant.
+ * call falls back to existing + engagement fields and reports a partial grant. If the current
+ * fields cannot be read, no POST is made (retryable). The result is verified by readback.
  * `fields` defaults to `feed` plus `mention,messages` when SOCIAL_DM_ENABLED.
  */
 export async function subscribePageWebhook(
@@ -181,38 +184,55 @@ export async function subscribePageWebhook(
     // response must not stall /complete into a 524. The caller records the failure.
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label} timed out`)), 15_000)),
   ])
+  // Current fields held by this app on the Page. Meta REPLACES the field set on POST, so a
+  // POST without knowing them could silently drop fields: if the lookup fails, make no change.
+  const readFields = async (): Promise<string[]> => {
+    const resolvedAppId = appId
+      || String((await timed(graphJson(f, `${GRAPH}/app?access_token=${token}`), 'app lookup'))?.id ?? '')
+    if (!resolvedAppId) throw new Error('could not resolve the Meta app for this Page token')
+    const current = await timed(graphJson(f, `${GRAPH}/${pageId}/subscribed_apps?access_token=${token}`), 'subscription lookup')
+    const mine = (Array.isArray(current?.data) ? current.data : []).find((app: any) => String(app?.id) === resolvedAppId)
+    return splitFields(mine?.subscribed_fields)
+  }
+  let existing: string[]
   try {
-    // 1. Current fields held by this app on the Page (unknown → treated as none, reported).
-    let existing: string[] = []
-    try {
-      const resolvedAppId = appId
-        || String((await timed(graphJson(f, `${GRAPH}/app?access_token=${token}`), 'app lookup'))?.id ?? '')
-      const current = await timed(graphJson(f, `${GRAPH}/${pageId}/subscribed_apps?access_token=${token}`), 'subscription lookup')
-      const mine = (Array.isArray(current?.data) ? current.data : []).find((app: any) => String(app?.id) === resolvedAppId)
-      existing = splitFields(mine?.subscribed_fields)
-    } catch { /* fall through with no known existing fields */ }
-
+    existing = await readFields()
+  } catch (e: any) {
+    return { ok: false, retryable: true, error: `webhook subscription unchanged; current fields unreadable: ${String(e?.message ?? e)}` }
+  }
+  try {
     const requested = splitFields(fields)
     const union = (...sets: string[][]) => [...new Set(sets.flat())]
     const post = (set: string[]) => timed(graphJson(f,
       `${GRAPH}/${pageId}/subscribed_apps?subscribed_fields=${encodeURIComponent(set.join(','))}&access_token=${token}`,
       { method: 'POST' }), 'webhook subscribe')
+    // Readback: report what Meta actually holds, not what was requested.
+    const verify = async (expected: string[]): Promise<PageWebhookSubscription | null> => {
+      let held: string[]
+      try {
+        held = await readFields()
+      } catch (e: any) {
+        return { ok: false, retryable: true, error: `webhook subscription could not be verified: ${String(e?.message ?? e)}` }
+      }
+      const missing = expected.filter(x => !held.includes(x))
+      const lost = existing.filter(x => !held.includes(x))
+      if (lost.length) return { ok: false, fields: held, error: `webhook subscription lost existing fields: ${lost.join(', ')}` }
+      return missing.length ? { ok: false, fields: held, missingFields: missing, error: `webhook subscription missing ${missing.join(', ')} after update` } : null
+    }
 
     const full = union(existing, requested, ['leadgen'])
     try {
       await post(full)
-      return { ok: true, fields: full, missingFields: [] }
+      return (await verify(full)) ?? { ok: true, fields: full, missingFields: [] }
     } catch (fullError: any) {
-      // 2. Fallback keeps everything already granted plus the engagement fields.
+      // Fallback keeps everything already granted plus the engagement fields.
       const reduced = union(existing, requested)
       if (reduced.length === full.length) {
         return { ok: false, error: String(fullError?.message ?? fullError) }
       }
-      try {
-        await post(reduced)
-      } catch (e: any) {
-        return { ok: false, error: String(e?.message ?? e) }
-      }
+      await post(reduced)
+      const failed = await verify(reduced)
+      if (failed) return failed
       const missingFields = full.filter(x => !reduced.includes(x))
       return {
         ok: true,
