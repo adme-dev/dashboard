@@ -199,7 +199,7 @@ export default defineEventHandler(async (event) => {
         FROM daily_spend ds WHERE ds.media_spend_id = ms.id
       ) d ON true
       WHERE ms.platform = 'meta'
-        AND ms.period BETWEEN left($1, 7) AND left($2, 7)
+        AND ms.period BETWEEN left($1::text, 7) AND left($2::text, 7)
         AND ${buildClientCondition(3)}
       GROUP BY ms.connection_id, ms.period
     ), scopes AS (
