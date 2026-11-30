@@ -28,6 +28,7 @@ export interface ClientReportPrintSources<TCore> {
   ga4All: PromiseSettledResult<unknown>
   gbp: PromiseSettledResult<unknown>
   tiktok: PromiseSettledResult<unknown>
+  firstPartyActivity: PromiseSettledResult<unknown>
   googleSearchAdGroups: PromiseSettledResult<unknown>
   googleSearchKeywords: PromiseSettledResult<unknown>
   ga4PaidSearch: PromiseSettledResult<unknown>
@@ -94,12 +95,13 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     fetcher('/api/portal/analytics/meta-campaign-report', dates),
     fetcher('/api/portal/analytics/ga4-report', { ...ga4Query, scope: 'all' }),
     fetcher('/api/portal/analytics/gbp-report', dates),
-    fetcher('/api/portal/analytics/tiktok-campaign-report', dates)
+    fetcher('/api/portal/analytics/tiktok-campaign-report', dates),
+    fetcher('/api/portal/analytics/first-party-activity', dates)
   ])
 
   const core = await corePromise
   if (!isCurrent()) return null
-  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok] = await channelPromise
+  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity] = await channelPromise
   if (!isCurrent()) return null
 
   const needSearch = channelHasSearchRows(googleSearch!)
@@ -119,6 +121,7 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     ga4All: ga4All!,
     gbp: gbp!,
     tiktok: tiktok!,
+    firstPartyActivity: firstPartyActivity!,
     googleSearchAdGroups: searchRes[0]!,
     googleSearchKeywords: searchRes[1]!,
     ga4PaidSearch: ga4Res[0]!,

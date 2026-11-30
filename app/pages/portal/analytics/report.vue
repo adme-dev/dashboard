@@ -2,6 +2,7 @@
 import { parseDate, type CalendarDate, type DateValue } from '@internationalized/date'
 import { buildClientReportPrintUrl, normalizeClientReportPrintQuery } from '~/utils/clientReportPrint'
 import { buildClientReportFirstPage, type FirstPageKeywordDetail } from '~/utils/clientReportFirstPage'
+import { buildFirstPartyViewModel, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
 
 definePageMeta({ layout: 'portal', middleware: 'portal-auth' })
 
@@ -250,6 +251,22 @@ watch([searchDelivered, keywordQuery], ([delivered]) => {
   else searchKeywords.value = undefined
 }, { immediate: true })
 
+// Website shoppers & attribution loads after the report, client-side, so a slow
+// event scan never delays the rest of the page. Keyed by the selected period.
+const activityQuery = computed(() => ({ startDate: startDate.value, endDate: endDate.value }))
+const { data: firstPartyActivity, status: firstPartyStatus, error: firstPartyError, refresh: refreshFirstParty } = useFetch<FirstPartyActivityReport>('/api/portal/analytics/first-party-activity', {
+  query: activityQuery,
+  server: false,
+  lazy: true
+})
+const firstPartyModel = computed(() => {
+  const report = firstPartyActivity.value
+  // Never show a previous period's figures while the new period loads.
+  if (!report || firstPartyStatus.value === 'pending') return null
+  if (report.coverage.periodStart !== startDate.value || report.coverage.periodEnd !== endDate.value) return null
+  return buildFirstPartyViewModel(report)
+})
+
 const firstPage = computed(() => {
   if (!data.value) return null
   const d = data.value
@@ -317,7 +334,7 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
             Full Client Report
           </h1>
           <p class="mt-1 text-sm text-muted">
-            Monthly summary, channel detail, Auction Insights, Benchmarks &amp; Glossary, and Google Ads conversion definitions for this dealer.
+            Monthly summary, channel detail, website shoppers &amp; attribution, Auction Insights, Benchmarks &amp; Glossary, and Google Ads conversion definitions for this dealer.
           </p>
         </div>
       </div>
@@ -432,6 +449,31 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
         :overview-route="data.links.overview"
         :summary-csv-url="csvUrl('summary')"
       />
+
+      <PortalClientReportFirstPartyActivity
+        v-if="firstPartyModel"
+        :model="firstPartyModel"
+        :start-date="startDate"
+        :end-date="endDate"
+      />
+      <UAlert
+        v-else-if="firstPartyError"
+        color="neutral"
+        variant="subtle"
+        icon="i-lucide-circle-alert"
+        title="Website shoppers & campaign attribution could not be loaded"
+        description="The rest of this report is unaffected."
+      >
+        <template #actions>
+          <UButton
+            label="Retry"
+            variant="outline"
+            size="xs"
+            @click="refreshFirstParty()"
+          />
+        </template>
+      </UAlert>
+      <USkeleton v-else class="h-72 w-full rounded-lg" />
 
       <PortalClientReportAuctionInsights
         :data="data.auctionInsights"
