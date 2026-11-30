@@ -33,6 +33,32 @@ function snapshot(overrides: Partial<LeadHealthSnapshot> = {}): LeadHealthSnapsh
 }
 
 describe('lead integration health', () => {
+  it('reports a missing lead source instead of downstream zero-count issues', () => {
+    const issues = deriveLeadHealthIssues(
+      snapshot({ formSubmits: 4, confirmedLeads: 0, crmLinkedLeads: 0 }),
+      'full_crm',
+      { connected: false }
+    )
+    expect(issues.map(issue => issue.code)).toEqual(['lead_source_not_connected'])
+    // Connector failures stay visible (and critical) even before the first receipt.
+    const withConnector = deriveLeadHealthIssues(
+      snapshot({ connectors: [{ id: 'c1', provider: 'meta', type: 'lead_ads', status: 'error', authority: 'canonical', lastReceiptAt: null, lastAttemptAt: null, lastErrorClass: 'auth_expired' }] }),
+      'full_crm',
+      { connected: false }
+    )
+    expect(withConnector.map(issue => issue.code).sort()).toEqual(['connector_c1_error', 'lead_source_not_connected'])
+    expect(issues[0]!.message).toMatch(/4 website form event\(s\).*no lead source is connected/)
+  })
+
+  it('keeps normal issue derivation once a lead source is connected', () => {
+    const issues = deriveLeadHealthIssues(
+      snapshot({ formSubmits: 4, confirmedLeads: 0, crmLinkedLeads: 0 }),
+      'full_crm',
+      { connected: true }
+    )
+    expect(issues.map(issue => issue.code)).toContain('submits_without_confirmed_leads')
+  })
+
   it('does not require browser IDs for Meta and Google native lead forms', () => {
     const issues = deriveLeadHealthIssues(snapshot(), 'full_crm')
     expect(issues.map(issue => issue.code)).not.toContain('browser_linkage_low')

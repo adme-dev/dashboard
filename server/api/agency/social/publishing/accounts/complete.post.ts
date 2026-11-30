@@ -142,6 +142,9 @@ export default defineEventHandler(async (event) => {
       let pageConflict: string | null = null
       for (const row of rows) {
         row.metadata.webhook_subscribed = subscription.ok
+        // Record exactly which webhook fields Meta granted (e.g. leadgen missing).
+        if (subscription.fields) row.metadata.webhook_fields = subscription.fields
+        row.metadata.webhook_missing_fields = subscription.missingFields ?? []
         const saved = await upsertSocialAccount(store, pending.clientId, row, String(user.id))
         if (saved.status === 'conflict') {
           pageConflict = `${page.name} -> ${saved.conflictClientName || 'another client'}`
@@ -149,6 +152,8 @@ export default defineEventHandler(async (event) => {
         }
         if (!subscription.ok) {
           await markWebhookSubscribed(store, saved.id, false, `webhook subscribe failed: ${subscription.error}`)
+        } else if (subscription.partial) {
+          await markWebhookSubscribed(store, saved.id, true, `webhook subscribed partially: ${subscription.error}`)
         }
       }
       if (pageConflict) conflicts.push(pageConflict)

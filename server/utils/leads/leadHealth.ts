@@ -1,6 +1,7 @@
 import { queryOne, queryRows } from '~~/server/utils/db'
 import { PORTAL_VISIBLE_LEADS_EXISTS } from '~~/server/utils/leads/portalAnalytics'
 import type { LeadCaptureMode } from '~~/server/utils/leads/acceptance'
+import type { LeadSourceStatus } from '~~/server/utils/leads/leadSourceStatus'
 
 type AggregateRow = {
   form_submits: string
@@ -76,9 +77,20 @@ const numberValue = (value: string | number | null | undefined) => Number(value)
 
 export function deriveLeadHealthIssues(
   snapshot: LeadHealthSnapshot,
-  mode: LeadCaptureMode
+  mode: LeadCaptureMode,
+  leadSource?: Pick<LeadSourceStatus, 'connected'>
 ): LeadHealthIssue[] {
   const issues: LeadHealthIssue[] = []
+  if (leadSource && !leadSource.connected) {
+    issues.push({
+      code: 'lead_source_not_connected',
+      message: snapshot.formSubmits > 0
+        ? `${snapshot.formSubmits} website form event(s) were observed, but no lead source is connected to XeroFlow yet, so none can be confirmed as enquiries.`
+        : 'No lead source is connected to XeroFlow yet, so enquiries cannot be counted.',
+      severity: 'warning'
+    })
+  }
+  const sourceMissing = Boolean(leadSource && !leadSource.connected)
   const usesInternalCrm = mode === 'lightweight_crm' || mode === 'full_crm'
   const failedConnectors = (snapshot.connectors ?? []).filter(connector => (
     connector.authority === 'canonical' && ['error', 'stale'].includes(connector.status)
@@ -90,7 +102,8 @@ export function deriveLeadHealthIssues(
       severity: connector.status === 'error' ? 'critical' : 'warning'
     })
   }
-  if (snapshot.formSubmits > 0 && snapshot.confirmedLeads === 0) {
+  // With no source connected, the not-connected issue above already explains missing leads.
+  if (!sourceMissing && snapshot.formSubmits > 0 && snapshot.confirmedLeads === 0) {
     issues.push({
       code: 'submits_without_confirmed_leads',
       message: 'Website submissions are being recorded, but no confirmed provider leads were received.',

@@ -5,6 +5,7 @@ export const META_GRAPH_BASE = 'https://graph.facebook.com/v25.0'
 export const META_DETAIL_MAX_PAGES = 10
 export const META_DETAIL_MAX_ROWS = 5000
 export const META_CAMPAIGN_FALLBACK_MAX_IDS = 25
+export const META_CAMPAIGN_FALLBACK_CONCURRENCY = 3
 export const META_FILTER_CHUNK_SIZE = 50
 // Meta enforces a 13-month (~394 day) history window when requesting reach with breakdowns.
 export const META_BREAKDOWN_REACH_MAX_DAYS = 394
@@ -16,6 +17,14 @@ export interface MetaScopeWindow {
   end: string
   ids: string[]
   missingIds?: boolean
+  /** Stored (synced) Meta delivery inside this window, used to tell a genuine zero from a live-read gap. */
+  storedSpend?: number
+  storedImpressions?: number
+}
+
+/** True when XeroFlow has stored Meta delivery for this window, so an empty live read is a gap rather than zero. */
+export function hasStoredMetaDelivery(window: MetaScopeWindow): boolean {
+  return Number(window.storedSpend ?? 0) > 0 || Number(window.storedImpressions ?? 0) > 0
 }
 
 export interface MetaActionEntry {
@@ -230,7 +239,10 @@ export function mergeScopedWindows(windows: MetaScopeWindow[]): {
       if (!uniqueIds.every(id => /^\d+$/.test(id))) {
         throw new Error('Invalid Meta campaign scope')
       }
-      return { start: w.start, end: w.end, ids: uniqueIds }
+      const scoped: MetaScopeWindow = { start: w.start, end: w.end, ids: uniqueIds }
+      if (w.storedSpend != null) scoped.storedSpend = Number(w.storedSpend) || 0
+      if (w.storedImpressions != null) scoped.storedImpressions = Number(w.storedImpressions) || 0
+      return scoped
     })
     .sort((a, b) => a.start.localeCompare(b.start))
 
@@ -243,6 +255,12 @@ export function mergeScopedWindows(windows: MetaScopeWindow[]): {
       && last.ids.join(',') === w.ids.join(',')
     ) {
       last.end = w.end
+      if (w.storedSpend != null || last.storedSpend != null) {
+        last.storedSpend = (last.storedSpend ?? 0) + (w.storedSpend ?? 0)
+      }
+      if (w.storedImpressions != null || last.storedImpressions != null) {
+        last.storedImpressions = (last.storedImpressions ?? 0) + (w.storedImpressions ?? 0)
+      }
     } else {
       merged.push({ ...w })
     }
@@ -520,8 +538,9 @@ export async function fetchMetaReportInsights(params: {
     const targetIds = params.campaignIds.slice(0, META_CAMPAIGN_FALLBACK_MAX_IDS)
     truncatedFallback = params.campaignIds.length > META_CAMPAIGN_FALLBACK_MAX_IDS
 
-    const fallbackRows: MetaRawInsightRow[] = []
-    for (const campaignId of targetIds) {
+    // Campaign-node reads are independent; run them with bounded concurrency so a
+    // dealer with many campaigns does not wait on N sequential Graph round trips.
+    const fetchCampaignNode = async (campaignId: string): Promise<MetaRawInsightRow[]> => {
       const query: Record<string, string> = {
         level: fallbackLevel,
         fields: buildMetaFields(params.detail === 'account' ? 'campaign' : params.detail, fallbackIncludeReach),
@@ -536,13 +555,29 @@ export async function fetchMetaReportInsights(params: {
         query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
       }
       const batch = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${campaignId}/insights`, query, fetcher)
-      for (const item of batch) {
-        fallbackRows.push({
-          ...item,
-          campaign_id: item.campaign_id || campaignId
-        })
-      }
+      return batch.map(item => ({
+        ...item,
+        campaign_id: item.campaign_id || campaignId
+      }))
     }
+    const perCampaign: MetaRawInsightRow[][] = new Array(targetIds.length)
+    let cursor = 0
+    let failed = false
+    const workers = Array.from({ length: Math.min(META_CAMPAIGN_FALLBACK_CONCURRENCY, targetIds.length) }, async () => {
+      // Stop issuing Graph reads once any read has failed; the request fails anyway.
+      while (!failed && cursor < targetIds.length) {
+        const index = cursor++
+        try {
+          perCampaign[index] = await fetchCampaignNode(targetIds[index]!)
+        } catch (err) {
+          failed = true
+          throw err
+        }
+      }
+    })
+    await Promise.all(workers)
+    // Preserve campaign-ID order so output stays deterministic.
+    const fallbackRows = perCampaign.flat()
     if (fallbackRows.length > 0) {
       rows = fallbackRows
       usedCampaignFallback = true

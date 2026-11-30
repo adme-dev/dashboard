@@ -10,6 +10,7 @@ import {
   formatMetaActionLabel,
   formatPlatformPosition,
   formatPublisherPlatform,
+  hasStoredMetaDelivery,
   isMetaTokenExpired,
   mergeScopedWindows,
   META_CAMPAIGN_FALLBACK_MAX_IDS,
@@ -22,6 +23,9 @@ import {
   type MetaScopeWindow,
   type MetaUnavailableField
 } from '~~/server/utils/metaClientReport'
+
+const FULL_MONTH_SQL = `($1::date <= (ms.period || '-01')::date
+  AND $2::date >= ((ms.period || '-01')::date + interval '1 month - 1 day')::date)`
 
 const filters = z.object({
   startDate: z.iso.date(),
@@ -180,8 +184,20 @@ export default defineEventHandler(async (event) => {
     WITH months AS (
       SELECT ms.connection_id, ms.period,
         bool_or(ms.campaign_id IS NULL) AS missing_ids,
-        array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids
+        array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
+        -- Stored delivery inside the requested dates. Daily rows are exact; a
+        -- month without daily rows counts its monthly totals only when the
+        -- request covers that whole month (otherwise delivery is unknown → 0,
+        -- so a genuine zero in a partial window is never relabelled a gap).
+        COALESCE(SUM(CASE WHEN d.has_daily THEN d.spend WHEN ${FULL_MONTH_SQL} THEN ms.actual_spend ELSE 0 END), 0) AS stored_spend,
+        COALESCE(SUM(CASE WHEN d.has_daily THEN d.impressions WHEN ${FULL_MONTH_SQL} THEN ms.impressions ELSE 0 END), 0) AS stored_impressions
       FROM media_spend ms
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*) > 0 AS has_daily,
+          SUM(ds.spend) FILTER (WHERE ds.spend_date BETWEEN $1::date AND $2::date) AS spend,
+          SUM(ds.impressions) FILTER (WHERE ds.spend_date BETWEEN $1::date AND $2::date) AS impressions
+        FROM daily_spend ds WHERE ds.media_spend_id = ms.id
+      ) d ON true
       WHERE ms.platform = 'meta'
         AND ms.period BETWEEN left($1, 7) AND left($2, 7)
         AND ${buildClientCondition(3)}
@@ -190,6 +206,8 @@ export default defineEventHandler(async (event) => {
       SELECT connection_id, jsonb_agg(jsonb_build_object(
         'ids', ids,
         'missingIds', missing_ids,
+        'storedSpend', stored_spend,
+        'storedImpressions', stored_impressions,
         'start', greatest($1::date, (period || '-01')::date)::text,
         'end', least($2::date, ((period || '-01')::date + interval '1 month - 1 day')::date)::text
       )) AS windows
@@ -207,6 +225,8 @@ export default defineEventHandler(async (event) => {
   const coverageNotes = new Set<string>()
   const observedCurrencies = new Set<string>()
   let incomplete = false
+  // Live Graph reads that came back empty although stored delivery exists.
+  let liveDetailUnavailable = false
 
   const addUnavailable = (field: string, reason: string) => {
     if (!unavailableByField.has(field)) {
@@ -266,6 +286,15 @@ export default defineEventHandler(async (event) => {
           until: w.end,
           campaignIds: w.ids
         })
+
+        if (result.rows.length === 0 && hasStoredMetaDelivery(w)) {
+          // Meta answered 200 with no rows, but XeroFlow holds synced delivery for
+          // these exact campaigns and dates: this is a live-read gap, not zero.
+          incomplete = true
+          liveDetailUnavailable = true
+          coverageNotes.add(`Meta did not return live detail for ${accountLabel} (${w.start} to ${w.end}) although recorded Meta delivery exists for these campaigns. Live breakdowns are unavailable for this period; the stored campaign totals remain the reported figures.`)
+          continue
+        }
 
         if (result.truncatedFallback) {
           incomplete = true
@@ -431,6 +460,7 @@ export default defineEventHandler(async (event) => {
     columns,
     rows,
     incomplete,
+    liveDetailUnavailable,
     source: 'live_meta' as const,
     currency: currencies.length === 1 ? currencies[0] : null,
     currencies,

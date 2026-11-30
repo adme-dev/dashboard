@@ -26,6 +26,7 @@ import { executeGoogleAdsQuery } from '~~/server/utils/googleAds/query'
 import { resolveGoogleAdsRuntimeConfig } from '~~/server/utils/spendSync'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
+import { getLeadSourceStatus } from '~~/server/utils/leads/leadSourceStatus'
 import { enumerateDates } from '~~/server/utils/portalGa4Report'
 import {
   CLIENT_REPORT_GLOSSARY,
@@ -337,7 +338,7 @@ export default defineEventHandler(async (event) => {
   const provisional = endDate >= today && startDate <= today
 
   // Read-only, dealer-scoped database lookups.
-  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes] = await Promise.all([
+  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes, leadSource] = await Promise.all([
     queryOne<ClientIdentityRow>(
       `SELECT ac.id, ac.name, ac.logo_url, ac.industry, ac.reporting_timezone,
               (SELECT array_agg(DISTINCT o) FROM tracking_sites ts, unnest(ts.allowed_origins) o
@@ -490,7 +491,8 @@ export default defineEventHandler(async (event) => {
        LEFT JOIN social_connections sc ON sc.id = scopes.connection_id AND sc.platform = 'google'
        ${GOOGLE_CREDENTIAL_PROFILE_JOIN}`,
       [startDate, endDate, client.clientId]
-    )
+    ),
+    getLeadSourceStatus(client.clientId)
   ])
 
   const websites = buildVerifiedWebsites({
@@ -1026,7 +1028,9 @@ export default defineEventHandler(async (event) => {
       websites,
       period,
       expectedDays,
-      crmLeadsSelected: crmLeadsRow?.leads ?? 0,
+      // Unavailable (null), not zero, until a trusted lead source has delivered.
+      crmLeadsSelected: leadSource.connected ? (crmLeadsRow?.leads ?? 0) : null,
+      crmLeadSource: leadSource,
       ga4MappedProperties: mappedGa4Count,
       ga4PropertyNames: ga4Coverage?.propertyNames || []
     },
