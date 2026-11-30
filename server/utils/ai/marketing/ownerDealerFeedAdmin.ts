@@ -670,6 +670,9 @@ export async function runOwnerDealerFeedAdminOperation(
         feedId: input.sourceFeedId,
         platform: match.platform
       })
+      if (!isScopedDepartmentFeed(template, link)) {
+        stop('Inspect the source and verify its exact rooftop seller scope before using it as a setup template.', 'not_ready')
+      }
     }
 
     const filters = buildInventoryPreviewFilters(normalizeDealerFeedFilters(input.filters), link.sellerRefs)

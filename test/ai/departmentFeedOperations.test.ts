@@ -872,6 +872,17 @@ describe('owner MCP inventory feed controls', () => {
     expect(state.reads).toBe(0)
   })
 
+  it('reports the approved rooftop binding and owner setup workflow when health is not ready', async () => {
+    state.detail.filters.sellerIds = ['another-seller']
+    expect(await ownerCall('owner_get_inventory_feed_health', { clientId })).toMatchObject({
+      ok: true, data: { feeds: [], nextStep: expect.stringContaining('owner_inspect_org_feeds') }
+    })
+    state.link = null
+    expect(await ownerCall('owner_get_inventory_feed_health', { clientId })).toMatchObject({
+      ok: false, code: 'not_ready', error: expect.stringContaining('exact rooftop')
+    })
+  })
+
   it.each(['google', 'facebook'])('previews and applies an existing %s feed change as its owner', async (platform) => {
     state.detail.platform = platform
     const input = { clientId, feedId: 'feed-1', patch: { isActive: false, platformSettings: { store_code: 'TEST42' } } }

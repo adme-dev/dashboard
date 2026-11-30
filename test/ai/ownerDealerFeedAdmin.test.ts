@@ -359,6 +359,10 @@ describe('owner dealer-feed admin MCP suite', () => {
   })
 
   it('supports dryRun preview and live creation of a new client feed with auto-binding and credential redaction', async () => {
+    const setup = { clientId, name: 'Brighton RAM Meta', platform: 'facebook', sourceFeedId: 'feed-ram-1', dryRun: true }
+    expect(await callAdmin('owner_create_inventory_feed', setup)).toMatchObject({ ok: false, code: 'not_ready' })
+    expect(state.creates).toHaveLength(0)
+    state.orgFeeds[0].filters.sellerIds = ['brighton-ram']
     const dry = await callAdmin('owner_create_inventory_feed', {
       clientId,
       name: 'Brighton RAM Meta',
