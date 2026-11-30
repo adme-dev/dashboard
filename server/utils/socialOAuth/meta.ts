@@ -170,12 +170,14 @@ function splitFields(value: unknown): string[] {
  * are never removed. `leadgen` is always requested; if the Page token cannot grant it, the
  * call falls back to existing + engagement fields and reports a partial grant. If the current
  * fields cannot be read, no POST is made (retryable). The result is verified by readback.
- * `fields` defaults to `feed` plus `mention,messages` when SOCIAL_DM_ENABLED.
+ * `fields` defaults to `feed` plus `mention,messages` when SOCIAL_DM_ENABLED. The app is identified
+ * via GET /app with the Page token unless `appId` is passed.
  */
 export async function subscribePageWebhook(
   pageId: string, pageToken: string, f: FetchLike = fetch as any,
   fields: string = metaSubscribedFields(isSocialDmEnabled()),
-  appId: string | undefined = process.env.META_APP_ID || undefined,
+  // Resolved from the Page token (GET /app) when not supplied.
+  appId?: string,
 ): Promise<PageWebhookSubscription> {
   const token = encodeURIComponent(pageToken)
   const timed = <T>(p: Promise<T>, label: string) => Promise.race([
