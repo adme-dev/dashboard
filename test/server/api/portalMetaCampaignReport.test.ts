@@ -542,6 +542,16 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
   })
 
+  it('types every date parameter explicitly so Postgres never infers $1/$2 as date for left()', async () => {
+    // Production 500: "function left(date, integer) does not exist" once $1::date appeared first.
+    mocks.queryRows.mockResolvedValue([])
+    await detail(makeEvent(range + '&detail=campaign'))
+    const sql = String(mocks.queryRows.mock.calls[0]![0])
+    expect(sql).toContain('left($1::text, 7)')
+    expect(sql).toContain('left($2::text, 7)')
+    expect(sql).not.toMatch(/left\(\$[12],/)
+  })
+
   it('keeps a genuine zero as complete when no stored delivery exists for the window', async () => {
     mocks.queryRows.mockResolvedValue([activeScope({
       windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'], storedSpend: 0, storedImpressions: 0 }]
