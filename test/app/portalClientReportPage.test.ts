@@ -36,7 +36,7 @@ describe('cohesive full client report page, components and navigation', () => {
   })
 
   it('wires portal sidebar and agency preview navigation while preserving existing access guards', () => {
-    expect(portalLayout).toContain('to: \'/portal/analytics/report\'')
+    expect(portalLayout).toContain('to: analyticsLink(\'/portal/analytics/report\')')
     expect(agencyClientPortal).toContain('openClientPortal(clientId, \'/portal/analytics/report\')')
     expect(agencyClientPortal).toContain('openClientPortal(clientId, \'/portal/analytics/google_ads\')')
     expect(agencyClientPortal).toContain('canLoadSelectedDashboard')

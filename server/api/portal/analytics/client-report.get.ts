@@ -692,7 +692,7 @@ export default defineEventHandler(async (event) => {
   const links = {
     report: buildDatePreservingRoute('/portal/analytics/report', startDate, endDate),
     overview: buildDatePreservingRoute('/portal/analytics', startDate, endDate, { metric: 'leads' }),
-    googleAds: buildDatePreservingRoute('/portal/analytics/google_ads', startDate, endDate),
+    googleAds: buildDatePreservingRoute('/portal/analytics/google', startDate, endDate),
     metaAds: buildDatePreservingRoute('/portal/analytics/meta', startDate, endDate),
     ga4: buildDatePreservingRoute('/portal/analytics/website', startDate, endDate),
     paidSearchGa4: buildDatePreservingRoute('/portal/analytics/website', startDate, endDate, { scope: 'paid_search' }),

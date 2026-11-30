@@ -12,6 +12,7 @@ import type {
   MetaReportPayload,
   TikTokReportPayload
 } from '~/components/portal/ClientReportPrintPack.vue'
+import { loadClientReportPrintSources } from '~/utils/clientReportPrintLoader'
 import {
   buildClientReportBackUrl,
   buildCompleteCsvLinks,
@@ -92,90 +93,36 @@ async function loadPrintPack() {
   const ga4Query = ga4PropertyId ? { ...dates, propertyId: ga4PropertyId } : dates
 
   try {
-    const core = await apiFetch<ClientReportPrintPackData['core']>('/api/portal/analytics/client-report', {
-      query: dates
-    })
-    if (reqId !== loadSeq) return
-
-    // Fetch all dealer-scoped walkthrough channel reports in parallel; partial failures degrade cleanly.
-    const [
-      dealerContextRes,
-      googlePmaxRes,
-      googleSearchRes,
-      metaRes,
-      ga4AllRes,
-      gbpRes,
-      tiktokRes
-    ] = await Promise.allSettled([
-      apiFetch<DealerContextPayload>('/api/portal/analytics/dealer-report-context', { query: dates }),
-      apiFetch<{ rows: GoogleCampaignRow[] }>('/api/portal/analytics/google-campaign-report', {
-        query: { ...dates, channel: 'PERFORMANCE_MAX' }
-      }),
-      apiFetch<{ rows: GoogleCampaignRow[] }>('/api/portal/analytics/google-campaign-report', {
-        query: { ...dates, channel: 'SEARCH' }
-      }),
-      apiFetch<MetaReportPayload>('/api/portal/analytics/meta-campaign-report', { query: dates }),
-      apiFetch<Ga4SummaryPayload>('/api/portal/analytics/ga4-report', { query: { ...ga4Query, scope: 'all' } }),
-      apiFetch<GbpReportPayload>('/api/portal/analytics/gbp-report', { query: dates }),
-      apiFetch<TikTokReportPayload>('/api/portal/analytics/tiktok-campaign-report', { query: dates })
-    ])
-    if (reqId !== loadSeq) return
+    // Core + channel reports load in parallel; detail starts as soon as core shows it is needed.
+    const sources = await loadClientReportPrintSources<ClientReportPrintPackData['core']>(
+      (url, query) => apiFetch(url, { query }),
+      dates,
+      ga4Query,
+      () => reqId === loadSeq
+    )
+    if (!sources || reqId !== loadSeq) return
+    const core = sources.core
 
     const sectionErrors: Record<string, string> = {}
-    function unwrap<T>(res: PromiseSettledResult<T>, key: string, fallback: string): T | null {
-      if (res.status === 'fulfilled') return res.value
+    function unwrap<T>(res: PromiseSettledResult<unknown>, key: string, fallback: string): T | null {
+      if (res.status === 'fulfilled') return res.value as T | null
       sectionErrors[key] = extractError(res.reason, fallback)
       return null
     }
 
-    const dealerContext = unwrap(dealerContextRes, 'dealerContext', 'Dealer outcomes unavailable')
-    const googlePmax = unwrap(googlePmaxRes, 'googlePmax', 'Performance Max report unavailable')
-    const googleSearch = unwrap(googleSearchRes, 'googleSearch', 'Search report unavailable')
-    const meta = unwrap(metaRes, 'meta', 'Meta Ads report unavailable')
-    const ga4All = unwrap(ga4AllRes, 'ga4All', 'GA4 report unavailable')
-    const gbp = unwrap(gbpRes, 'gbp', 'Google Business Profile report unavailable')
-    const tiktok = unwrap(tiktokRes, 'tiktok', 'TikTok report unavailable')
-
-    // Fetch live Search detail (ad groups & keywords — deliberately NOT searchTerms!) and Paid Search GA4 detail only when applicable.
-    const hasSearchRows = Boolean(
-      googleSearch?.rows.some(r => r.level === 'Total' && r.period === 'Selected' && r.observedDays > 0)
-    )
-    const hasGa4 = Boolean(ga4All?.mapped)
-
-    const [adGroupsRes, keywordsRes, ga4PaidRes, ga4PaidPagesRes, ga4EventsRes] = await Promise.allSettled([
-      hasSearchRows
-        ? apiFetch<GoogleDetailResponse>('/api/portal/analytics/google-campaign-detail', {
-            query: { ...dates, channel: 'SEARCH', detail: 'adGroups' }
-          })
-        : Promise.resolve(null),
-      hasSearchRows
-        ? apiFetch<GoogleDetailResponse>('/api/portal/analytics/google-campaign-detail', {
-            query: { ...dates, channel: 'SEARCH', detail: 'keywords' }
-          })
-        : Promise.resolve(null),
-      hasGa4
-        ? apiFetch<Ga4SummaryPayload>('/api/portal/analytics/ga4-report', {
-            query: { ...ga4Query, scope: 'paid_search' }
-          })
-        : Promise.resolve(null),
-      hasGa4
-        ? apiFetch<Ga4DimensionPayload>('/api/portal/analytics/ga4-dimensions', {
-            query: { ...ga4Query, scope: 'paid_search', dimension: 'pagePath', page: 1, pageSize: 20 }
-          })
-        : Promise.resolve(null),
-      hasGa4
-        ? apiFetch<Ga4EventsPayload>('/api/portal/analytics/ga4-events', {
-            query: { ...ga4Query, scope: 'all' }
-          })
-        : Promise.resolve(null)
-    ])
-    if (reqId !== loadSeq) return
-
-    const googleSearchAdGroups = unwrap(adGroupsRes, 'googleSearchAdGroups', 'Live Search ad groups unavailable')
-    const googleSearchKeywords = unwrap(keywordsRes, 'googleSearchKeywords', 'Live Search keywords unavailable')
-    const ga4PaidSearch = unwrap(ga4PaidRes, 'ga4PaidSearch', 'Paid Search GA4 summary unavailable')
-    const ga4PaidSearchPages = unwrap(ga4PaidPagesRes, 'ga4PaidSearchPages', 'Paid Search GA4 page paths unavailable')
-    const ga4Events = unwrap(ga4EventsRes, 'ga4Events', 'GA4 event definitions unavailable')
+    const dealerContext = unwrap<DealerContextPayload>(sources.dealerContext, 'dealerContext', 'Dealer outcomes unavailable')
+    const googlePmax = unwrap<{ rows: GoogleCampaignRow[] }>(sources.googlePmax, 'googlePmax', 'Performance Max report unavailable')
+    const googleSearch = unwrap<{ rows: GoogleCampaignRow[] }>(sources.googleSearch, 'googleSearch', 'Search report unavailable')
+    const meta = unwrap<MetaReportPayload>(sources.meta, 'meta', 'Meta Ads report unavailable')
+    const ga4All = unwrap<Ga4SummaryPayload>(sources.ga4All, 'ga4All', 'GA4 report unavailable')
+    const gbp = unwrap<GbpReportPayload>(sources.gbp, 'gbp', 'Google Business Profile report unavailable')
+    const tiktok = unwrap<TikTokReportPayload>(sources.tiktok, 'tiktok', 'TikTok report unavailable')
+    // Live Search detail is ad groups & keywords — deliberately NOT searchTerms (CSV-only).
+    const googleSearchAdGroups = unwrap<GoogleDetailResponse>(sources.googleSearchAdGroups, 'googleSearchAdGroups', 'Live Search ad groups unavailable')
+    const googleSearchKeywords = unwrap<GoogleDetailResponse>(sources.googleSearchKeywords, 'googleSearchKeywords', 'Live Search keywords unavailable')
+    const ga4PaidSearch = unwrap<Ga4SummaryPayload>(sources.ga4PaidSearch, 'ga4PaidSearch', 'Paid Search GA4 summary unavailable')
+    const ga4PaidSearchPages = unwrap<Ga4DimensionPayload>(sources.ga4PaidSearchPages, 'ga4PaidSearchPages', 'Paid Search GA4 page paths unavailable')
+    const ga4Events = unwrap<Ga4EventsPayload>(sources.ga4Events, 'ga4Events', 'GA4 event definitions unavailable')
 
     pack.value = {
       generatedAt: new Date().toISOString(),

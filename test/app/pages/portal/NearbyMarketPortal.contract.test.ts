@@ -17,7 +17,7 @@ describe('client portal nearby market contract', () => {
     expect(page).toMatch(/PortalNearbyMarketPanel/)
     expect(page).toMatch(/min-h-0/)
 
-    expect(layout).toMatch(/nearbyMarketDiscoveryEnabled[\s\S]*label:\s*'Nearby market'[\s\S]*to:\s*'\/portal\/analytics\/market'/)
+    expect(layout).toMatch(/nearbyMarketDiscoveryEnabled[\s\S]*label:\s*'Nearby market'[\s\S]*to:\s*analyticsLink\('\/portal\/analytics\/market'\)/)
     expect(layout).toMatch(/overflow-y-auto/)
     expect(features).toMatch(/Nearby market/)
     expect(features).toMatch(/to:\s*'\/portal\/analytics\/market'/)

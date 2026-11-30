@@ -2,14 +2,22 @@
 import type { NavigationMenuItem } from '@nuxt/ui'
 import { portalSocialNavItems } from '~/utils/portalSocialNavigation'
 import { applyActiveSidebarNav } from '~/utils/sidebarActiveNav'
+import {
+  canonicalPortalAnalyticsPath,
+  portalAnalyticsDates,
+  withPortalAnalyticsDates
+} from '~/utils/portalAnalyticsNav'
 
 const { user, stats, logout } = usePortalAuth()
 const route = useRoute()
 const config = useRuntimeConfig()
 const open = ref(false)
-const { data: searchAuthorityAvailability } = await useFetch<{
+// Not awaited: an awaited fetch here suspends the layout, so every portal page
+// waited on this round trip before it could start loading its own data.
+const { data: searchAuthorityAvailability } = useFetch<{
   available: boolean
 }>('/api/portal/search-authority/availability', {
+  lazy: true,
   default: () => ({ available: false })
 })
 const { data: pageStudioNavigation } = useFetch<{
@@ -27,6 +35,11 @@ const navBadge = (value?: number) => value && value > 0 ? value.toString() : und
 const analyticsMenuOpen = computed(() =>
   route.path === '/portal/analytics' || route.path.startsWith('/portal/analytics/')
 )
+// Analytics links keep the selected report window when moving between analytics pages.
+const analyticsDates = computed(() => analyticsMenuOpen.value
+  ? portalAnalyticsDates(route.query as Record<string, unknown>)
+  : null)
+const analyticsLink = (to: string) => withPortalAnalyticsDates(to, analyticsDates.value)
 const leadCaptureMode = computed(() => user.value?.leadCaptureMode || 'capture_only')
 const canViewCrm = computed(() =>
   Boolean(user.value?.isPrimaryContact || user.value?.permissions?.canViewCrm)
@@ -91,54 +104,56 @@ const mainNav = computed<NavigationMenuItem[]>(() => {
             children: [
               {
                 label: 'Client report',
-                to: '/portal/analytics/report',
+                to: analyticsLink('/portal/analytics/report'),
                 onSelect: close
               },
               {
                 label: 'Overview',
-                to: '/portal/analytics?metric=leads',
+                to: analyticsLink('/portal/analytics?metric=leads'),
+                // Only the overview itself; unlisted analytics pages must not light it up.
+                exact: true,
                 onSelect: close
               },
               {
                 label: 'Google',
-                to: '/portal/analytics/google',
+                to: analyticsLink('/portal/analytics/google'),
                 onSelect: close
               },
               {
                 label: 'Meta',
-                to: '/portal/analytics/meta',
+                to: analyticsLink('/portal/analytics/meta'),
                 onSelect: close
               },
               {
                 label: 'LinkedIn',
-                to: '/portal/analytics/linkedin',
+                to: analyticsLink('/portal/analytics/linkedin'),
                 onSelect: close
               },
               {
                 label: 'TikTok',
-                to: '/portal/analytics/tiktok',
+                to: analyticsLink('/portal/analytics/tiktok'),
                 onSelect: close
               },
               {
                 label: 'Website + Funnel',
-                to: '/portal/analytics/website',
+                to: analyticsLink('/portal/analytics/website'),
                 onSelect: close
               },
               {
                 label: 'Personas & Audiences',
-                to: '/portal/analytics/audiences',
+                to: analyticsLink('/portal/analytics/audiences'),
                 onSelect: close
               },
               ...(config.public.nearbyMarketDiscoveryEnabled === true
                 ? [{
                     label: 'Nearby market',
-                    to: '/portal/analytics/market',
+                    to: analyticsLink('/portal/analytics/market'),
                     onSelect: close
                   }]
                 : []),
               {
                 label: 'Identity Reconciliation',
-                to: '/portal/analytics/identity',
+                to: analyticsLink('/portal/analytics/identity'),
                 onSelect: close
               },
               ...(config.public.searchAuthorityEnabled === true
@@ -197,7 +212,8 @@ const footerItems: NavigationMenuItem[] = [
   { label: 'Settings', icon: 'i-lucide-settings', to: '/portal/settings', onSelect: close }
 ]
 const portalLocation = computed(() => ({
-  path: route.path,
+  // Alias slugs (e.g. /portal/analytics/google_ads) highlight their canonical item.
+  path: canonicalPortalAnalyticsPath(route.path),
   query: route.query,
   matched: route.matched
 }))
@@ -299,6 +315,22 @@ async function handleLogout() {
     </UDashboardSidebar>
 
     <div class="flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-x-hidden overflow-y-auto print:overflow-visible portal-print-content">
+      <!-- Below lg the sidebar becomes a drawer; this bar is the only way to open it. -->
+      <div v-if="!route.meta.portalOwnNavbar" class="portal-mobile-bar sticky top-0 z-30 flex items-center gap-2 border-b border-default bg-default/95 px-4 py-2 backdrop-blur lg:hidden print:hidden">
+        <UButton
+          icon="i-lucide-menu"
+          color="neutral"
+          variant="ghost"
+          size="md"
+          aria-label="Open navigation menu"
+          :aria-expanded="open"
+          aria-controls="portal"
+          @click="open = true"
+        />
+        <p class="min-w-0 flex-1 truncate text-sm font-semibold">
+          {{ user?.clientName }}
+        </p>
+      </div>
       <slot />
     </div>
     <!-- Docked customer co-pilot (flag-gated launcher; server endpoints are the real boundary). -->

@@ -192,7 +192,7 @@ describe('GET /api/portal/analytics/client-report', () => {
     // Exact coordinator-confirmed routes with inclusive startDate & endDate
     expect(res.links).toMatchObject({
       report: '/portal/analytics/report?startDate=2026-10-01&endDate=2026-10-31',
-      googleAds: '/portal/analytics/google_ads?startDate=2026-10-01&endDate=2026-10-31',
+      googleAds: '/portal/analytics/google?startDate=2026-10-01&endDate=2026-10-31',
       metaAds: '/portal/analytics/meta?startDate=2026-10-01&endDate=2026-10-31',
       ga4: '/portal/analytics/website?startDate=2026-10-01&endDate=2026-10-31',
       paidSearchGa4: '/portal/analytics/website?startDate=2026-10-01&endDate=2026-10-31&scope=paid_search',

@@ -6,7 +6,8 @@ import type {
   PortalMeasurementSignalSummary
 } from '~/types/measurement'
 
-definePageMeta({ layout: 'portal', middleware: 'portal-auth' })
+// Renders its own UDashboardNavbar (with sidebar toggle), so the layout's mobile bar is skipped.
+definePageMeta({ layout: 'portal', middleware: 'portal-auth', portalOwnNavbar: true })
 
 const apiFetch = useRequestFetch() as <T>(request: string) => Promise<T>
 const health = ref<PortalMeasurementHealth | null>(null)

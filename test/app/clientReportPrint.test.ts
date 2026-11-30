@@ -27,6 +27,7 @@ async function renderPackHtml(pack: ClientReportPrintPackData): Promise<string> 
 
 const reportPage = readFileSync('app/pages/portal/analytics/report.vue', 'utf8')
 const reportPrintPage = readFileSync('app/pages/portal/analytics/report-print.vue', 'utf8')
+const reportPrintLoader = readFileSync('app/utils/clientReportPrintLoader.ts', 'utf8')
 
 function buildSamplePack(overrides: Partial<ClientReportPrintPackData> = {}): ClientReportPrintPackData {
   const startDate = '2026-02-01'
@@ -693,15 +694,17 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(reportPage).toContain(':to="fullPrintUrl"')
     expect(reportPrintPage).toContain('definePageMeta({ layout: false, middleware: \'portal-auth\' })')
     expect(reportPrintPage).toContain('.client-report-print-toolbar,\n  .client-report-print-state {\n    display: none !important;\n  }')
-    expect(reportPrintPage).toContain('/api/portal/analytics/client-report')
-    expect(reportPrintPage).toContain('/api/portal/analytics/dealer-report-context')
-    expect(reportPrintPage).toContain('/api/portal/analytics/google-campaign-report')
-    expect(reportPrintPage).toContain('/api/portal/analytics/meta-campaign-report')
-    expect(reportPrintPage).toContain('/api/portal/analytics/ga4-report')
-    expect(reportPrintPage).toContain('/api/portal/analytics/gbp-report')
-    expect(reportPrintPage).toContain('/api/portal/analytics/tiktok-campaign-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/client-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/dealer-report-context')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/google-campaign-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/meta-campaign-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/ga4-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/gbp-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/tiktok-campaign-report')
     expect(reportPrintPage).toContain('ALL_GA4_SENTINEL = \'__all__\'')
+    expect(reportPrintPage).toContain('loadClientReportPrintSources')
     expect(reportPrintPage).not.toContain('detail: \'searchTerms\'')
+    expect(reportPrintLoader).not.toContain('searchTerms')
     expect(reportPrintPage).toContain('googleSearchTerms')
   })
 })
