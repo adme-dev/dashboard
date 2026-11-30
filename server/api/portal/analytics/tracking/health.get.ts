@@ -4,6 +4,7 @@ import {
   deriveLeadHealthIssues,
   getLeadHealthSnapshot
 } from '~~/server/utils/leads/leadHealth'
+import { getLeadSourceStatus } from '~~/server/utils/leads/leadSourceStatus'
 
 export default defineEventHandler(async (event) => {
   const clientUser = await requireClientAuth(event)
@@ -12,13 +13,19 @@ export default defineEventHandler(async (event) => {
   }
 
   const { fromDate, toDate } = parsePortalTrackingRange(event)
-  const snapshot = await getLeadHealthSnapshot(clientUser.clientId, fromDate, toDate)
-  const issueDetails = deriveLeadHealthIssues(snapshot, clientUser.leadCaptureMode)
+  const [snapshot, leadSource] = await Promise.all([
+    getLeadHealthSnapshot(clientUser.clientId, fromDate, toDate),
+    getLeadSourceStatus(clientUser.clientId)
+  ])
+  const issueDetails = deriveLeadHealthIssues(snapshot, clientUser.leadCaptureMode, leadSource)
   const confirmedLeads = snapshot.confirmedLeads
 
   return {
     mode: clientUser.leadCaptureMode,
-    status: snapshot.formSubmits === 0 && confirmedLeads === 0
+    leadSource,
+    status: !leadSource.connected
+      ? 'not_connected'
+      : snapshot.formSubmits === 0 && confirmedLeads === 0
       ? 'inactive'
       : issueDetails.length
         ? 'attention'

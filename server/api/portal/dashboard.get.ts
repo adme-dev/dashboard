@@ -6,6 +6,7 @@
 import { queryOne, queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { buildClientCondition, toNum } from '~~/server/utils/analyticsMetrics'
+import { leadSourceLastReceiptSql, leadSourceStatusFromReceipt } from '~~/server/utils/leads/leadSourceStatus'
 
 const PORTAL_VISIBLE_LEADS_EXISTS = `EXISTS (
   SELECT 1 FROM lead_form_rules r
@@ -519,9 +520,11 @@ export default defineEventHandler(async (event) => {
           contacted_leads_last_30: 0,
           uncontacted_leads_last_30: 0,
           won_leads: 0,
-          avg_response_minutes_last_30: null
+          avg_response_minutes_last_30: null,
+          lead_receipt_at: undefined as string | null | undefined
         }, async () => queryOne(`
         SELECT
+          ${leadSourceLastReceiptSql('$1')} AS lead_receipt_at,
           COUNT(*) AS visible_leads,
           COUNT(*) FILTER (WHERE l.submitted_at >= NOW() - INTERVAL '30 days') AS leads_last_30,
           COUNT(*) FILTER (WHERE l.submitted_at >= NOW() - INTERVAL '30 days' AND l.contacted_at IS NOT NULL) AS contacted_leads_last_30,
@@ -815,6 +818,10 @@ export default defineEventHandler(async (event) => {
               impressions: toNum(campaignHealth?.impressions),
               clicks: toNum(campaignHealth?.clicks),
               conversions: toNum(campaignHealth?.conversions),
+              // A failed/absent lookup (undefined) must not claim "not connected".
+              leadSourceConnected: leadHealth?.lead_receipt_at === undefined
+                ? true
+                : leadSourceStatusFromReceipt(leadHealth.lead_receipt_at).connected,
               leadsLast30: Number(leadHealth?.leads_last_30 || 0),
               visibleLeads: Number(leadHealth?.visible_leads || 0),
               contactedLeadsLast30: Number(leadHealth?.contacted_leads_last_30 || 0),

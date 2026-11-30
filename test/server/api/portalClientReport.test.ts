@@ -43,6 +43,7 @@ function mockBaselineDb(opts: {
   spendCoverage?: Array<Record<string, unknown>>
   ga4Coverage?: Record<string, unknown>
   leads?: number
+  leadReceiptAt?: string | null
   serverRouting?: Array<Record<string, unknown>>
   googleScopes?: Array<Record<string, unknown>>
 } = {}) {
@@ -69,6 +70,7 @@ function mockBaselineDb(opts: {
       gbpLatestSyncedAt: null
     })
     .mockResolvedValueOnce({ leads: opts.leads ?? 14 })
+    .mockResolvedValueOnce({ last_receipt_at: opts.leadReceiptAt === undefined ? '2026-10-20T01:00:00Z' : opts.leadReceiptAt })
 
   mocks.queryRows
     .mockResolvedValueOnce(opts.spendCoverage ?? [
@@ -136,6 +138,25 @@ describe('GET /api/portal/analytics/client-report', () => {
       await expect(clientReportHandler(makeEvent(q))).rejects.toMatchObject({ statusCode: 400 })
     }
     expect(mocks.queryOne).not.toHaveBeenCalled()
+  })
+
+  it('reports CRM enquiries as unavailable (null), not zero, when no lead source has ever delivered', async () => {
+    mockBaselineDb({ leads: 0, leadReceiptAt: null })
+    const res = await clientReportHandler(makeEvent('startDate=2026-10-01&endDate=2026-10-31')) as {
+      cover: { crmLeadsSelected: number | null, crmLeadSource: { connected: boolean, reason: string | null } }
+    }
+    expect(res.cover.crmLeadsSelected).toBeNull()
+    expect(res.cover.crmLeadSource.connected).toBe(false)
+    expect(res.cover.crmLeadSource.reason).toMatch(/unavailable rather than zero/)
+  })
+
+  it('keeps a genuine zero once a lead source has delivered', async () => {
+    mockBaselineDb({ leads: 0 })
+    const res = await clientReportHandler(makeEvent('startDate=2026-10-01&endDate=2026-10-31')) as {
+      cover: { crmLeadsSelected: number | null, crmLeadSource: { connected: boolean } }
+    }
+    expect(res.cover.crmLeadsSelected).toBe(0)
+    expect(res.cover.crmLeadSource.connected).toBe(true)
   })
 
   it('ignores spoofed clientId, preserves inclusive dates on all dedicated routes, and never fabricates benchmarks or competitor auction shares', async () => {

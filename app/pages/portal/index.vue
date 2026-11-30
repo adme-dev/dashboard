@@ -35,7 +35,7 @@ interface PortalDashboard {
   enterprise: {
     jobs: { active: number, overdue: number, dueSoon: number, completedLast30: number, nextDueDate: string | null }
     billing: { outstandingCount: number, overdueCount: number, outstandingAmount: number, aged60Amount: number, aged60Count: number, paidLast90: number, lastPaidAt: string | null, nextDueDate: string | null } | null
-    campaigns: { campaigns: number, platforms: number, spend: number, impressions: number, clicks: number, conversions: number, leadsLast30: number, visibleLeads: number, contactedLeadsLast30: number, uncontactedLeadsLast30: number, wonLeads: number, avgResponseMinutesLast30: number | null, costPerLead: number | null, lastSyncedAt: string | null } | null
+    campaigns: { campaigns: number, platforms: number, spend: number, impressions: number, clicks: number, conversions: number, leadSourceConnected?: boolean, leadsLast30: number, visibleLeads: number, contactedLeadsLast30: number, uncontactedLeadsLast30: number, wonLeads: number, avgResponseMinutesLast30: number | null, costPerLead: number | null, lastSyncedAt: string | null } | null
     access: { totalUsers: number, activeUsers: number, pendingUsers: number, lastLoginAt: string | null }
     content: { briefsTotal: number, briefsOpen: number, briefsNeedsInfo: number, briefsUrgent: number, briefsOverdue: number, briefsSubmitted30d: number, deliverablesVisible: number, deliverablesApproved: number, deliverablesFinal: number, deliverablesRecent30d: number, lastPublishedAt: string | null }
   }
@@ -125,7 +125,8 @@ interface AccountCoverage {
 
 interface EnterpriseScorecardMetric {
   label: string
-  value: number
+  /** null when there is nothing to score (no underlying items), never a default 100%. */
+  value: number | null
   detail: string
   icon: string
   color: PriorityColor
@@ -365,12 +366,12 @@ const enterpriseScorecard = computed<EnterpriseScorecardMetric[]>(() => {
   if (user.value?.permissions?.canViewProjects) {
     metrics.push({
       label: 'Delivery confidence',
-      value: deliveryOnTrack,
+      value: activeJobs > 0 ? deliveryOnTrack : null,
       detail: activeJobs > 0
         ? `${Math.max(activeJobs - data.enterprise.jobs.overdue, 0)} of ${activeJobs} active jobs on track`
         : `${data.enterprise.jobs.completedLast30} completed in the last 30 days`,
       icon: 'i-lucide-briefcase-business',
-      color: scoreColor(deliveryOnTrack),
+      color: activeJobs > 0 ? scoreColor(deliveryOnTrack) : 'neutral',
       to: data.enterprise.jobs.overdue > 0 ? '/portal/projects?view=upcoming' : '/portal/projects?status=active'
     })
   }
@@ -379,12 +380,18 @@ const enterpriseScorecard = computed<EnterpriseScorecardMetric[]>(() => {
     const contacted = data.enterprise.campaigns.contactedLeadsLast30
     const uncontacted = data.enterprise.campaigns.uncontactedLeadsLast30
     const followUpScore = percent(contacted, contacted + uncontacted)
+    const hasLeads = contacted + uncontacted > 0
+    const sourceConnected = data.enterprise.campaigns.leadSourceConnected !== false
     metrics.push({
       label: 'Lead follow-up',
-      value: followUpScore,
-      detail: `${contacted} contacted, ${uncontacted} awaiting follow-up`,
+      value: hasLeads ? followUpScore : null,
+      detail: !sourceConnected
+        ? 'Lead source not connected'
+        : hasLeads
+          ? `${contacted} contacted, ${uncontacted} awaiting follow-up`
+          : 'No leads in the last 30 days',
       icon: 'i-lucide-phone-call',
-      color: scoreColor(followUpScore),
+      color: hasLeads ? scoreColor(followUpScore) : 'neutral',
       to: uncontacted > 0 ? '/portal/leads?status=new' : '/portal/leads?status=contacted'
     })
   }
@@ -843,7 +850,7 @@ function requestStatusColor(status: string) {
           <div class="flex items-start justify-between gap-3">
             <div>
               <p class="text-sm text-muted">
-                Campaign health
+                Campaign health <span class="text-xs text-dimmed">· this month and the previous 3</span>
               </p>
               <p class="text-2xl font-bold mt-1">
                 {{ dashboard.enterprise.campaigns.campaigns }}
@@ -855,7 +862,7 @@ function requestStatusColor(status: string) {
             <span class="text-muted">Spend</span>
             <span class="text-right font-medium">{{ formatCurrency(dashboard.enterprise.campaigns.spend) }}</span>
             <span class="text-muted">Leads 30d</span>
-            <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.leadsLast30 }}</span>
+            <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.leadSourceConnected === false ? 'Not connected' : dashboard.enterprise.campaigns.leadsLast30 }}</span>
             <span class="text-muted">Contacted</span>
             <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.contactedLeadsLast30 }}</span>
             <span class="text-muted">Uncontacted</span>
@@ -978,14 +985,14 @@ function requestStatusColor(status: string) {
                 <UIcon :name="metric.icon" class="size-4" />
               </div>
               <UBadge :color="metric.color" variant="subtle" size="xs">
-                {{ metric.value }}%
+                {{ metric.value == null ? '—' : `${metric.value}%` }}
               </UBadge>
             </div>
             <p class="mt-3 text-sm font-semibold">
               {{ metric.label }}
             </p>
             <UProgress
-              :value="metric.value"
+              :value="metric.value ?? 0"
               :color="metric.color"
               size="xs"
               class="mt-3"

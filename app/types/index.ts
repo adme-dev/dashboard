@@ -2925,7 +2925,8 @@ export interface PortalAnalyticsTrackingSummary {
 }
 
 export interface PortalAnalyticsLeadHealth {
-  status: 'inactive' | 'attention' | 'healthy'
+  leadSource?: { connected: boolean, lastReceiptAt: string | null, reason: string | null }
+  status: 'not_connected' | 'inactive' | 'attention' | 'healthy'
   formSubmits: number
   confirmedLeads: number
   crmLinkedLeads: number

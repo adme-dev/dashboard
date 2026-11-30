@@ -395,7 +395,7 @@ const platformMaxSpend = computed(() => Math.max(...props.report.overview.byPlat
           </div>
           <template v-if="report.sections.trackingHealth.status === 'available'">
             <dl class="print-definition-grid">
-              <div><dt>Confirmed leads</dt><dd>{{ report.sections.trackingHealth.data.confirmedLeads }}</dd></div><div><dt>CRM linked</dt><dd>{{ report.sections.trackingHealth.data.crmLinkedLeads }}</dd></div><div><dt>Attributed</dt><dd>{{ report.sections.trackingHealth.data.attributionCoverage }}%</dd></div><div><dt>Unmatched</dt><dd>{{ report.sections.trackingHealth.data.unmatchedSubmissions }}</dd></div>
+              <div><dt>Confirmed leads</dt><dd>{{ report.sections.trackingHealth.data.leadSource?.connected === false ? '—' : report.sections.trackingHealth.data.confirmedLeads }}</dd></div><div><dt>CRM linked</dt><dd>{{ report.sections.trackingHealth.data.leadSource?.connected === false ? '—' : report.sections.trackingHealth.data.crmLinkedLeads }}</dd></div><div><dt>Attributed</dt><dd>{{ report.sections.trackingHealth.data.leadSource?.connected === false ? '—' : `${report.sections.trackingHealth.data.attributionCoverage}%` }}</dd></div><div><dt>Unmatched</dt><dd>{{ report.sections.trackingHealth.data.unmatchedSubmissions }}</dd></div>
             </dl>
             <ul v-if="report.sections.trackingHealth.data.issues.length" class="print-issues">
               <li v-for="issue in report.sections.trackingHealth.data.issues" :key="issue">

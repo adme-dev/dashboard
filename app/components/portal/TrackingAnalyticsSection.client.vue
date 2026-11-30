@@ -61,7 +61,8 @@ type SummaryResponse = {
 }
 type LeadHealthResponse = {
   mode: 'analytics_only' | 'capture_only' | 'full_crm'
-  status: 'inactive' | 'attention' | 'healthy'
+  status: 'not_connected' | 'inactive' | 'attention' | 'healthy'
+  leadSource?: { connected: boolean, lastReceiptAt: string | null, reason: string | null }
   formSubmits: number
   confirmedLeads: number
   crmLinkedLeads: number
@@ -101,6 +102,8 @@ const pages = ref<BreakdownResponse | null>(null)
 const sources = ref<BreakdownResponse | null>(null)
 const devices = ref<BreakdownResponse | null>(null)
 const leadHealth = ref<LeadHealthResponse | null>(null)
+// No trusted lead receipt yet: lead counts are unavailable, not zero.
+const leadSourceMissing = computed(() => leadHealth.value?.leadSource?.connected === false)
 const behaviorInsights = ref<BehaviorInsightsResponse | null>(null)
 const summaryPending = ref(false)
 
@@ -173,10 +176,10 @@ watch([() => props.startDate, () => props.endDate], () => {
           </p>
         </div>
         <UBadge
-          :color="leadHealth.status === 'healthy' ? 'success' : leadHealth.status === 'attention' ? 'warning' : 'neutral'"
+          :color="leadHealth.status === 'healthy' ? 'success' : leadHealth.status === 'attention' || leadHealth.status === 'not_connected' ? 'warning' : 'neutral'"
           variant="subtle"
         >
-          {{ leadHealth.status === 'healthy' ? 'Healthy' : leadHealth.status === 'attention' ? 'Needs attention' : 'No activity' }}
+          {{ leadHealth.status === 'healthy' ? 'Healthy' : leadHealth.status === 'attention' ? 'Needs attention' : leadHealth.status === 'not_connected' ? 'Lead source not connected' : 'No activity' }}
         </UBadge>
       </div>
 
@@ -187,26 +190,26 @@ watch([() => props.startDate, () => props.endDate], () => {
         </div>
         <div class="rounded-lg border border-default p-3">
           <p class="text-xs text-muted">Confirmed leads</p>
-          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadHealth.confirmedLeads }}</p>
+          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.confirmedLeads }}</p>
         </div>
         <div class="rounded-lg border border-default p-3">
           <p class="text-xs text-muted">CRM linked</p>
-          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadHealth.crmLinkedLeads }}</p>
+          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.crmLinkedLeads }}</p>
         </div>
         <div class="rounded-lg border border-default p-3">
           <p class="text-xs text-muted">Campaign attributed</p>
-          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadHealth.campaignAttributedLeads }}</p>
+          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.campaignAttributedLeads }}</p>
         </div>
         <div class="rounded-lg border border-default p-3">
           <p class="text-xs text-muted">Browser linked</p>
-          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadHealth.browserLinkedLeads }}</p>
+          <p class="text-xl font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.browserLinkedLeads }}</p>
         </div>
       </div>
 
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="rounded-lg bg-elevated/50 p-3">
           <p class="text-xs text-muted">Provider-native leads</p>
-          <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.providerNativeLeads }}</p>
+          <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.providerNativeLeads }}</p>
           <p class="text-[11px] text-dimmed mt-1">Meta and Google in-platform forms</p>
         </div>
         <div class="rounded-lg bg-elevated/50 p-3">
@@ -216,7 +219,7 @@ watch([() => props.startDate, () => props.endDate], () => {
         </div>
         <div class="rounded-lg bg-elevated/50 p-3">
           <p class="text-xs text-muted">Attribution coverage</p>
-          <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.attributionCoverage }}%</p>
+          <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : `${leadHealth.attributionCoverage}%` }}</p>
           <p class="text-[11px] text-dimmed mt-1">
             First {{ leadHealth.firstTouchCoverage }}% · Last {{ leadHealth.lastTouchCoverage }}%
           </p>
@@ -246,19 +249,19 @@ watch([() => props.startDate, () => props.endDate], () => {
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
           <div class="rounded-lg border border-default p-3">
             <p class="text-xs text-muted">Contacted</p>
-            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.contactedLeads }}</p>
+            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.contactedLeads }}</p>
           </div>
           <div class="rounded-lg border border-default p-3">
             <p class="text-xs text-muted">Qualified</p>
-            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.qualifiedLeads }}</p>
+            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.qualifiedLeads }}</p>
           </div>
           <div class="rounded-lg border border-default p-3">
             <p class="text-xs text-muted">Won</p>
-            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.wonLeads }}</p>
+            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.wonLeads }}</p>
           </div>
           <div class="rounded-lg border border-default p-3">
             <p class="text-xs text-muted">Lost</p>
-            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadHealth.lostLeads }}</p>
+            <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : leadHealth.lostLeads }}</p>
           </div>
           <div class="rounded-lg border border-default p-3">
             <p class="text-xs text-muted">Average response</p>
