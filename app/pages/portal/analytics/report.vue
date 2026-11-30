@@ -245,6 +245,7 @@ const { data: searchKeywords, status: keywordStatus, execute: loadKeywords } = u
   watch: false
 })
 watch([searchDelivered, keywordQuery], ([delivered]) => {
+  if (!import.meta.client) return
   if (delivered) void loadKeywords()
   else searchKeywords.value = undefined
 }, { immediate: true })
@@ -263,7 +264,8 @@ const firstPage = computed(() => {
     channels: d.channelSummaries,
     conversionDefinitions: d.conversionDefinitions,
     ownImpressionShare: d.auctionInsights.ownImpressionShare,
-    searchKeywords: searchDelivered.value ? searchKeywords.value : null
+    // Never show a takeaway from a previous period's keywords while the new read loads.
+    searchKeywords: searchDelivered.value && keywordStatus.value === 'success' ? searchKeywords.value : null
   })
 })
 
