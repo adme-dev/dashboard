@@ -54,7 +54,17 @@ snapshot is still recorded as evidence.
 ## Automatic path
 
 `/api/cron/tracking-retention` (pages-cron, daily 03:45 UTC) runs
-`reconcileIncludedMeasurementEnrollment` after retention, before the 03:55
+`reconcileIncludedMeasurementEnrollment` after retention, **only when
+`measurement_auto_enrollment_settings.auto_enabled` is true** (migration 526,
+default false) and enrolling at most `max_per_run` (default 5) new clients per
+tick. Arm it only after the staged operator batches are complete:
+
+```sql
+UPDATE measurement_auto_enrollment_settings
+   SET auto_enabled = TRUE, updated_by = '<operator>', updated_at = NOW();
+```
+
+Disarm with `auto_enabled = FALSE`. The cron runs, before the 03:55
 `persona-tier-recompute`. It only scans undecided clients, takes a per-client
 advisory lock, and the unique `enabled` receipt makes retries and concurrent
 runs idempotent. Its result is in the cron response under

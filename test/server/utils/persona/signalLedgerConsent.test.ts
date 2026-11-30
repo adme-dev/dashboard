@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { TrackingEventRow } from '../../../../server/utils/tracking/event-insert'
+
 vi.mock('../../../../server/utils/persona/feature', () => ({
   isPersonaIdentityEnabled: vi.fn()
 }))
@@ -24,7 +26,7 @@ function row(eventId: string, consent: Record<string, string>) {
     consent,
     ua: null, ip_hash: null, origin: 'https://dealer.example',
     occurred_at: '2026-11-30T00:00:00.000Z'
-  } as any
+  } as unknown as TrackingEventRow
 }
 
 describe('persona signal purpose gate', () => {
@@ -63,7 +65,12 @@ describe('persona signal purpose gate', () => {
   it('writes no signals at all when the client is not enrolled', async () => {
     vi.mocked(isPersonaIdentityEnabled).mockResolvedValue(false)
     const statements: string[] = []
-    const db = { async query(sql: string) { statements.push(sql); return { rows: [] } } }
+    const db = {
+      async query(sql: string) {
+        statements.push(sql)
+        return { rows: [] }
+      }
+    }
     await appendTrackingSignals(db, [row('x', { tracking: 'granted' })], '2026-11-30T00:00:00.000Z')
     expect(statements.some(sql => sql.includes('crm_customer_signals'))).toBe(false)
   })

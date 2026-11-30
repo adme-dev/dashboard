@@ -3,6 +3,7 @@ import {
   INCLUDED_MEASUREMENT_SOURCE,
   enrollInstalledClient,
   findInstalledPixelClients,
+  readAutoEnrollmentSettings,
   reconcileIncludedMeasurementEnrollment,
   type InstallationEvidence,
   type SqlClient,
@@ -223,5 +224,27 @@ describe('included pixel measurement enrolment', () => {
     const store = fakeStore(seed)
     const summary = await reconcileIncludedMeasurementEnrollment(store, { batchId: 'b1' })
     expect(summary).toMatchObject({ candidates: 3, enabled: 1, alreadyEnabled: 1, skipped: 1, failed: 0 })
+  })
+
+  it('caps new enrolments per run', async () => {
+    const siteRows = ['a', 'b', 'c', 'd'].map(id => ({ site_id: `s-${id}`, client_id: `c-${id}`, verified: false, visitors: 9, events: 9, first_seen: 'a', last_seen: 'b', origins: [] }))
+    const store = fakeStore({ siteRows })
+    const summary = await reconcileIncludedMeasurementEnrollment(store, { maxEnrollments: 2 })
+    expect(summary.enabled).toBe(2)
+    expect(store.entitlements.size).toBe(2)
+  })
+
+  it('treats a missing or unreadable arm switch as disarmed', async () => {
+    const missingTable = {
+      query: async () => {
+        throw new Error('relation does not exist')
+      }
+    }
+    await expect(readAutoEnrollmentSettings(missingTable))
+      .resolves.toEqual({ autoEnabled: false, maxPerRun: 0 })
+    await expect(readAutoEnrollmentSettings({ query: async () => ({ rows: [] }) }))
+      .resolves.toEqual({ autoEnabled: false, maxPerRun: 0 })
+    await expect(readAutoEnrollmentSettings({ query: async () => ({ rows: [{ auto_enabled: true, max_per_run: 5 }] }) }))
+      .resolves.toEqual({ autoEnabled: true, maxPerRun: 5 })
   })
 })

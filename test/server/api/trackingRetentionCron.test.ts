@@ -20,6 +20,7 @@ testGlobal.createError = input => Object.assign(new Error(input.statusMessage), 
 const execute = vi.fn()
 const reconcileConfirmedBrowserLeadEvents = vi.fn()
 const reconcileIncludedMeasurementEnrollment = vi.fn()
+const readAutoEnrollmentSettings = vi.fn()
 
 vi.mock('~~/server/utils/db', () => ({
   execute,
@@ -27,7 +28,8 @@ vi.mock('~~/server/utils/db', () => ({
   transaction: vi.fn()
 }))
 vi.mock('~~/server/utils/measurement/autoEnrollment', () => ({
-  reconcileIncludedMeasurementEnrollment
+  reconcileIncludedMeasurementEnrollment,
+  readAutoEnrollmentSettings
 }))
 vi.mock('~~/server/utils/leads/browserConfirmation', () => ({
   reconcileConfirmedBrowserLeadEvents
@@ -43,6 +45,7 @@ describe('tracking retention cron', () => {
     process.env.CRON_SECRET = 'test-cron-secret'
     execute.mockResolvedValueOnce(6).mockResolvedValueOnce(2)
     reconcileConfirmedBrowserLeadEvents.mockResolvedValue(3)
+    readAutoEnrollmentSettings.mockResolvedValue({ autoEnabled: true, maxPerRun: 5 })
     reconcileIncludedMeasurementEnrollment.mockResolvedValue({
       batchId: 'auto-2026-12-01',
       candidates: 1,
@@ -68,6 +71,8 @@ describe('tracking retention cron', () => {
         deletedIntents: 2,
         repairedConfirmations: 3,
         measurementEnrollment: {
+          armed: true,
+          maxPerRun: 5,
           batchId: 'auto-2026-12-01',
           candidates: 1,
           enabled: 1,
@@ -80,6 +85,14 @@ describe('tracking retention cron', () => {
       })
     expect(reconcileConfirmedBrowserLeadEvents).toHaveBeenCalledOnce()
     expect(reconcileIncludedMeasurementEnrollment).toHaveBeenCalledOnce()
+    expect(reconcileIncludedMeasurementEnrollment.mock.calls[0]?.[1]).toEqual({ maxEnrollments: 5 })
+  })
+
+  it('does not enrol anyone while the arm switch is off', async () => {
+    readAutoEnrollmentSettings.mockResolvedValueOnce({ autoEnabled: false, maxPerRun: 5 })
+    await expect(handler({ headers: { 'x-cron-secret': 'test-cron-secret' } } as never))
+      .resolves.toMatchObject({ ok: true, deleted: 6, measurementEnrollment: { armed: false } })
+    expect(reconcileIncludedMeasurementEnrollment).not.toHaveBeenCalled()
   })
 
   it('never lets an enrolment failure block retention', async () => {

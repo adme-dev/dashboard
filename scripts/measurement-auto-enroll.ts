@@ -146,7 +146,7 @@ async function main() {
         WHERE entitlement.feature_key = $1`,
       [INCLUDED_MEASUREMENT_FEATURE]
     )
-    const byClient = new Map((decisions.rows ?? []).map(row => {
+    const byClient = new Map((decisions.rows ?? []).map((row) => {
       const value = row as { client_id: string, status: string, source: string }
       return [value.client_id, { status: value.status, source: value.source }]
     }))

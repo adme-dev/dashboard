@@ -376,6 +376,24 @@ export async function enrollInstalledClient(
   })
 }
 
+export interface AutoEnrollmentSettings {
+  autoEnabled: boolean
+  maxPerRun: number
+}
+
+/** Arm switch for the cron path. Missing table/row means disarmed. */
+export async function readAutoEnrollmentSettings(db: SqlClient): Promise<AutoEnrollmentSettings> {
+  try {
+    const result = await db.query(
+      `SELECT auto_enabled, max_per_run FROM measurement_auto_enrollment_settings WHERE singleton = TRUE`
+    )
+    const row = result.rows?.[0] as { auto_enabled?: boolean, max_per_run?: number } | undefined
+    return { autoEnabled: row?.auto_enabled === true, maxPerRun: clampInt(row?.max_per_run, 0, 0, 100) }
+  } catch {
+    return { autoEnabled: false, maxPerRun: 0 }
+  }
+}
+
 export interface ReconcileSummary {
   batchId: string
   candidates: number
@@ -393,7 +411,13 @@ export interface ReconcileSummary {
  */
 export async function reconcileIncludedMeasurementEnrollment(
   deps: { db: SqlClient, transaction: Transaction },
-  options: FindInstalledOptions & { batchId?: string, actor?: string, dryRun?: boolean } = {}
+  options: FindInstalledOptions & {
+    batchId?: string
+    actor?: string
+    dryRun?: boolean
+    /** Enrol at most this many new clients; the rest wait for the next run. */
+    maxEnrollments?: number
+  } = {}
 ): Promise<ReconcileSummary & { evidence: InstallationEvidence[] }> {
   const batchId = options.batchId || `auto-${new Date().toISOString().slice(0, 10)}`
   const actor = options.actor || 'system:measurement-auto-enrollment'
@@ -411,7 +435,9 @@ export async function reconcileIncludedMeasurementEnrollment(
   }
   if (options.dryRun) return summary
 
+  const cap = options.maxEnrollments === undefined ? Infinity : Math.max(0, options.maxEnrollments)
   for (const item of evidence) {
+    if (summary.enabled >= cap) break
     try {
       const result = await enrollInstalledClient(deps.transaction, item, { batchId, actor })
       summary.results.push(result)
