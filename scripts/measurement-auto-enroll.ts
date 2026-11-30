@@ -80,7 +80,7 @@ async function main() {
       if (process.env.MEASUREMENT_AUTO_ENROLL_CONFIRM !== 'rollback') throw new Error('Set MEASUREMENT_AUTO_ENROLL_CONFIRM=rollback')
       if (!batchId) throw new Error('--batch is required')
       const rolled = await rollbackEnrollmentBatch(transaction, batchId, 'operator:rollback-script')
-      console.log(JSON.stringify({ mode: 'rollback', batchId, rolledBack: rolled }, null, 2))
+      console.log(JSON.stringify({ mode: 'rollback', batchId, ...rolled }, null, 2))
       return
     }
 

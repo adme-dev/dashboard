@@ -68,6 +68,12 @@ export interface EntitlementSnapshot {
   status: string
   source: string
   limits: Record<string, unknown>
+  /** Exact row version at grant time (text, microsecond precision); rollback ownership key. */
+  startsAt?: string | null
+  expiresAt?: string | null
+  updatedAt?: string | null
+  /** Row version (xmin) at grant time; changes on every UPDATE by any writer. */
+  rowVersion?: string | null
 }
 
 const SAMPLE_LIMIT = 500
@@ -228,7 +234,15 @@ function snapshot(row: Record<string, unknown> | undefined): EntitlementSnapshot
   return {
     status: String(row.status),
     source: String(row.source),
-    limits: (row.limits && typeof row.limits === 'object' ? row.limits : {}) as Record<string, unknown>
+    limits: (row.limits && typeof row.limits === 'object' ? row.limits : {}) as Record<string, unknown>,
+    ...('updated_at_text' in row
+      ? {
+          startsAt: row.starts_at_text == null ? null : String(row.starts_at_text),
+          expiresAt: row.expires_at_text == null ? null : String(row.expires_at_text),
+          updatedAt: row.updated_at_text == null ? null : String(row.updated_at_text),
+          rowVersion: row.row_version == null ? null : String(row.row_version)
+        }
+      : {})
   }
 }
 
@@ -462,7 +476,11 @@ export async function enrollInstalledClient(
          client_id, feature_key, status, source, limits, starts_at, updated_at
        ) VALUES ($1, $2, 'active', $3, $4::jsonb, NOW(), NOW())
        ON CONFLICT (client_id, feature_key) DO NOTHING
-       RETURNING status, source, limits`,
+       RETURNING status, source, limits,
+                 starts_at::text AS starts_at_text,
+                 expires_at::text AS expires_at_text,
+                 updated_at::text AS updated_at_text,
+                 xmin::text AS row_version`,
       [
         evidence.clientId,
         INCLUDED_MEASUREMENT_FEATURE,
@@ -590,44 +608,85 @@ export async function reconcileIncludedMeasurementEnrollment(
 }
 
 /**
- * Roll back one batch: suspend only the grants that batch's own `enabled`
- * receipts created and that are still the included, active row, and append a
- * `rolled_back` receipt for each in the same transaction. Pilots, agency
- * grants and other batches' grants are untouched. A rolled-back client is a
- * preserved decision and is never re-enrolled automatically.
+ * Roll back one batch with compare-and-set ownership. A grant is suspended
+ * only when the current row is still exactly the row the batch's `enabled`
+ * receipt recorded: same row version (xmin, which any UPDATE changes, even
+ * one that leaves updated_at alone), updated_at, status, source, limits and
+ * dates. Edited, reactivated or otherwise superseded grants are skipped and
+ * reported, as are older receipts with no ownership snapshot. The UPDATE
+ * re-checks the version on the locked row, so an edit committed concurrently
+ * wins. Each suspension appends a `rolled_back` receipt in the same
+ * transaction; a rolled-back client is never re-enrolled automatically.
  */
+export interface RollbackResult {
+  rolledBack: string[]
+  superseded: string[]
+  alreadyRolledBack: string[]
+}
+
 export async function rollbackEnrollmentBatch(
   transaction: Transaction,
   batchId: string,
   actor: string
-): Promise<string[]> {
+): Promise<RollbackResult> {
   return transaction(async (db) => {
+    const targets = await db.query(
+      `SELECT receipt.client_id,
+              EXISTS (
+                SELECT 1 FROM measurement_auto_enrollment_receipts done
+                 WHERE done.client_id = receipt.client_id AND done.outcome = 'rolled_back'
+              ) AS already_rolled_back
+         FROM measurement_auto_enrollment_receipts receipt
+        WHERE receipt.batch_id = $1 AND receipt.outcome = 'enabled'`,
+      [batchId]
+    )
     const result = await db.query(
       `WITH targets AS (
-         SELECT receipt.client_id, receipt.site_id
+         SELECT receipt.client_id, receipt.site_id, receipt.entitlement_after AS granted
            FROM measurement_auto_enrollment_receipts receipt
           WHERE receipt.batch_id = $1 AND receipt.outcome = 'enabled'
+            AND NOT EXISTS (
+              SELECT 1 FROM measurement_auto_enrollment_receipts done
+               WHERE done.client_id = receipt.client_id AND done.outcome = 'rolled_back'
+            )
+            AND receipt.entitlement_after ? 'rowVersion'
+            AND receipt.entitlement_after ? 'updatedAt'
        ), suspended AS (
          UPDATE client_feature_entitlements entitlement
             SET status = 'suspended', updated_at = NOW()
            FROM targets
           WHERE entitlement.client_id = targets.client_id
             AND entitlement.feature_key = $2
+            AND entitlement.xmin::text = targets.granted->>'rowVersion'
+            AND entitlement.updated_at = (targets.granted->>'updatedAt')::timestamptz
             AND entitlement.source = $3
+            AND entitlement.source = targets.granted->>'source'
             AND entitlement.status = 'active'
+            AND entitlement.status = targets.granted->>'status'
+            AND entitlement.limits = targets.granted->'limits'
+            AND entitlement.starts_at IS NOT DISTINCT FROM (targets.granted->>'startsAt')::timestamptz
+            AND entitlement.expires_at IS NOT DISTINCT FROM (targets.granted->>'expiresAt')::timestamptz
           RETURNING entitlement.client_id
        )
        INSERT INTO measurement_auto_enrollment_receipts (
          client_id, site_id, batch_id, outcome, entitlement_before, entitlement_after, evidence, actor
        )
        SELECT targets.client_id, targets.site_id, $1, 'rolled_back',
-              jsonb_build_object('status', 'active', 'source', $3::text),
+              targets.granted,
               jsonb_build_object('status', 'suspended', 'source', $3::text),
               '{}'::jsonb, $4
          FROM targets JOIN suspended USING (client_id)
        RETURNING client_id`,
       [batchId, INCLUDED_MEASUREMENT_FEATURE, INCLUDED_MEASUREMENT_SOURCE, actor]
     )
-    return (result.rows ?? []).map(row => String((row as { client_id: string }).client_id))
+    const rolledBack = (result.rows ?? []).map(row => String((row as { client_id: string }).client_id))
+    const rows = (targets.rows ?? []) as Array<{ client_id: string, already_rolled_back: boolean }>
+    return {
+      rolledBack,
+      alreadyRolledBack: rows.filter(row => row.already_rolled_back).map(row => String(row.client_id)),
+      superseded: rows
+        .filter(row => !row.already_rolled_back && !rolledBack.includes(String(row.client_id)))
+        .map(row => String(row.client_id))
+    }
   })
 }

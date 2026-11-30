@@ -322,14 +322,89 @@ describe.skipIf(!connection)('pixel measurement enrolment on native PostgreSQL',
     await reconcileIncludedMeasurementEnrollment({ db, transaction }, { clientIds: [owned.clientId, pilot.clientId], batchId: 'rb-1' })
     await reconcileIncludedMeasurementEnrollment({ db, transaction }, { clientIds: [other.clientId], batchId: 'rb-2' })
 
-    expect(await rollbackEnrollmentBatch(transaction, 'rb-1', 'test')).toEqual([owned.clientId])
+    expect(await rollbackEnrollmentBatch(transaction, 'rb-1', 'test'))
+      .toEqual({ rolledBack: [owned.clientId], superseded: [], alreadyRolledBack: [] })
     expect(await grant(owned.clientId)).toMatchObject({ status: 'suspended' })
     expect(await grant(other.clientId)).toMatchObject({ status: 'active' })
     expect(await grant(pilot.clientId)).toMatchObject({ status: 'trial', source: 'pilot' })
-    expect(await rollbackEnrollmentBatch(transaction, 'rb-1', 'test')).toEqual([])
+    expect(await rollbackEnrollmentBatch(transaction, 'rb-1', 'test'))
+      .toEqual({ rolledBack: [], superseded: [], alreadyRolledBack: [owned.clientId] })
 
     const again = await reconcileIncludedMeasurementEnrollment({ db, transaction }, { clientIds: [owned.clientId], batchId: 'rb-3' })
     expect(again.enabled).toBe(0)
     expect(await grant(owned.clientId)).toMatchObject({ status: 'suspended' })
+  })
+
+  async function enrolled(name: string, batchId: string) {
+    const { clientId } = await installed(name)
+    await reconcileIncludedMeasurementEnrollment({ db, transaction }, { clientIds: [clientId], batchId })
+    expect(await grant(clientId)).toMatchObject({ status: 'active', source: 'pixel_measurement_included' })
+    return clientId
+  }
+
+  it('rollback leaves an operator-edited grant alone (limits and expiry, updated_at bumped)', async () => {
+    const clientId = await enrolled('edited-limits', 'cas-edit')
+    await pool!.query(
+      `UPDATE client_feature_entitlements
+          SET limits = '{"max_profiles": 500}'::jsonb, expires_at = NOW() + INTERVAL '1 year', updated_at = NOW()
+        WHERE client_id = $1`,
+      [clientId]
+    )
+    expect(await rollbackEnrollmentBatch(transaction, 'cas-edit', 'test'))
+      .toEqual({ rolledBack: [], superseded: [clientId], alreadyRolledBack: [] })
+    expect(await grant(clientId)).toMatchObject({ status: 'active' })
+  })
+
+  it('rollback detects an edit that left updated_at untouched (row version)', async () => {
+    const clientId = await enrolled('edited-silently', 'cas-silent')
+    await pool!.query(`UPDATE client_feature_entitlements SET limits = '{"note": "x"}'::jsonb WHERE client_id = $1`, [clientId])
+    expect((await rollbackEnrollmentBatch(transaction, 'cas-silent', 'test')).superseded).toEqual([clientId])
+    expect(await grant(clientId)).toMatchObject({ status: 'active' })
+  })
+
+  it('rollback leaves a suspended-then-reactivated grant alone, even with identical values', async () => {
+    const clientId = await enrolled('reactivated', 'cas-reactivate')
+    const original = (await pool!.query(`SELECT updated_at FROM client_feature_entitlements WHERE client_id = $1`, [clientId])).rows[0].updated_at
+    await pool!.query(`UPDATE client_feature_entitlements SET status = 'suspended' WHERE client_id = $1`, [clientId])
+    await pool!.query(`UPDATE client_feature_entitlements SET status = 'active', updated_at = $2 WHERE client_id = $1`, [clientId, original])
+    expect((await rollbackEnrollmentBatch(transaction, 'cas-reactivate', 'test')).superseded).toEqual([clientId])
+    expect(await grant(clientId)).toMatchObject({ status: 'active' })
+  })
+
+  it('a concurrent operator edit that commits first wins over rollback', async () => {
+    const clientId = await enrolled('concurrent-edit', 'cas-concurrent')
+    const edit = await hold(`UPDATE client_feature_entitlements SET limits = '{"edited": true}'::jsonb WHERE client_id = $1`, [clientId])
+    const pending = rollbackEnrollmentBatch(transaction, 'cas-concurrent', 'test')
+    await waitForLockWaiter()
+    await release(edit)
+    expect(await pending).toEqual({ rolledBack: [], superseded: [clientId], alreadyRolledBack: [] })
+    expect(await grant(clientId)).toMatchObject({ status: 'active' })
+  })
+
+  it('an older receipt without an ownership snapshot is never rolled back', async () => {
+    const { clientId, siteId } = await installed('legacy-receipt')
+    await pool!.query(
+      `INSERT INTO client_feature_entitlements (client_id, feature_key, status, source) VALUES ($1, 'persona.identity', 'active', 'pixel_measurement_included')`,
+      [clientId]
+    )
+    await pool!.query(
+      `INSERT INTO measurement_auto_enrollment_receipts (client_id, site_id, batch_id, outcome, entitlement_after, actor)
+       VALUES ($1, $2, 'legacy', 'enabled', '{"status":"active","source":"pixel_measurement_included","limits":{}}'::jsonb, 'test')`,
+      [clientId, siteId]
+    )
+    expect((await rollbackEnrollmentBatch(transaction, 'legacy', 'test')).superseded).toEqual([clientId])
+    expect(await grant(clientId)).toMatchObject({ status: 'active' })
+  })
+
+  it('an unchanged grant rolls back and records the grant it owned', async () => {
+    const clientId = await enrolled('unchanged', 'cas-unchanged')
+    expect(await rollbackEnrollmentBatch(transaction, 'cas-unchanged', 'test'))
+      .toEqual({ rolledBack: [clientId], superseded: [], alreadyRolledBack: [] })
+    const rows = (await pool!.query(
+      `SELECT outcome, entitlement_before FROM measurement_auto_enrollment_receipts WHERE client_id = $1 ORDER BY created_at`,
+      [clientId]
+    )).rows
+    expect(rows.map(row => row.outcome)).toEqual(['enabled', 'rolled_back'])
+    expect(rows[1].entitlement_before).toHaveProperty('rowVersion')
   })
 })
