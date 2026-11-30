@@ -355,9 +355,11 @@ describe.skipIf(!connection)('pixel measurement enrolment on native PostgreSQL',
     expect(await grant(clientId)).toMatchObject({ status: 'active' })
   })
 
-  it('rollback detects an edit that left updated_at untouched (row version)', async () => {
+  it('rollback detects a suspend/reactivate round trip that left every value untouched (row version)', async () => {
     const clientId = await enrolled('edited-silently', 'cas-silent')
-    await pool!.query(`UPDATE client_feature_entitlements SET limits = '{"note": "x"}'::jsonb WHERE client_id = $1`, [clientId])
+    // Same values, no updated_at bump: only the row version tells this apart.
+    await pool!.query(`UPDATE client_feature_entitlements SET status = 'suspended' WHERE client_id = $1`, [clientId])
+    await pool!.query(`UPDATE client_feature_entitlements SET status = 'active' WHERE client_id = $1`, [clientId])
     expect((await rollbackEnrollmentBatch(transaction, 'cas-silent', 'test')).superseded).toEqual([clientId])
     expect(await grant(clientId)).toMatchObject({ status: 'active' })
   })
