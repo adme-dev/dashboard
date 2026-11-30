@@ -402,7 +402,7 @@ describe('department inventory boundary', () => {
     expect(state.reads).toBe(0)
   })
   it('exports unique prefixed tools and fails closed for direct write handlers', async () => {
-    expect(new Set(departmentFeedTools.map(t => t.name)).size).toBe(8)
+    expect(new Set(departmentFeedTools.map(t => t.name)).size).toBe(9)
     for (const tool of departmentFeedTools) {
       expect(tool.name).toMatch(/^marketing_/)
       expect(typeof tool.mutates).toBe('boolean')
@@ -443,6 +443,12 @@ describe('department inventory boundary', () => {
     state.providerReady = false
     expect((await setup()).ok).toBe(false)
     expect(state.rows).toHaveLength(0)
+  })
+  it('keeps private preview behind employee client access and rejects a caller-selected route', async () => {
+    expect((await run('marketing_preview_rooftop_inventory', { clientId, routeId: 'untrusted' })).ok).toBe(false)
+    const denied = { ...ctx, clientScope: 'another-client' }
+    expect(await run('marketing_preview_rooftop_inventory', { clientId }, denied)).toMatchObject({ ok: false })
+    expect(state.reads).toBe(0)
   })
   it('identifies bound setup sources and gives scoped setup guidance without creating feeds', async () => {
     const health = () => run('marketing_get_inventory_feed_health', { clientId })
@@ -867,11 +873,16 @@ describe('owner MCP inventory feed controls', () => {
 
   it('projects only to owners and rejects an owner-shaped context without a verified request', async () => {
     expect(projectOwnerFeedMcpSuite({ ...projection, governanceBypass: false })).toEqual([])
-    expect(projectOwnerFeedMcpSuite(projection)).toHaveLength(6)
+    expect(projectOwnerFeedMcpSuite(projection)).toHaveLength(7)
     expect((await ownerCall('owner_get_inventory_feed_health', { clientId }, false)).ok).toBe(false)
     expect(state.reads).toBe(0)
   })
 
+  it('requires a verified owner claim for the private read', async () => {
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId }, false)).ok).toBe(false)
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId, source: 'anything' })).ok).toBe(false)
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId })).code).toBe('not_ready')
+  })
   it('reports the approved rooftop binding and owner setup workflow when health is not ready', async () => {
     state.detail.filters.sellerIds = ['another-seller']
     expect(await ownerCall('owner_get_inventory_feed_health', { clientId })).toMatchObject({

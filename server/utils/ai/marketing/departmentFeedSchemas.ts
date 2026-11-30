@@ -65,6 +65,7 @@ export const departmentFeedExecuteSchema = departmentFeedProposalSchema.extend({
 
 export const departmentFeedPreviewSchema = departmentFeedClientSchema.extend({ feedId, limit: z.number().int().min(1).max(100).default(20) })
 export const departmentFeedOperationSchemas = {
+  marketing_preview_rooftop_inventory: departmentFeedClientSchema,
   marketing_get_inventory_feed_health: departmentFeedClientSchema,
   marketing_preview_inventory_feed: departmentFeedPreviewSchema,
   marketing_get_inventory_feed_change: departmentFeedProposalSchema,

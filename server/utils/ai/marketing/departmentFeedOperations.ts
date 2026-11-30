@@ -624,6 +624,10 @@ export async function runOwnerFeedOperation(name: string, raw: unknown, initial:
     if (!parsed?.success) return fail('Invalid owner feed operation.', 'bad_args')
     const input = parsed.data as FeedOperationInput
     await requireClient(ctx, input.clientId)
+    if (name === 'marketing_preview_rooftop_inventory') {
+      const { readRooftopPreview } = await import('./rooftopPreview')
+      return await readRooftopPreview(ctx, input.clientId)
+    }
     if (name === 'marketing_get_inventory_feed_change')
       return ok(await proposalView(await readProposal(ctx, input.proposalId!, input.clientId, 'owner', true)))
     if (name === 'marketing_get_inventory_feed_health' || name === 'marketing_preview_inventory_feed')
@@ -670,6 +674,10 @@ export async function runDepartmentFeedOperation(
       stop('Department feed capability is disabled.', 'disabled')
     const input = parsed.data as FeedOperationInput
     await requireClient(ctx, input.clientId)
+    if (name === 'marketing_preview_rooftop_inventory') {
+      const { readRooftopPreview } = await import('./rooftopPreview')
+      return await readRooftopPreview(ctx, input.clientId)
+    }
     if (name === 'marketing_get_inventory_feed_change')
       return ok(
         await proposalView(await readProposal(ctx, input.proposalId!, input.clientId, 'either'))
