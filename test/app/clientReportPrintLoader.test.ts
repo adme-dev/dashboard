@@ -35,7 +35,7 @@ function harness() {
   return { fetcher, calls, pending, settle }
 }
 
-const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report']
+const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity']
 
 describe('client report print loader', () => {
   it('starts channel reports with the core report and detail as soon as core needs it', async () => {
@@ -92,6 +92,25 @@ describe('client report print loader', () => {
     const sources = await done
     expect(sources?.googleSearchAdGroups).toEqual({ status: 'fulfilled', value: { a: 1 } })
     expect(sources?.ga4Events).toEqual({ status: 'fulfilled', value: null })
+  })
+
+  it('loads first-party activity with the channel reports and degrades only that section on failure', async () => {
+    const h = harness()
+    const done = loadClientReportPrintSources(h.fetcher, dates, dates)
+    await new Promise(r => setTimeout(r, 0))
+    expect(h.calls).toContain('first-party-activity')
+    await h.settle('client-report', coreWith(0, 0))
+    for (const k of CHANNELS) {
+      if (k === 'first-party-activity') {
+        h.pending.get(k)!.reject(new Error('activity down'))
+        await new Promise(r => setTimeout(r, 0))
+      } else {
+        await h.settle(k, {})
+      }
+    }
+    const sources = await done
+    expect(sources?.firstPartyActivity.status).toBe('rejected')
+    expect(sources?.meta).toEqual({ status: 'fulfilled', value: {} })
   })
 
   it('throws when the core report fails and returns null when superseded', async () => {

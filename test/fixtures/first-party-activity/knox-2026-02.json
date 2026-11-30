@@ -1,0 +1,39 @@
+{
+  "generatedAt": "2026-11-30T04:30:00.000Z",
+  "timezone": "Australia/Melbourne",
+  "coverage": {
+    "periodStart": "2026-02-01",
+    "periodEnd": "2026-02-28",
+    "periodDays": 28,
+    "trackingStartedOn": "2026-07-31",
+    "retainedFrom": "2025-11-01",
+    "activeSites": 1,
+    "status": "before_tracking",
+    "coveredStart": null,
+    "coveredEnd": null,
+    "coveredDays": 0,
+    "note": "Website tracking started on 31 July 2026, after this period ended, so website activity is unavailable here. Figures from later months are not carried back.",
+    "inProgress": false
+  },
+  "shopper": null,
+  "campaignTagging": null,
+  "enquiries": {
+    "formSubmits": null,
+    "contactFormSubmits": null,
+    "browserReportedSuccesses": null,
+    "leadIntake": "not_connected",
+    "leadIntakeStartedOn": null,
+    "receivedLeads": null,
+    "campaignAttributedLeads": null,
+    "browserLinkedLeads": null,
+    "note": "No lead source has delivered enquiries to XeroFlow for this dealership yet, so accepted enquiry counts are unavailable rather than zero."
+  },
+  "customer360": {
+    "status": "not_enabled",
+    "lifetimeProfiles": null,
+    "periodActiveProfiles": null,
+    "periodConsentEligibleProfiles": null,
+    "periodLeadLinkedProfiles": null,
+    "note": "Customer 360 profiles are not switched on for this dealership, so no profile counts are shown. This is not the same as zero activity."
+  }
+}

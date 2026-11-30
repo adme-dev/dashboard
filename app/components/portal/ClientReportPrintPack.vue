@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import ClientReportFirstPage from './ClientReportFirstPage.vue'
 import { buildClientReportFirstPage } from '~/utils/clientReportFirstPage'
+import ClientReportFirstPartyActivity from './ClientReportFirstPartyActivity.vue'
+import { buildFirstPartyViewModel, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
 import {
   CLIENT_REPORT_PRINT_LIMITS,
   boundPrintRows,
@@ -332,6 +334,8 @@ export interface ClientReportPrintPackData {
   ga4Events: Ga4EventsPayload | null
   gbp: GbpReportPayload | null
   tiktok: TikTokReportPayload | null
+  /** Optional so older callers and fixtures keep rendering without the section. */
+  firstPartyActivity?: FirstPartyActivityReport | null
   sectionErrors: Record<string, string>
 }
 
@@ -820,6 +824,19 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
       completeCsvUrl: props.pack.csvLinks.tiktokCampaigns
     },
     {
+      key: 'website_shoppers',
+      label: 'Website Shoppers & Campaign Attribution',
+      included: true,
+      statusLabel: errs.firstPartyActivity
+        ? 'Unavailable'
+        : firstPartyModel.value
+          ? (firstPartyModel.value.status === 'unavailable' ? `Not available (${firstPartyModel.value.statusLabel.toLowerCase()})` : `Included (${firstPartyModel.value.statusLabel.toLowerCase()})`)
+          : 'Not loaded',
+      reason: errs.firstPartyActivity
+        || firstPartyModel.value?.coverageNote
+        || (firstPartyModel.value ? 'First-party website visits, campaign tagging, form submits, received enquiries and Customer 360 status.' : 'Website activity was not requested for this report.')
+    },
+    {
       key: 'auction_insights',
       label: 'Search Impression Share & Auction Insights',
       included: true,
@@ -850,6 +867,8 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
 })
 
 const excludedSections = computed(() => sectionAvailability.value.filter(s => !s.included))
+
+const firstPartyModel = computed(() => props.pack.firstPartyActivity ? buildFirstPartyViewModel(props.pack.firstPartyActivity) : null)
 
 // Opening page — same builder as the portal report so both read identically.
 const firstPage = computed(() => buildClientReportFirstPage({
@@ -2378,6 +2397,19 @@ const firstPage = computed(() => buildClientReportFirstPage({
     </section>
 
     <!-- EXCLUDED / UNAVAILABLE CHANNEL SECTIONS SUMMARY -->
+    <!-- 7b. WEBSITE SHOPPERS & CAMPAIGN ATTRIBUTION (first-party tag + lead intake + Customer 360) -->
+    <section v-if="firstPartyModel" class="print-chapter print-page-break print-first-party">
+      <ClientReportFirstPartyActivity :model="firstPartyModel" variant="print" />
+    </section>
+    <section v-else-if="pack.sectionErrors.firstPartyActivity" class="print-chapter">
+      <h2>
+        Website shoppers &amp; campaign attribution
+      </h2>
+      <p class="print-footnote">
+        Website activity and attribution are unavailable for this report: {{ pack.sectionErrors.firstPartyActivity }}.
+      </p>
+    </section>
+
     <section v-if="excludedSections.length" class="print-chapter">
       <h2>
         Sections without data in this period

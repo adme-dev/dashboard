@@ -37,6 +37,8 @@ const props = defineProps<{
   clientId?: string | null
   apiBase?: string
   spend?: number
+  /** Show a "not switched on" card instead of hiding (landing page only, so it is never duplicated). */
+  showWhenUnavailable?: boolean
 }>()
 
 const route = useRoute()
@@ -70,14 +72,29 @@ const { data, status, error, refresh } = useFetch<PersonaMetricsResponse>(
 )
 
 const metrics = computed(() => data.value?.metrics)
+
+// Period views count profiles linked to enquiries received in the window;
+// without dates the card is the lifetime pool. Say which, every time.
+const periodScoped = computed(() => Boolean(props.startDate && props.endDate))
+const scopeDateFormat = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+function scopeDate(iso: string): string {
+  return scopeDateFormat.format(new Date(`${iso.slice(0, 10)}T00:00:00Z`))
+}
+const scopeLabel = computed(() => periodScoped.value
+  ? `This period: profiles linked to enquiries received ${scopeDate(props.startDate!)} – ${scopeDate(props.endDate!)}`
+  : 'Lifetime pool: every profile resolved for this dealership to date')
+const audiencesRoute = computed(() => periodScoped.value
+  ? `/portal/analytics/audiences?startDate=${encodeURIComponent(props.startDate!)}&endDate=${encodeURIComponent(props.endDate!)}`
+  : '/portal/analytics/audiences')
+const notEnabled = computed(() => Boolean(props.showWhenUnavailable && data.value && !data.value.enabled))
 const cards = computed(() => {
   const value = metrics.value
   if (!value) return []
   return [
     {
-      label: 'Known personas',
+      label: periodScoped.value ? 'Profiles this period' : 'Profiles (lifetime)',
       value: value.totalPersonas.toLocaleString('en-AU'),
-      detail: 'Deterministically resolved',
+      detail: periodScoped.value ? 'People linked to an enquiry in this period' : 'Deterministically resolved people',
       icon: 'i-lucide-users-round'
     },
     {
@@ -137,7 +154,7 @@ onBeforeUnmount(() => {
 
 <template>
   <UCard
-    v-if="data?.enabled || status === 'pending' || error"
+    v-if="data?.enabled || status === 'pending' || error || notEnabled"
     aria-live="polite"
   >
     <template #header>
@@ -145,9 +162,9 @@ onBeforeUnmount(() => {
         <div>
           <div class="flex items-center gap-2">
             <h2 class="font-semibold text-default">
-              Persona audience signals
+              Customer 360 profiles
             </h2>
-            <UBadge color="warning" variant="subtle">
+            <UBadge v-if="!notEnabled" color="warning" variant="subtle">
               Pilot
             </UBadge>
           </div>
@@ -155,20 +172,34 @@ onBeforeUnmount(() => {
             Privacy-safe aggregates from website, lead, attribution, product and CRM identity evidence.
             <span v-if="campaignId">Filtered to this campaign.</span>
           </p>
+          <p v-if="!notEnabled" class="mt-1 text-xs font-medium text-default">
+            {{ scopeLabel }}
+          </p>
         </div>
         <div class="flex items-center gap-2">
           <span v-if="data?.generatedAt" class="hidden text-xs text-muted sm:inline">
             Updated {{ updatedLabel(data.generatedAt) }}
           </span>
-          <UButton
-            to="/portal/crm?tab=personas"
-            icon="i-lucide-arrow-up-right"
-            size="xs"
-            color="neutral"
-            variant="outline"
-          >
-            View personas
-          </UButton>
+          <template v-if="data?.enabled">
+            <UButton
+              :to="audiencesRoute"
+              icon="i-lucide-arrow-up-right"
+              size="xs"
+              color="neutral"
+              variant="outline"
+            >
+              Personas &amp; audiences
+            </UButton>
+            <UButton
+              to="/portal/crm?tab=personas"
+              icon="i-lucide-arrow-up-right"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+            >
+              View personas
+            </UButton>
+          </template>
         </div>
       </div>
     </template>
@@ -184,6 +215,10 @@ onBeforeUnmount(() => {
       title="Persona signals are temporarily unavailable"
       description="The rest of this dashboard is unaffected."
     />
+
+    <p v-else-if="notEnabled" class="text-sm text-muted">
+      Customer 360 is not switched on for this dealership, so no profile counts are shown. This is not the same as zero activity.
+    </p>
 
     <div v-else-if="metrics" class="space-y-5">
       <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">

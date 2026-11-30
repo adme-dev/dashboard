@@ -1662,6 +1662,6 @@ function requestStatusColor(status: string) {
       </div>
     </div>
 
-    <PortalPersonaInsights />
+    <PortalPersonaInsights show-when-unavailable />
   </div>
 </template>

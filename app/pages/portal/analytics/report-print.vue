@@ -12,6 +12,7 @@ import type {
   MetaReportPayload,
   TikTokReportPayload
 } from '~/components/portal/ClientReportPrintPack.vue'
+import type { FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
 import { loadClientReportPrintSources } from '~/utils/clientReportPrintLoader'
 import {
   buildClientReportBackUrl,
@@ -117,6 +118,7 @@ async function loadPrintPack() {
     const ga4All = unwrap<Ga4SummaryPayload>(sources.ga4All, 'ga4All', 'GA4 report unavailable')
     const gbp = unwrap<GbpReportPayload>(sources.gbp, 'gbp', 'Google Business Profile report unavailable')
     const tiktok = unwrap<TikTokReportPayload>(sources.tiktok, 'tiktok', 'TikTok report unavailable')
+    const firstPartyActivity = unwrap<FirstPartyActivityReport>(sources.firstPartyActivity, 'firstPartyActivity', 'Website activity and attribution unavailable')
     // Live Search detail is ad groups & keywords — deliberately NOT searchTerms (CSV-only).
     const googleSearchAdGroups = unwrap<GoogleDetailResponse>(sources.googleSearchAdGroups, 'googleSearchAdGroups', 'Live Search ad groups unavailable')
     const googleSearchKeywords = unwrap<GoogleDetailResponse>(sources.googleSearchKeywords, 'googleSearchKeywords', 'Live Search keywords unavailable')
@@ -142,6 +144,7 @@ async function loadPrintPack() {
       ga4Events,
       gbp,
       tiktok,
+      firstPartyActivity,
       sectionErrors
     }
     status.value = 'success'
