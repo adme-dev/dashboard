@@ -14,11 +14,14 @@ const PLATFORM_SLUG_ALIASES: Record<string, string> = {
   meta_ads: 'meta',
   facebook: 'meta',
   instagram: 'meta',
-  fb: 'meta'
+  fb: 'meta',
+  microsoft: 'microsoft_ads',
+  bing: 'microsoft_ads',
+  x: 'twitter'
 }
 
-/** Other platform keys the generic `[platform]` page can report on. */
-const GENERIC_PLATFORM_SLUGS = new Set(['linkedin', 'pinterest', 'snapchat', 'twitter', 'microsoft_ads'])
+/** Other platform keys the generic `[platform]` page can report on (mirrors ALL_PLATFORM_KEYS in useAnalytics). */
+const GENERIC_PLATFORM_SLUGS = new Set(['linkedin', 'pinterest', 'snapchat', 'twitter', 'microsoft_ads', 'tiktok'])
 
 export interface PortalAnalyticsDates {
   startDate: string

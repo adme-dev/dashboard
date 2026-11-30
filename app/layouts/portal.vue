@@ -316,7 +316,7 @@ async function handleLogout() {
 
     <div class="flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-x-hidden overflow-y-auto print:overflow-visible portal-print-content">
       <!-- Below lg the sidebar becomes a drawer; this bar is the only way to open it. -->
-      <div class="portal-mobile-bar sticky top-0 z-30 flex items-center gap-2 border-b border-default bg-default/95 px-4 py-2 backdrop-blur lg:hidden print:hidden">
+      <div v-if="!route.meta.portalOwnNavbar" class="portal-mobile-bar sticky top-0 z-30 flex items-center gap-2 border-b border-default bg-default/95 px-4 py-2 backdrop-blur lg:hidden print:hidden">
         <UButton
           icon="i-lucide-menu"
           color="neutral"

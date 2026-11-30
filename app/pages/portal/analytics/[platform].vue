@@ -16,7 +16,7 @@ if (!canonicalSlug) {
   throw createError({ statusCode: 404, statusMessage: 'Analytics page not found', fatal: true })
 }
 if (canonicalSlug !== rawPlatformSlug) {
-  await navigateTo({ path: `/portal/analytics/${canonicalSlug}`, query: route.query, hash: route.hash }, { replace: true, redirectCode: 301 })
+  await navigateTo({ path: `/portal/analytics/${canonicalSlug}`, query: route.query, hash: route.hash }, { replace: true, redirectCode: 302 })
 }
 const { user } = usePortalAuth()
 const colorMode = useColorMode()

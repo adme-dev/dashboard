@@ -28,6 +28,8 @@ describe('portal analytics navigation helpers', () => {
     expect(canonicalPortalPlatformSlug('google_ads')).toBe('google')
     expect(canonicalPortalPlatformSlug('facebook')).toBe('meta')
     expect(canonicalPortalPlatformSlug('linkedin')).toBe('linkedin')
+    expect(canonicalPortalPlatformSlug('microsoft')).toBe('microsoft_ads')
+    expect(canonicalPortalPlatformSlug('x')).toBe('twitter')
     expect(canonicalPortalPlatformSlug('personas')).toBeNull()
     expect(canonicalPortalPlatformSlug('')).toBeNull()
     expect(canonicalPortalAnalyticsPath('/portal/analytics/google_ads')).toBe('/portal/analytics/google')
@@ -57,6 +59,9 @@ describe('portal layout and platform page wiring', () => {
     expect(portalLayout).toContain('aria-label="Open navigation menu"')
     expect(portalLayout).toMatch(/lg:hidden[\s\S]*@click="open = true"/)
     expect(portalLayout).toContain('v-model:open="open"')
+    // Pages with their own UDashboardNavbar toggle opt out to avoid two menu buttons.
+    expect(portalLayout).toContain('v-if="!route.meta.portalOwnNavbar"')
+    expect(readFileSync('app/pages/portal/measurement.vue', 'utf8')).toContain('portalOwnNavbar: true')
   })
 
   it('does not suspend the layout (and every page) on the Search Authority availability check', () => {
