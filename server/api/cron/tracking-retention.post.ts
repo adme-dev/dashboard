@@ -1,9 +1,19 @@
 /** Purge tracking_events older than each site's retention_days. Cron-gated.
  *  Wire in CF dashboard: POST with header x-cron-secret: $CRON_SECRET, daily.
  *  (/api/cron/ is already exempt from auth middleware; this verifies the secret
- *  inline so the route stays unauthenticated but protected.) */
-import { db, execute } from '~~/server/utils/db'
+ *  inline so the route stays unauthenticated but protected.)
+ *
+ *  Also reconciles included pixel 360 measurement: clients whose installed
+ *  pixel shows verified traffic and who have no existing persona decision are
+ *  enrolled once, with an append-only receipt. Runs before the 03:55
+ *  persona-tier-recompute cron. Failures never block retention. */
+import { db, execute, transaction } from '~~/server/utils/db'
 import { reconcileConfirmedBrowserLeadEvents } from '~~/server/utils/leads/browserConfirmation'
+import {
+  reconcileIncludedMeasurementEnrollment,
+  type SqlClient,
+  type Transaction
+} from '~~/server/utils/measurement/autoEnrollment'
 
 export default defineEventHandler(async (event) => {
   const secret = getHeader(event, 'x-cron-secret')
@@ -22,5 +32,31 @@ export default defineEventHandler(async (event) => {
          OR (matched_at IS NOT NULL AND matched_at < NOW() - INTERVAL '30 days')`
   )
   const repairedConfirmations = await reconcileConfirmedBrowserLeadEvents(db)
-  return { ok: true, deleted, deletedIntents, repairedConfirmations }
+
+  let measurementEnrollment: Record<string, unknown>
+  try {
+    const summary = await reconcileIncludedMeasurementEnrollment({
+      db: db as SqlClient,
+      transaction: transaction as unknown as Transaction
+    })
+    measurementEnrollment = {
+      batchId: summary.batchId,
+      candidates: summary.candidates,
+      enabled: summary.enabled,
+      alreadyEnabled: summary.alreadyEnabled,
+      skipped: summary.skipped,
+      failed: summary.failed,
+      enabledClientIds: summary.results.filter(result => result.outcome === 'enabled').map(result => result.clientId),
+      failures: summary.failures
+    }
+    if (summary.enabled || summary.failed) {
+      console.info('[measurement-auto-enrollment]', JSON.stringify(measurementEnrollment))
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('[measurement-auto-enrollment] reconcile failed:', message)
+    measurementEnrollment = { error: message }
+  }
+
+  return { ok: true, deleted, deletedIntents, repairedConfirmations, measurementEnrollment }
 })
