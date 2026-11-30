@@ -90,7 +90,7 @@ async function environment(ctx: ToolContext) {
     runtimeEnv: env,
     queryOne: queryOneFresh
   })
-  if (!client) stop('Dealer feed provider is not configured.', 'not_ready')
+  if (!client) stop('Ask the agency feed administrator to configure the Social Dashboard connection.', 'not_ready')
   return client
 }
 async function load(ctx: ToolContext, clientId: string) {
@@ -98,7 +98,7 @@ async function load(ctx: ToolContext, clientId: string) {
     queryOne: queryOneFresh
   })
   if (!link || !link.sellerRefs.length || !link.externalOrgId)
-    stop('An active dealer mapping with seller scope is required.', 'not_ready')
+    stop('Ask the agency feed administrator to link this active client to its approved Social Dashboard source and seller scope. For a shared group source, specify the exact rooftop.', 'not_ready')
   const provider = getFeedProvider(link.providerId, {
     socialDashboardClient: await environment(ctx)
   })
@@ -162,6 +162,7 @@ function previewView(preview: FeedPreviewResult) {
     },
     previewLimit: 100,
     previewTruncated: preview.total > preview.items.length,
+    showingFallbackCandidates: preview.validation?.showingFallbackCandidates === true,
     items: preview.items.map(i => ({
       id: safeText(i.id),
       make: safeText(i.make),
@@ -719,7 +720,7 @@ async function readFeed(name: string, input: FeedOperationInput, ctx: ToolContex
       { limit: 100, offset: 0 }
     )
     const { items: _items, ...health } = previewView(preview)
-    feeds.push({ ...feedView(detail), ...health })
+    feeds.push({ ...feedView(detail), canUseAsSetupSource: loaded.link.defaultFeedIds.includes(detail.id), ...health })
   }
   return ok({
     clientId: input.clientId,
@@ -727,6 +728,11 @@ async function readFeed(name: string, input: FeedOperationInput, ctx: ToolContex
     providerReadAt: new Date().toISOString(),
     complete: list.length <= 50,
     dataStatus: feeds.length ? 'available' : 'no_scoped_feeds',
+    ...(feeds.length ? {} : {
+      nextStep: list.length > 50
+        ? 'Ask the agency feed administrator to inspect the full organisation for an existing client-bound feed before proposing setup.'
+        : 'Ask the agency feed administrator to check the approved source, rooftop scope and default feed binding. If native seller inventory is confirmed and no feed exists, use marketing_propose_inventory_feed_setup for a reviewed preview.'
+    }),
     providerDeliveryVerified: false,
     unavailableOperations: [
       'supplier connection/credential changes require verified seller/org ownership',

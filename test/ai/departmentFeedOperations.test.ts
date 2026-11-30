@@ -444,6 +444,17 @@ describe('department inventory boundary', () => {
     expect((await setup()).ok).toBe(false)
     expect(state.rows).toHaveLength(0)
   })
+  it('identifies bound setup sources and gives scoped setup guidance without creating feeds', async () => {
+    const health = () => run('marketing_get_inventory_feed_health', { clientId })
+    expect(await health()).toMatchObject({ ok: true, data: { feeds: [{ feedId: 'feed-1', canUseAsSetupSource: true }] } })
+    state.link.defaultFeedIds = []
+    expect(await health()).toMatchObject({ ok: true, data: { feeds: [{ canUseAsSetupSource: false }] } })
+    state.detail.filters.sellerIds = ['another-seller']
+    expect(await health()).toMatchObject({ ok: true, data: { feeds: [], nextStep: expect.stringContaining('rooftop') } })
+    state.link = null
+    expect(await health()).toMatchObject({ ok: false, code: 'not_ready', error: expect.stringContaining('agency feed administrator') })
+    expect(state.creates).toBe(0)
+  })
   it('bounds preview and removes vehicle URLs and provider payloads', async () => {
     const out = await run('marketing_preview_inventory_feed', {
       clientId,
