@@ -89,8 +89,8 @@ export function deriveLeadHealthIssues(
         : 'No lead source is connected to XeroFlow yet, so enquiries cannot be counted.',
       severity: 'warning'
     })
-    return issues
   }
+  const sourceMissing = Boolean(leadSource && !leadSource.connected)
   const usesInternalCrm = mode === 'lightweight_crm' || mode === 'full_crm'
   const failedConnectors = (snapshot.connectors ?? []).filter(connector => (
     connector.authority === 'canonical' && ['error', 'stale'].includes(connector.status)
@@ -102,7 +102,8 @@ export function deriveLeadHealthIssues(
       severity: connector.status === 'error' ? 'critical' : 'warning'
     })
   }
-  if (snapshot.formSubmits > 0 && snapshot.confirmedLeads === 0) {
+  // With no source connected, the not-connected issue above already explains missing leads.
+  if (!sourceMissing && snapshot.formSubmits > 0 && snapshot.confirmedLeads === 0) {
     issues.push({
       code: 'submits_without_confirmed_leads',
       message: 'Website submissions are being recorded, but no confirmed provider leads were received.',

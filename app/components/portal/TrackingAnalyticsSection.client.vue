@@ -221,7 +221,7 @@ watch([() => props.startDate, () => props.endDate], () => {
           <p class="text-xs text-muted">Attribution coverage</p>
           <p class="text-lg font-semibold tabular-nums mt-1">{{ leadSourceMissing ? '—' : `${leadHealth.attributionCoverage}%` }}</p>
           <p class="text-[11px] text-dimmed mt-1">
-            First {{ leadHealth.firstTouchCoverage }}% · Last {{ leadHealth.lastTouchCoverage }}%
+            {{ leadSourceMissing ? 'No lead source connected' : `First ${leadHealth.firstTouchCoverage}% · Last ${leadHealth.lastTouchCoverage}%` }}
           </p>
         </div>
         <div class="rounded-lg bg-elevated/50 p-3">

@@ -35,10 +35,19 @@ export function leadSourceLastReceiptSql(param: string): string {
      )::text`
 }
 
+/**
+ * Never fails the caller: if the lookup errors, the source is reported as
+ * connected (unknown) so counts render as before instead of breaking the report.
+ */
 export async function getLeadSourceStatus(clientId: string): Promise<LeadSourceStatus> {
-  const row = await queryOne<{ last_receipt_at: string | null }>(
-    `SELECT ${leadSourceLastReceiptSql('$1')} AS last_receipt_at`,
-    [clientId]
-  )
-  return leadSourceStatusFromReceipt(row?.last_receipt_at)
+  try {
+    const row = await queryOne<{ last_receipt_at: string | null }>(
+      `SELECT ${leadSourceLastReceiptSql('$1')} AS last_receipt_at`,
+      [clientId]
+    )
+    return leadSourceStatusFromReceipt(row?.last_receipt_at)
+  } catch (error) {
+    console.warn('[lead-source-status] lookup failed', error)
+    return { connected: true, lastReceiptAt: null, reason: null }
+  }
 }

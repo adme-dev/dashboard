@@ -583,7 +583,7 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     }
     expect(res.incomplete).toBe(false)
     expect(peak).toBeGreaterThan(1)
-    expect(peak).toBeLessThanOrEqual(5)
+    expect(peak).toBeLessThanOrEqual(3)
     const campaignCol = res.columns.indexOf('Campaign')
     expect(res.rows.map(r => r[campaignCol])).toEqual(ids.map(id => 'C' + id))
   })

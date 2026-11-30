@@ -24,6 +24,9 @@ import {
   type MetaUnavailableField
 } from '~~/server/utils/metaClientReport'
 
+const FULL_MONTH_SQL = `($1::date <= (ms.period || '-01')::date
+  AND $2::date >= ((ms.period || '-01')::date + interval '1 month - 1 day')::date)`
+
 const filters = z.object({
   startDate: z.iso.date(),
   endDate: z.iso.date(),
@@ -183,9 +186,11 @@ export default defineEventHandler(async (event) => {
         bool_or(ms.campaign_id IS NULL) AS missing_ids,
         array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
         -- Stored delivery inside the requested dates. Daily rows are exact; a
-        -- month without daily rows falls back to its monthly totals.
-        COALESCE(SUM(CASE WHEN d.has_daily THEN d.spend ELSE ms.actual_spend END), 0) AS stored_spend,
-        COALESCE(SUM(CASE WHEN d.has_daily THEN d.impressions ELSE ms.impressions END), 0) AS stored_impressions
+        -- month without daily rows counts its monthly totals only when the
+        -- request covers that whole month (otherwise delivery is unknown → 0,
+        -- so a genuine zero in a partial window is never relabelled a gap).
+        COALESCE(SUM(CASE WHEN d.has_daily THEN d.spend WHEN ${FULL_MONTH_SQL} THEN ms.actual_spend ELSE 0 END), 0) AS stored_spend,
+        COALESCE(SUM(CASE WHEN d.has_daily THEN d.impressions WHEN ${FULL_MONTH_SQL} THEN ms.impressions ELSE 0 END), 0) AS stored_impressions
       FROM media_spend ms
       LEFT JOIN LATERAL (
         SELECT COUNT(*) > 0 AS has_daily,

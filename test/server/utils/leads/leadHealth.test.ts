@@ -40,6 +40,13 @@ describe('lead integration health', () => {
       { connected: false }
     )
     expect(issues.map(issue => issue.code)).toEqual(['lead_source_not_connected'])
+    // Connector failures stay visible (and critical) even before the first receipt.
+    const withConnector = deriveLeadHealthIssues(
+      snapshot({ connectors: [{ id: 'c1', provider: 'meta', type: 'lead_ads', status: 'error', authority: 'canonical', lastReceiptAt: null, lastAttemptAt: null, lastErrorClass: 'auth_expired' }] }),
+      'full_crm',
+      { connected: false }
+    )
+    expect(withConnector.map(issue => issue.code).sort()).toEqual(['connector_c1_error', 'lead_source_not_connected'])
     expect(issues[0]!.message).toMatch(/4 website form event\(s\).*no lead source is connected/)
   })
 

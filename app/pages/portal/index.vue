@@ -864,10 +864,10 @@ function requestStatusColor(status: string) {
             <span class="text-muted">Leads 30d</span>
             <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.leadSourceConnected === false ? 'Not connected' : dashboard.enterprise.campaigns.leadsLast30 }}</span>
             <span class="text-muted">Contacted</span>
-            <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.contactedLeadsLast30 }}</span>
+            <span class="text-right font-medium">{{ dashboard.enterprise.campaigns.leadSourceConnected === false ? '—' : dashboard.enterprise.campaigns.contactedLeadsLast30 }}</span>
             <span class="text-muted">Uncontacted</span>
             <span class="text-right font-medium" :class="dashboard.enterprise.campaigns.uncontactedLeadsLast30 > 0 ? 'text-error' : ''">
-              {{ dashboard.enterprise.campaigns.uncontactedLeadsLast30 }}
+              {{ dashboard.enterprise.campaigns.leadSourceConnected === false ? '—' : dashboard.enterprise.campaigns.uncontactedLeadsLast30 }}
             </span>
             <span class="text-muted">Avg response</span>
             <span class="text-right font-medium">{{ formatLeadResponse(dashboard.enterprise.campaigns.avgResponseMinutesLast30) }}</span>

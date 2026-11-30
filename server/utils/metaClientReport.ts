@@ -5,7 +5,7 @@ export const META_GRAPH_BASE = 'https://graph.facebook.com/v25.0'
 export const META_DETAIL_MAX_PAGES = 10
 export const META_DETAIL_MAX_ROWS = 5000
 export const META_CAMPAIGN_FALLBACK_MAX_IDS = 25
-export const META_CAMPAIGN_FALLBACK_CONCURRENCY = 5
+export const META_CAMPAIGN_FALLBACK_CONCURRENCY = 3
 export const META_FILTER_CHUNK_SIZE = 50
 // Meta enforces a 13-month (~394 day) history window when requesting reach with breakdowns.
 export const META_BREAKDOWN_REACH_MAX_DAYS = 394
@@ -562,10 +562,17 @@ export async function fetchMetaReportInsights(params: {
     }
     const perCampaign: MetaRawInsightRow[][] = new Array(targetIds.length)
     let cursor = 0
+    let failed = false
     const workers = Array.from({ length: Math.min(META_CAMPAIGN_FALLBACK_CONCURRENCY, targetIds.length) }, async () => {
-      while (cursor < targetIds.length) {
+      // Stop issuing Graph reads once any read has failed; the request fails anyway.
+      while (!failed && cursor < targetIds.length) {
         const index = cursor++
-        perCampaign[index] = await fetchCampaignNode(targetIds[index]!)
+        try {
+          perCampaign[index] = await fetchCampaignNode(targetIds[index]!)
+        } catch (err) {
+          failed = true
+          throw err
+        }
       }
     })
     await Promise.all(workers)

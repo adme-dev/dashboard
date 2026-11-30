@@ -17,13 +17,19 @@ export default defineEventHandler(async (event) => {
     getLeadHealthSnapshot(clientUser.clientId, fromDate, toDate),
     getLeadSourceStatus(clientUser.clientId)
   ])
-  const issueDetails = deriveLeadHealthIssues(snapshot, clientUser.leadCaptureMode, leadSource)
+  // Analytics-only dealers are not expected to deliver leads into XeroFlow.
+  const expectsLeads = clientUser.leadCaptureMode !== 'analytics_only'
+  const issueDetails = deriveLeadHealthIssues(
+    snapshot,
+    clientUser.leadCaptureMode,
+    expectsLeads ? leadSource : undefined
+  )
   const confirmedLeads = snapshot.confirmedLeads
 
   return {
     mode: clientUser.leadCaptureMode,
     leadSource,
-    status: !leadSource.connected
+    status: expectsLeads && !leadSource.connected
       ? 'not_connected'
       : snapshot.formSubmits === 0 && confirmedLeads === 0
       ? 'inactive'
