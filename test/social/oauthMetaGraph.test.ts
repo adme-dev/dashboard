@@ -29,30 +29,77 @@ describe('listManagedPages', () => {
 })
 
 describe('subscribePageWebhook', () => {
-  it('POSTs subscribed_apps with feed and returns ok on success', async () => {
-    const f = fakeFetch({ success: true })
-    const r = await subscribePageWebhook('P1', 'PT1', f as any)
+  // Fake Graph: GET /app, GET/POST /{page}/subscribed_apps. `deny` lists fields whose POST fails.
+  function graph(opts: { existing?: string[] | null, appId?: string, deny?: string[], lookupFails?: boolean, postFails?: boolean } = {}) {
+    const posts: string[][] = []
+    const f = vi.fn(async (url: string, init?: any) => {
+      const u = new URL(url)
+      const reply = (ok: boolean, body: any, status = ok ? 200 : 400) => ({ ok, status, json: async () => body, text: async () => JSON.stringify(body) })
+      if (u.pathname.endsWith('/app')) return reply(true, { id: opts.appId ?? 'APP1' })
+      if (init?.method === 'POST') {
+        const fields = (u.searchParams.get('subscribed_fields') || '').split(',')
+        posts.push(fields)
+        if (opts.postFails) return reply(false, { error: { message: 'no perm' } }, 403)
+        const denied = (opts.deny ?? []).filter(x => fields.includes(x))
+        return denied.length ? reply(false, { error: { message: `${denied.join(',')} requires leads_retrieval` } }, 403) : reply(true, { success: true })
+      }
+      if (opts.lookupFails) return reply(false, { error: { message: 'lookup failed' } }, 500)
+      return reply(true, { data: opts.existing === null ? [] : [
+        { id: 'OTHER', name: 'Other app', subscribed_fields: ['messages'] },
+        { id: 'APP1', name: 'Dealership Analytics Tool', subscribed_fields: opts.existing ?? ['feed'] }
+      ] })
+    })
+    return { f, posts }
+  }
+
+  it('adds leadgen on reconnect while preserving every field this app already holds', async () => {
+    const g = graph({ existing: ['feed', 'mention'] })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
+    expect(r).toMatchObject({ ok: true, fields: ['feed', 'mention', 'leadgen'], missingFields: [] })
+    expect(g.posts).toEqual([['feed', 'mention', 'leadgen']])
+    // Another app's fields are never mixed in.
+    expect(g.posts[0]).not.toContain('messages')
+  })
+
+  it('keeps a previously working leadgen subscription when re-subscribing', async () => {
+    const g = graph({ existing: ['feed', 'leadgen'] })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
     expect(r.ok).toBe(true)
-    const url = (f as any).mock.calls[0][0] as string
-    expect(url).toContain('/P1/subscribed_apps')
-    expect(decodeURIComponent(url)).toContain('feed')
+    expect(g.posts).toEqual([['feed', 'leadgen']])
   })
-  it('keeps leadgen subscribed so instant-form leads keep arriving after a reconnect', async () => {
-    const f = fakeFetch({ success: true })
-    await subscribePageWebhook('P1', 'PT1', f as any, 'feed')
-    const url = decodeURIComponent((f as any).mock.calls[0][0] as string)
-    expect(url).toContain('subscribed_fields=feed,leadgen')
+
+  it('never drops an existing leadgen when Meta rejects the subscription', async () => {
+    const g = graph({ existing: ['feed', 'leadgen'], deny: ['leadgen'] })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
+    expect(r.ok).toBe(false)
+    expect(g.posts.every(set => set.includes('leadgen'))).toBe(true)
   })
-  it('falls back to the engagement fields when the Page token cannot subscribe leadgen', async () => {
-    const f = vi.fn()
-      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: { message: 'leads_retrieval required' } }), text: async () => '{"error":{"message":"leads_retrieval required"}}' })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }), text: async () => '{"success":true}' })
-    const r = await subscribePageWebhook('P1', 'PT1', f as any, 'feed')
+
+  it('reports a partial grant when the Page token cannot add leadgen, keeping existing fields', async () => {
+    const g = graph({ existing: ['feed', 'mention'], deny: ['leadgen'] })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
+    expect(r).toMatchObject({ ok: true, partial: true, fields: ['feed', 'mention'], missingFields: ['leadgen'] })
+    expect(r.error).toMatch(/without leadgen.*leads_retrieval/)
+    expect(g.posts).toEqual([['feed', 'mention', 'leadgen'], ['feed', 'mention']])
+  })
+
+  it('resolves the app from the Page token when META_APP_ID is not set', async () => {
+    const g = graph({ existing: ['feed', 'mention'], appId: 'APP1' })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', '')
+    expect(r.fields).toEqual(['feed', 'mention', 'leadgen'])
+    expect(g.f.mock.calls[0]![0]).toContain('/app?')
+  })
+
+  it('still subscribes feed + leadgen when the current subscription cannot be read', async () => {
+    const g = graph({ lookupFails: true })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
     expect(r.ok).toBe(true)
-    expect(decodeURIComponent(f.mock.calls[1][0] as string)).toContain('subscribed_fields=feed&')
+    expect(g.posts).toEqual([['feed', 'leadgen']])
   })
+
   it('returns ok:false + error on a Graph failure (does not throw — caller records last_error)', async () => {
-    const r = await subscribePageWebhook('P1', 'PT1', fakeFetch({ error: { message: 'no perm' } }, false, 403) as any)
+    const g = graph({ postFails: true })
+    const r = await subscribePageWebhook('P1', 'PT1', g.f as any, 'feed', 'APP1')
     expect(r.ok).toBe(false)
     expect(r.error).toMatch(/no perm/)
   })

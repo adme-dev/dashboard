@@ -93,9 +93,13 @@ async function finalizePage(clientId: string, userId: string, page: ManagedPage,
   const sub = await subscribePageWebhook(page.id, page.accessToken)
   for (const row of rows) {
     row.metadata.webhook_subscribed = sub.ok
+    // Record exactly which webhook fields Meta granted (e.g. leadgen missing).
+    if (sub.fields) row.metadata.webhook_fields = sub.fields
+    row.metadata.webhook_missing_fields = sub.missingFields ?? []
     const res = await upsertSocialAccount({ queryOne, execute }, clientId, row, userId)
     if (res.status === 'conflict') return 'conflict'
     if (!sub.ok) await markWebhookSubscribed({ queryOne, execute }, res.id, false, `webhook subscribe failed: ${sub.error}`)
+    else if (sub.partial) await markWebhookSubscribed({ queryOne, execute }, res.id, true, `webhook subscribed partially: ${sub.error}`)
   }
   return 'ok'
 }
