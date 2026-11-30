@@ -1,10 +1,23 @@
 <script setup lang="ts">
+import { canonicalPortalPlatformSlug } from '~/utils/portalAnalyticsNav'
+
 definePageMeta({ layout: 'portal', middleware: 'portal-auth' })
 
 const { fmtCurrency, fmtCompact, fmtPercent, getPlatformLabel, getPlatformIcon } = useAnalytics()
 
 const route = useRoute()
 const router = useRouter()
+
+// One canonical URL per platform page, and a real 404 for unknown slugs
+// (e.g. /portal/analytics/personas must not render a fake platform page).
+const rawPlatformSlug = String(route.params.platform ?? '')
+const canonicalSlug = canonicalPortalPlatformSlug(rawPlatformSlug)
+if (!canonicalSlug) {
+  throw createError({ statusCode: 404, statusMessage: 'Analytics page not found', fatal: true })
+}
+if (canonicalSlug !== rawPlatformSlug) {
+  await navigateTo({ path: `/portal/analytics/${canonicalSlug}`, query: route.query, hash: route.hash }, { replace: true, redirectCode: 301 })
+}
 const { user } = usePortalAuth()
 const colorMode = useColorMode()
 

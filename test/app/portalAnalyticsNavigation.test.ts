@@ -7,11 +7,11 @@ const platformPage = readFileSync('app/pages/portal/analytics/[platform].vue', '
 
 describe('portal analytics navigation', () => {
   it('exposes all supported analytics destinations', () => {
-    expect(portalLayout).toContain("to: '/portal/analytics/google'")
-    expect(portalLayout).toContain("to: '/portal/analytics/meta'")
-    expect(portalLayout).toContain("to: '/portal/analytics/linkedin'")
-    expect(portalLayout).toContain("to: '/portal/analytics/tiktok'")
-    expect(portalLayout).toContain("to: '/portal/analytics/website'")
+    expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/google')")
+    expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/meta')")
+    expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/linkedin')")
+    expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/tiktok')")
+    expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/website')")
   })
 
   it('opens the analytics submenu when an analytics route is active', () => {
