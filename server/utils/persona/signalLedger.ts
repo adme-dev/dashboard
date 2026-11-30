@@ -185,6 +185,19 @@ async function resolveProductId(
   return (result.rows?.[0] as { product_id?: string } | undefined)?.product_id ?? null
 }
 
+/**
+ * Purpose gate for the Persona 360 signal ledger. A visitor whose tracking
+ * consent is denied (an explicit choice, or the EU/UK default deny) gets no
+ * behavioural signal; the consent snapshot itself is still recorded as
+ * evidence. Marketing use is gated separately at activation time.
+ */
+export function personaSignalPermitted(consent: unknown): boolean {
+  const source = consent && typeof consent === 'object' && !Array.isArray(consent)
+    ? consent as Record<string, unknown>
+    : {}
+  return consentValue(source.tracking) !== 'denied'
+}
+
 function consentSnapshot(value: unknown) {
   const source = value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -267,7 +280,7 @@ export async function appendTrackingSignals(
         : await profileForHashes(db, clientId, hashes)
     if (personaEnabled && cachedProfile === undefined) profileCache.set(profileCacheKey, profileId)
     const consent = consentSnapshot(row.consent)
-    if (personaEnabled) {
+    if (personaEnabled && personaSignalPermitted(row.consent)) {
       const productId = await resolveProductId(db, clientId, row)
       const result = await db.query(
         `INSERT INTO crm_customer_signals (
