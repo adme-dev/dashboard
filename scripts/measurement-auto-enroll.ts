@@ -30,9 +30,9 @@
 import pg from 'pg'
 import {
   INCLUDED_MEASUREMENT_FEATURE,
-  INCLUDED_MEASUREMENT_SOURCE,
   findInstalledPixelClients,
   reconcileIncludedMeasurementEnrollment,
+  rollbackEnrollmentBatch,
   type SqlClient,
   type Transaction
 } from '../server/utils/measurement/autoEnrollment'
@@ -79,35 +79,7 @@ async function main() {
     if (has('rollback')) {
       if (process.env.MEASUREMENT_AUTO_ENROLL_CONFIRM !== 'rollback') throw new Error('Set MEASUREMENT_AUTO_ENROLL_CONFIRM=rollback')
       if (!batchId) throw new Error('--batch is required')
-      const rolled = await transaction(async (tx) => {
-        const result = await tx.query(
-          `WITH targets AS (
-             SELECT receipt.client_id, receipt.site_id
-               FROM measurement_auto_enrollment_receipts receipt
-              WHERE receipt.batch_id = $1 AND receipt.outcome = 'enabled'
-           ), suspended AS (
-             UPDATE client_feature_entitlements entitlement
-                SET status = 'suspended', updated_at = NOW()
-               FROM targets
-              WHERE entitlement.client_id = targets.client_id
-                AND entitlement.feature_key = $2
-                AND entitlement.source = $3
-                AND entitlement.status = 'active'
-              RETURNING entitlement.client_id
-           )
-           INSERT INTO measurement_auto_enrollment_receipts (
-             client_id, site_id, batch_id, outcome, entitlement_before, entitlement_after, evidence, actor
-           )
-           SELECT targets.client_id, targets.site_id, $1, 'rolled_back',
-                  jsonb_build_object('status', 'active', 'source', $3::text),
-                  jsonb_build_object('status', 'suspended', 'source', $3::text),
-                  '{}'::jsonb, 'operator:rollback-script'
-             FROM targets JOIN suspended USING (client_id)
-           RETURNING client_id`,
-          [batchId, INCLUDED_MEASUREMENT_FEATURE, INCLUDED_MEASUREMENT_SOURCE]
-        )
-        return (result.rows ?? []).map(row => (row as { client_id: string }).client_id)
-      })
+      const rolled = await rollbackEnrollmentBatch(transaction, batchId, 'operator:rollback-script')
       console.log(JSON.stringify({ mode: 'rollback', batchId, rolledBack: rolled }, null, 2))
       return
     }

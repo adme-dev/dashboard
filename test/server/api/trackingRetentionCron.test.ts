@@ -21,10 +21,13 @@ const execute = vi.fn()
 const reconcileConfirmedBrowserLeadEvents = vi.fn()
 const reconcileIncludedMeasurementEnrollment = vi.fn()
 const readAutoEnrollmentSettings = vi.fn()
+const queryRowsFresh = vi.fn()
+const cachedQuery = vi.fn()
 
 vi.mock('~~/server/utils/db', () => ({
   execute,
-  db: { query: vi.fn() },
+  db: { query: cachedQuery },
+  queryRowsFresh,
   transaction: vi.fn()
 }))
 vi.mock('~~/server/utils/measurement/autoEnrollment', () => ({
@@ -53,6 +56,7 @@ describe('tracking retention cron', () => {
       alreadyEnabled: 0,
       skipped: 0,
       failed: 0,
+      notEligible: 0,
       results: [{ clientId: 'client-1', outcome: 'enabled' }],
       failures: []
     })
@@ -79,13 +83,15 @@ describe('tracking retention cron', () => {
           alreadyEnabled: 0,
           skipped: 0,
           failed: 0,
+          notEligible: 0,
+          stoppedBy: null,
           enabledClientIds: ['client-1'],
           failures: []
         }
       })
     expect(reconcileConfirmedBrowserLeadEvents).toHaveBeenCalledOnce()
     expect(reconcileIncludedMeasurementEnrollment).toHaveBeenCalledOnce()
-    expect(reconcileIncludedMeasurementEnrollment.mock.calls[0]?.[1]).toEqual({ maxEnrollments: 5 })
+    expect(reconcileIncludedMeasurementEnrollment.mock.calls[0]?.[1]).toEqual({ maxEnrollments: 5, requireArmed: true })
   })
 
   it('does not enrol anyone while the arm switch is off', async () => {
@@ -104,6 +110,20 @@ describe('tracking retention cron', () => {
   it('rejects calls without the cron secret before touching data', async () => {
     await expect(handler({ headers: {} } as never)).rejects.toMatchObject({ statusCode: 401 })
     expect(execute).not.toHaveBeenCalled()
+    expect(reconcileIncludedMeasurementEnrollment).not.toHaveBeenCalled()
+  })
+
+  it('reads the arm switch through the uncached path, never the cached binding', async () => {
+    readAutoEnrollmentSettings.mockImplementationOnce(async (client: { query: (sql: string) => Promise<{ rows: unknown[] }> }) => {
+      const result = await client.query('SELECT auto_enabled FROM measurement_auto_enrollment_settings')
+      return { autoEnabled: (result.rows[0] as { auto_enabled: boolean }).auto_enabled, maxPerRun: 5 }
+    })
+    queryRowsFresh.mockResolvedValueOnce([{ auto_enabled: false }])
+    cachedQuery.mockResolvedValue({ rows: [{ auto_enabled: true }] })
+    await expect(handler({ headers: { 'x-cron-secret': 'test-cron-secret' } } as never))
+      .resolves.toMatchObject({ measurementEnrollment: { armed: false } })
+    expect(queryRowsFresh).toHaveBeenCalledOnce()
+    expect(cachedQuery).not.toHaveBeenCalled()
     expect(reconcileIncludedMeasurementEnrollment).not.toHaveBeenCalled()
   })
 })

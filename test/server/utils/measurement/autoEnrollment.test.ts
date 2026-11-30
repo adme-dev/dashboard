@@ -19,6 +19,7 @@ function fakeStore(seed: {
   profileOptOut?: string[]
   designated?: string[]
   inactive?: string[]
+  ineligible?: string[]
   siteRows?: Array<Record<string, unknown>>
 } = {}) {
   const entitlements = new Map(Object.entries(seed.entitlements ?? {}))
@@ -34,8 +35,22 @@ function fakeStore(seed: {
         locks++
         return { rows: [{}] }
       }
+      if (sql.includes('FOR SHARE')) return { rows: [] }
       if (sql.includes('WITH candidate_sites')) {
-        return { rows: seed.siteRows ?? [] }
+        const scoped = Array.isArray(params[0]) ? params[0] as string[] : null
+        const rows = seed.siteRows ?? (scoped
+          ? scoped.filter(id => !(seed.ineligible ?? []).includes(id)).map(id => ({
+              site_id: 'site-a', client_id: id, verified: false, visitors: 12, events: 120,
+              first_seen: '2026-11-20T00:00:00.000Z', last_seen: '2026-11-30T00:00:00.000Z', origins: ['https://dealer.example']
+            }))
+          : [])
+        return { rows: scoped ? rows.filter(row => scoped.includes(String(row.client_id))) : rows }
+      }
+      if (sql.includes('outcome IN (\'enabled\', \'rolled_back\')')) {
+        return { rows: receipts.filter(r => r.client_id === clientId && ['enabled', 'rolled_back'].includes(String(r.outcome))) }
+      }
+      if (sql.includes('AS used FROM measurement_auto_enrollment_receipts')) {
+        return { rows: [{ used: receipts.filter(r => r.batch_id === params[0] && r.outcome === 'enabled').length }] }
       }
       if (sql.includes('FROM client_feature_entitlements') && sql.includes('FOR UPDATE')) {
         const row = entitlements.get(clientId)
@@ -64,7 +79,7 @@ function fakeStore(seed: {
       if (sql.includes('INSERT INTO measurement_auto_enrollment_receipts')) {
         const outcome = String(params[3])
         if (outcome === 'enabled' && receipts.some(r => r.client_id === clientId && r.outcome === 'enabled')) {
-          return { rows: [] }
+          throw new Error('duplicate key value violates unique constraint "idx_measurement_auto_enrollment_one_enable"')
         }
         receipts.push({ client_id: clientId, site_id: params[1], batch_id: params[2], outcome, evidence: JSON.parse(String(params[6])) })
         return { rows: [] }
@@ -107,7 +122,7 @@ describe('included pixel measurement enrolment', () => {
     expect(store.receipts).toEqual([
       expect.objectContaining({ client_id: 'client-1', outcome: 'enabled', site_id: 'site-a' })
     ])
-    expect(store.locks()).toBe(1)
+    expect(store.locks()).toBe(2) // batch lock, then client lock
   })
 
   it('only grants persona.identity — never CRM, lead-capture, billing or consent writes', async () => {
@@ -201,7 +216,8 @@ describe('included pixel measurement enrolment', () => {
     expect(sql).toContain('site.is_active = TRUE')
     expect(sql).toContain('client.is_active = TRUE')
     expect(sql).toContain('measurement_auto_enrollment_designations')
-    expect(sql).toMatch(/candidate\.verified AND sample\.visitors >= 1/)
+    expect(sql).toMatch(/OR candidate\.verified\s/)
+    expect(sql).not.toMatch(/candidate\.verified AND sample\.visitors/)
     expect(sql).toContain('event.client_id = candidate.client_id')
   })
 
@@ -246,5 +262,55 @@ describe('included pixel measurement enrolment', () => {
       .resolves.toEqual({ autoEnabled: false, maxPerRun: 0 })
     await expect(readAutoEnrollmentSettings({ query: async () => ({ rows: [{ auto_enabled: true, max_per_run: 5 }] }) }))
       .resolves.toEqual({ autoEnabled: true, maxPerRun: 5 })
+  })
+
+  it('lets a currently verified site with no traffic in the window qualify (null timestamps)', async () => {
+    const store = fakeStore({
+      siteRows: [
+        { site_id: 'quiet', client_id: 'group-q', verified: true, visitors: 0, events: 0, first_seen: null, last_seen: null, origins: [] },
+        { site_id: 'busy', client_id: 'group-q', verified: false, visitors: 4, events: 40, first_seen: '2026-11-25T00:00:00Z', last_seen: '2026-11-30T00:00:00Z', origins: ['https://busy.example'] },
+        { site_id: 'solo', client_id: 'quiet-only', verified: true, visitors: 0, events: 0, first_seen: null, last_seen: null, origins: [] }
+      ]
+    })
+    const found = await findInstalledPixelClients(store.db)
+    expect(found.find(item => item.clientId === 'group-q')).toMatchObject({
+      siteIds: ['quiet', 'busy'],
+      verifiedSiteIds: ['quiet'],
+      firstSeenAt: '2026-11-25T00:00:00Z',
+      lastSeenAt: '2026-11-30T00:00:00Z'
+    })
+    const solo = found.find(item => item.clientId === 'quiet-only')
+    expect(solo).toMatchObject({ verifiedSiteIds: ['solo'], firstSeenAt: null, lastSeenAt: null, visitors: 0 })
+    const result = await enrollInstalledClient(store.transaction, solo!, context)
+    expect(result.outcome).toBe('enabled')
+  })
+
+  it('re-evaluates eligibility inside the grant: a site deactivated after discovery is not granted', async () => {
+    const store = fakeStore({ ineligible: ['client-1'] })
+    const result = await enrollInstalledClient(store.transaction, evidence('client-1'), context)
+    expect(result.outcome).toBe('not_eligible')
+    expect(store.entitlements.size).toBe(0)
+    expect(store.receipts).toHaveLength(0)
+    const order = store.statements.map(sql => sql.includes('FOR SHARE') ? 'share' : sql.includes('WITH candidate_sites') ? 'find' : sql.includes('INSERT INTO client_feature_entitlements') ? 'grant' : '')
+      .filter(Boolean)
+    expect(order).toEqual(['share', 'share', 'share', 'find'])
+  })
+
+  it('does not re-enrol a client whose earlier included grant was removed', async () => {
+    const store = fakeStore()
+    await enrollInstalledClient(store.transaction, evidence('client-1'), context)
+    store.entitlements.delete('client-1')
+    const again = await enrollInstalledClient(store.transaction, evidence('client-1'), { ...context, batchId: 'batch-later' })
+    expect(again.outcome).toBe('skipped_opt_out')
+    expect(store.entitlements.has('client-1')).toBe(false)
+    expect(store.receipts.filter(r => r.outcome === 'enabled')).toHaveLength(1)
+  })
+
+  it('enforces a per-batch grant budget across separate invocations', async () => {
+    const store = fakeStore()
+    const first = await enrollInstalledClient(store.transaction, evidence('a'), { ...context, maxForBatch: 1 })
+    const second = await enrollInstalledClient(store.transaction, evidence('b'), { ...context, maxForBatch: 1 })
+    expect([first.outcome, second.outcome]).toEqual(['enabled', 'budget_exhausted'])
+    expect(store.entitlements.has('b')).toBe(false)
   })
 })

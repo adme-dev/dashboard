@@ -171,6 +171,14 @@ jobs:
           SOCIAL_INBOX_SCOPE_PG_URL: postgresql://page_studio_test@127.0.0.1:5432/marketing_department_ci
           MARKETING_MCP_STUDIO_BRIDGE_DATABASE_TEST_URL: postgresql://page_studio_test@127.0.0.1:5432/marketing_department_ci
 
+      - name: Pixel measurement enrolment native PostgreSQL races
+        run: |
+          psql postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pixel_measurement_test'
+          pnpm exec vitest run test/integration/pixelMeasurementEnrollment.database.test.ts
+        timeout-minutes: 3
+        env:
+          PIXEL_MEASUREMENT_TEST_DATABASE_URL: postgresql://page_studio_test@127.0.0.1:5432/pixel_measurement_test
+
       - name: Video render attempt native PostgreSQL fences
         run: |
           psql postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE video_render_hardening_test'

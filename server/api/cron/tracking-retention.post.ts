@@ -9,7 +9,7 @@
  *  measurement_auto_enrollment_settings is armed and at most max_per_run per
  *  tick. Runs before the 03:55
  *  persona-tier-recompute cron. Failures never block retention. */
-import { db, execute, transaction } from '~~/server/utils/db'
+import { db, execute, queryRowsFresh, transaction } from '~~/server/utils/db'
 import { reconcileConfirmedBrowserLeadEvents } from '~~/server/utils/leads/browserConfirmation'
 import {
   readAutoEnrollmentSettings,
@@ -38,14 +38,18 @@ export default defineEventHandler(async (event) => {
 
   let measurementEnrollment: Record<string, unknown>
   try {
-    const settings = await readAutoEnrollmentSettings(db as SqlClient)
+    // Uncached pre-check; every grant re-reads the switch inside its own
+    // transaction, so a disarm committed mid-run applies to the next claim.
+    const settings = await readAutoEnrollmentSettings({
+      query: async (sql, params) => ({ rows: await queryRowsFresh(sql, params as unknown[]) })
+    })
     if (!settings.autoEnabled || settings.maxPerRun <= 0) {
       measurementEnrollment = { armed: false }
     } else {
       const summary = await reconcileIncludedMeasurementEnrollment({
         db: db as SqlClient,
         transaction: transaction as unknown as Transaction
-      }, { maxEnrollments: settings.maxPerRun })
+      }, { maxEnrollments: settings.maxPerRun, requireArmed: true })
       measurementEnrollment = {
         armed: true,
         maxPerRun: settings.maxPerRun,
@@ -55,6 +59,8 @@ export default defineEventHandler(async (event) => {
         alreadyEnabled: summary.alreadyEnabled,
         skipped: summary.skipped,
         failed: summary.failed,
+        notEligible: summary.notEligible,
+        stoppedBy: summary.stoppedBy ?? null,
         enabledClientIds: summary.results.filter(result => result.outcome === 'enabled').map(result => result.clientId),
         failures: summary.failures
       }

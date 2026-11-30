@@ -38,8 +38,9 @@ export interface InstallationEvidence {
   primarySiteId: string
   visitors: number
   sampledEvents: number
-  firstSeenAt: string
-  lastSeenAt: string
+  /** Null when a verified site had no origin-matched traffic in the window. */
+  firstSeenAt: string | null
+  lastSeenAt: string | null
   origins: string[]
   /** Sites qualifying through independent installation verification. */
   verifiedSiteIds: string[]
@@ -53,7 +54,7 @@ export interface FindInstalledOptions {
   includeDecided?: boolean
 }
 
-export type EnrollmentOutcome = 'enabled' | 'already_enabled' | 'skipped_opt_out'
+export type EnrollmentOutcome = 'enabled' | 'already_enabled' | 'skipped_opt_out' | 'not_eligible' | 'budget_exhausted' | 'disarmed'
 
 export interface EnrollmentResult {
   clientId: string
@@ -78,13 +79,28 @@ function clampInt(value: unknown, fallback: number, min: number, max: number) {
   return Math.min(max, Math.max(min, parsed))
 }
 
-function iso(value: unknown): string {
+function iso(value: unknown): string | null {
+  if (value === null || value === undefined) return null
   return value instanceof Date ? value.toISOString() : String(value)
+}
+
+function earlier(a: string | null, b: string | null) {
+  if (!a) return b
+  if (!b) return a
+  return b < a ? b : a
+}
+
+function later(a: string | null, b: string | null) {
+  if (!a) return b
+  if (!b) return a
+  return b > a ? b : a
 }
 
 /**
  * Sites with verified, origin-matched production traffic, deduplicated to one
- * evidence record per client (multi-site groups enrol once).
+ * evidence record per client (multi-site groups enrol once). A current
+ * independent installation verification qualifies a quiet site on its own,
+ * even with no traffic in the window.
  */
 export async function findInstalledPixelClients(
   db: SqlClient,
@@ -124,6 +140,11 @@ export async function findInstalledPixelClients(
                    AND entitlement.feature_key = $5
               )
               AND NOT EXISTS (
+                SELECT 1 FROM measurement_auto_enrollment_receipts receipt
+                 WHERE receipt.client_id = site.client_id
+                   AND receipt.outcome IN ('enabled', 'rolled_back')
+              )
+              AND NOT EXISTS (
                 SELECT 1 FROM client_entitlement_overrides override_row
                  WHERE override_row.client_id = site.client_id
                    AND override_row.feature_key = $5
@@ -151,7 +172,7 @@ export async function findInstalledPixelClients(
                 COUNT(*)::int AS events,
                 MIN(recent.received_at) AS first_seen,
                 MAX(recent.received_at) AS last_seen,
-                ARRAY_AGG(DISTINCT recent.origin) AS origins
+                COALESCE(ARRAY_AGG(DISTINCT recent.origin) FILTER (WHERE recent.origin IS NOT NULL), '{}') AS origins
            FROM (
              SELECT event.anon_id, event.received_at, event.origin
                FROM tracking_events event
@@ -164,7 +185,7 @@ export async function findInstalledPixelClients(
            ) recent
        ) sample
       WHERE sample.visitors >= $3::int
-         OR (candidate.verified AND sample.visitors >= 1)
+         OR candidate.verified
       ORDER BY candidate.client_id, sample.visitors DESC, candidate.site_id`,
     [clientIds, windowDays, minVisitors, includeDecided, INCLUDED_MEASUREMENT_FEATURE]
   )
@@ -193,8 +214,8 @@ export async function findInstalledPixelClients(
     if (raw.verified) existing.verifiedSiteIds.push(siteId)
     existing.sampledEvents += Number(raw.events) || 0
     existing.visitors += Number(raw.visitors) || 0
-    if (iso(raw.first_seen) < existing.firstSeenAt) existing.firstSeenAt = iso(raw.first_seen)
-    if (iso(raw.last_seen) > existing.lastSeenAt) existing.lastSeenAt = iso(raw.last_seen)
+    existing.firstSeenAt = earlier(existing.firstSeenAt, iso(raw.first_seen))
+    existing.lastSeenAt = later(existing.lastSeenAt, iso(raw.last_seen))
     for (const origin of origins) {
       if (!existing.origins.includes(origin)) existing.origins.push(origin)
     }
@@ -217,7 +238,7 @@ async function writeReceipt(
     clientId: string
     siteId: string | null
     batchId: string
-    outcome: EnrollmentOutcome
+    outcome: Exclude<EnrollmentOutcome, 'not_eligible' | 'budget_exhausted' | 'disarmed'>
     before: EntitlementSnapshot | null
     after: EntitlementSnapshot | null
     evidence: Record<string, unknown>
@@ -228,8 +249,7 @@ async function writeReceipt(
     `INSERT INTO measurement_auto_enrollment_receipts (
        client_id, site_id, batch_id, outcome,
        entitlement_before, entitlement_after, evidence, actor
-     ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8)
-     ON CONFLICT DO NOTHING`,
+     ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8)`,
     [
       input.clientId,
       input.siteId,
@@ -245,18 +265,67 @@ async function writeReceipt(
 
 /**
  * Enrol one client inside a single transaction. Re-checks every opt-out under
- * a per-client advisory lock so concurrent runs settle to one decision.
+ * a per-client advisory lock so concurrent runs settle to one decision, and
+ * re-evaluates installation inside the transaction: the client, its tracking
+ * sites and their verifications are share-locked through commit, so a site
+ * deactivated, re-pointed or de-verified after discovery cannot be granted on
+ * stale evidence. When no site still qualifies nothing is written.
  */
 export async function enrollInstalledClient(
   transaction: Transaction,
-  evidence: InstallationEvidence,
-  context: { batchId: string, actor: string }
+  discovered: InstallationEvidence,
+  context: {
+    batchId: string
+    actor: string
+    criteria?: Pick<FindInstalledOptions, 'windowDays' | 'minVisitors'>
+    /** Atomic budget of new grants for this batch id across retries and overlaps. */
+    maxForBatch?: number
+    /**
+     * Cron path: re-read the arm switch and cap inside this transaction
+     * (share-locked through commit). A disarm or cap reduction committed before
+     * this claim applies to it; grants already committed are not undone.
+     */
+    requireArmed?: boolean
+  }
 ): Promise<EnrollmentResult> {
   return transaction(async (db) => {
+    // Lock order is always batch, then client, so concurrent runs cannot deadlock.
+    await db.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('measurement-auto-enroll-batch:' || $1::text, 0))`,
+      [context.batchId]
+    )
     await db.query(
       `SELECT pg_advisory_xact_lock(hashtextextended('measurement-auto-enroll:' || $1::text, 0))`,
-      [evidence.clientId]
+      [discovered.clientId]
     )
+    await db.query(
+      `SELECT client.id FROM agency_clients client WHERE client.id = $1 FOR SHARE`,
+      [discovered.clientId]
+    )
+    await db.query(
+      `SELECT site.id FROM tracking_sites site WHERE site.client_id = $1 FOR SHARE`,
+      [discovered.clientId]
+    )
+    await db.query(
+      `SELECT verification.id FROM tracking_site_installation_verifications verification
+        WHERE verification.client_id = $1 FOR SHARE`,
+      [discovered.clientId]
+    )
+    const current = await findInstalledPixelClients(db, {
+      ...context.criteria,
+      clientIds: [discovered.clientId],
+      includeDecided: true
+    })
+    const evidence = current.find(item => item.clientId === discovered.clientId)
+    if (!evidence) {
+      return {
+        clientId: discovered.clientId,
+        outcome: 'not_eligible',
+        reason: 'no site still qualifies at grant time; nothing written',
+        entitlementBefore: null,
+        entitlementAfter: null
+      }
+    }
 
     const evidenceJson = {
       siteIds: evidence.siteIds,
@@ -297,6 +366,56 @@ export async function enrollInstalledClient(
           : `existing ${before.source} entitlement is ${before.status}; decision preserved`,
         entitlementBefore: before,
         entitlementAfter: before
+      }
+    }
+
+    let budget = context.maxForBatch
+    if (context.requireArmed) {
+      const control = await db.query(
+        `SELECT auto_enabled, max_per_run FROM measurement_auto_enrollment_settings
+          WHERE singleton = TRUE
+          FOR SHARE`
+      )
+      const row = control.rows?.[0] as { auto_enabled?: boolean, max_per_run?: number } | undefined
+      const cap = clampInt(row?.max_per_run, 0, 0, 100)
+      if (row?.auto_enabled !== true || cap <= 0) {
+        return {
+          clientId: evidence.clientId,
+          outcome: 'disarmed',
+          reason: 'automatic enrolment is disarmed at claim time; nothing written',
+          entitlementBefore: null,
+          entitlementAfter: null
+        }
+      }
+      budget = budget === undefined ? cap : Math.min(budget, cap)
+    }
+
+    const prior = await db.query(
+      `SELECT outcome FROM measurement_auto_enrollment_receipts
+        WHERE client_id = $1 AND outcome IN ('enabled', 'rolled_back')
+        LIMIT 1`,
+      [evidence.clientId]
+    )
+    if (prior.rows?.length) {
+      const reason = 'previously enrolled and since removed or rolled back; removal preserved'
+      await writeReceipt(db, { ...base, outcome: 'skipped_opt_out', before: null, after: null, evidence: { ...evidenceJson, reason } })
+      return { clientId: evidence.clientId, outcome: 'skipped_opt_out', reason, entitlementBefore: null, entitlementAfter: null }
+    }
+
+    if (budget !== undefined) {
+      const used = await db.query(
+        `SELECT COUNT(*)::int AS used FROM measurement_auto_enrollment_receipts
+          WHERE batch_id = $1 AND outcome = 'enabled'`,
+        [context.batchId]
+      )
+      if (Number((used.rows?.[0] as { used?: number } | undefined)?.used ?? 0) >= budget) {
+        return {
+          clientId: evidence.clientId,
+          outcome: 'budget_exhausted',
+          reason: `batch ${context.batchId} has used its ${budget} grants; left for a later run`,
+          entitlementBefore: null,
+          entitlementAfter: null
+        }
       }
     }
 
@@ -400,7 +519,9 @@ export interface ReconcileSummary {
   enabled: number
   alreadyEnabled: number
   skipped: number
+  notEligible: number
   failed: number
+  stoppedBy?: 'budget_exhausted' | 'disarmed'
   results: EnrollmentResult[]
   failures: Array<{ clientId: string, error: string }>
 }
@@ -417,6 +538,8 @@ export async function reconcileIncludedMeasurementEnrollment(
     dryRun?: boolean
     /** Enrol at most this many new clients; the rest wait for the next run. */
     maxEnrollments?: number
+    /** Cron path: each grant re-checks the arm switch and cap authoritatively. */
+    requireArmed?: boolean
   } = {}
 ): Promise<ReconcileSummary & { evidence: InstallationEvidence[] }> {
   const batchId = options.batchId || `auto-${new Date().toISOString().slice(0, 10)}`
@@ -428,6 +551,7 @@ export async function reconcileIncludedMeasurementEnrollment(
     enabled: 0,
     alreadyEnabled: 0,
     skipped: 0,
+    notEligible: 0,
     failed: 0,
     results: [],
     failures: [],
@@ -439,11 +563,21 @@ export async function reconcileIncludedMeasurementEnrollment(
   for (const item of evidence) {
     if (summary.enabled >= cap) break
     try {
-      const result = await enrollInstalledClient(deps.transaction, item, { batchId, actor })
+      const result = await enrollInstalledClient(deps.transaction, item, {
+        batchId,
+        actor,
+        criteria: { windowDays: options.windowDays, minVisitors: options.minVisitors },
+        maxForBatch: options.maxEnrollments,
+        requireArmed: options.requireArmed
+      })
       summary.results.push(result)
       if (result.outcome === 'enabled') summary.enabled++
       else if (result.outcome === 'already_enabled') summary.alreadyEnabled++
-      else summary.skipped++
+      else if (result.outcome === 'not_eligible') summary.notEligible++
+      else if (result.outcome === 'budget_exhausted' || result.outcome === 'disarmed') {
+        summary.stoppedBy = result.outcome
+        break
+      } else summary.skipped++
     } catch (error) {
       summary.failed++
       summary.failures.push({
@@ -453,4 +587,47 @@ export async function reconcileIncludedMeasurementEnrollment(
     }
   }
   return summary
+}
+
+/**
+ * Roll back one batch: suspend only the grants that batch's own `enabled`
+ * receipts created and that are still the included, active row, and append a
+ * `rolled_back` receipt for each in the same transaction. Pilots, agency
+ * grants and other batches' grants are untouched. A rolled-back client is a
+ * preserved decision and is never re-enrolled automatically.
+ */
+export async function rollbackEnrollmentBatch(
+  transaction: Transaction,
+  batchId: string,
+  actor: string
+): Promise<string[]> {
+  return transaction(async (db) => {
+    const result = await db.query(
+      `WITH targets AS (
+         SELECT receipt.client_id, receipt.site_id
+           FROM measurement_auto_enrollment_receipts receipt
+          WHERE receipt.batch_id = $1 AND receipt.outcome = 'enabled'
+       ), suspended AS (
+         UPDATE client_feature_entitlements entitlement
+            SET status = 'suspended', updated_at = NOW()
+           FROM targets
+          WHERE entitlement.client_id = targets.client_id
+            AND entitlement.feature_key = $2
+            AND entitlement.source = $3
+            AND entitlement.status = 'active'
+          RETURNING entitlement.client_id
+       )
+       INSERT INTO measurement_auto_enrollment_receipts (
+         client_id, site_id, batch_id, outcome, entitlement_before, entitlement_after, evidence, actor
+       )
+       SELECT targets.client_id, targets.site_id, $1, 'rolled_back',
+              jsonb_build_object('status', 'active', 'source', $3::text),
+              jsonb_build_object('status', 'suspended', 'source', $3::text),
+              '{}'::jsonb, $4
+         FROM targets JOIN suspended USING (client_id)
+       RETURNING client_id`,
+      [batchId, INCLUDED_MEASUREMENT_FEATURE, INCLUDED_MEASUREMENT_SOURCE, actor]
+    )
+    return (result.rows ?? []).map(row => String((row as { client_id: string }).client_id))
+  })
 }
