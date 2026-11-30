@@ -21,18 +21,22 @@ remain gated on full CRM.
 
 ## Installation evidence
 
-A site is installed when it is active, its client is active, and in the last
-14 days it received events whose browser `Origin` is one of the site's own
-`allowed_origins` from:
+A site is installed when it is active, its client is active, and either:
 
-- at least 3 distinct anonymous visitors, or
-- at least 1 visitor when the site has a current row in
-  `tracking_site_installation_verifications` (published client GTM container
-  or site bundle containing the site's write key, or an operator live check;
-  expires after 90 days).
+- in the last 14 days it received events whose browser `Origin` is one of the
+  site's own `allowed_origins` from at least 3 distinct anonymous visitors, or
+- it has a current row in `tracking_site_installation_verifications`
+  (published client GTM container, site bundle or HTML containing the site's
+  write key, or an operator live check; expires after 90 days). A verified
+  site qualifies even with no traffic in the window.
 
 Silence alone never labels a site removed. An issued write key with no traffic
 is not an installation. Multi-site groups enrol once per client tenant.
+
+Eligibility is re-evaluated inside every grant transaction, with the client,
+its sites and their verifications share-locked through commit. A site
+deactivated, re-pointed or de-verified after discovery cannot be granted on
+stale evidence; if no site still qualifies, nothing is written.
 
 ## Decisions that are preserved
 
@@ -44,7 +48,11 @@ The client is skipped (receipt `skipped_opt_out`) when any of these exist:
 - a measurement profile with `desired_enabled = false` or
   `desired_state_source = 'explicit_opt_out'`;
 - a `measurement_auto_enrollment_designations` row (agency-owned properties,
-  e.g. DriveAgent and DriveAgent News).
+  e.g. DriveAgent and DriveAgent News);
+- an earlier `enabled` or `rolled_back` receipt for the client. A grant that
+  was later removed or rolled back stays removed.
+
+Each grant and its `enabled` receipt commit together or not at all.
 
 Collection honours billing overrides: a suspension override stops new
 signals even if an included row is active. Visitors whose tracking consent is
@@ -57,7 +65,11 @@ snapshot is still recorded as evidence.
 `reconcileIncludedMeasurementEnrollment` after retention, **only when
 `measurement_auto_enrollment_settings.auto_enabled` is true** (migration 526,
 default false) and enrolling at most `max_per_run` (default 5) new clients per
-tick. Arm it only after the staged operator batches are complete:
+logical tick (batch `auto-YYYY-MM-DD`). The cap is enforced atomically across
+retries and overlapping invocations. The cron pre-check reads the switch
+through the uncached database path, and every grant re-reads the switch and
+cap under lock, so a disarm or cap reduction committed before a claim applies
+to that claim. Grants that already committed are not undone. Arm it only after the staged operator batches are complete:
 
 ```sql
 UPDATE measurement_auto_enrollment_settings
@@ -69,6 +81,13 @@ Disarm with `auto_enabled = FALSE`. The cron runs, before the 03:55
 advisory lock, and the unique `enabled` receipt makes retries and concurrent
 runs idempotent. Its result is in the cron response under
 `measurementEnrollment`. Failures never block retention.
+
+## Migrations
+
+525 (receipts, designations, installation verifications), 526 (arm switch,
+default off) and 527 (drops the receipt site foreign key, so deleting a
+tracking site keeps its receipts) are all additive and idempotent. Apply all
+three before deploying the code.
 
 ## Controlled batches
 
