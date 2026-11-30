@@ -162,7 +162,7 @@ function barWidth(share: number | null): string {
             <tr v-for="row in model.funnel" :key="row.key" :class="row.source === 'Lead intake' ? 'fpa-row-intake' : ''">
               <th scope="row">
                 {{ row.label }}
-                <span class="fpa-def-inline">{{ 'source' in row ? `${row.source} · ` : `${row.scope} · ` }}{{ row.definition }}</span>
+                <span class="fpa-def-inline">{{ row.source }} · {{ row.definition }}</span>
               </th>
               <td class="num" :class="{ 'fpa-na': row.value === 'Not available' }">
                 {{ row.value }}
@@ -217,7 +217,7 @@ function barWidth(share: number | null): string {
             <tr v-for="row in model.customer360.rows" :key="row.key">
               <th scope="row">
                 {{ row.label }}
-                <span class="fpa-def-inline">{{ 'source' in row ? `${row.source} · ` : `${row.scope} · ` }}{{ row.definition }}</span>
+                <span class="fpa-def-inline">{{ row.scope }} · {{ row.definition }}</span>
               </th>
               <td class="num">
                 {{ row.value }}
