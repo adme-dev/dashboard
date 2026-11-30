@@ -12,9 +12,12 @@ const { user, stats, logout } = usePortalAuth()
 const route = useRoute()
 const config = useRuntimeConfig()
 const open = ref(false)
-const { data: searchAuthorityAvailability } = await useFetch<{
+// Not awaited: an awaited fetch here suspends the layout, so every portal page
+// waited on this round trip before it could start loading its own data.
+const { data: searchAuthorityAvailability } = useFetch<{
   available: boolean
 }>('/api/portal/search-authority/availability', {
+  lazy: true,
   default: () => ({ available: false })
 })
 const { data: pageStudioNavigation } = useFetch<{

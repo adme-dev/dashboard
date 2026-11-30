@@ -59,6 +59,11 @@ describe('portal layout and platform page wiring', () => {
     expect(portalLayout).toContain('v-model:open="open"')
   })
 
+  it('does not suspend the layout (and every page) on the Search Authority availability check', () => {
+    expect(portalLayout).not.toMatch(/await useFetch[^(]*\(\s*'\/api\/portal\/search-authority\/availability'/)
+    expect(portalLayout).toMatch(/useFetch<\{\s*available: boolean\s*\}>\('\/api\/portal\/search-authority\/availability', \{\s*lazy: true/)
+  })
+
   it('builds analytics sidebar links with the selected dates and an exact overview', () => {
     expect(portalLayout).toContain("to: analyticsLink('/portal/analytics/meta')")
     expect(portalLayout).toMatch(/label: 'Overview',[\s\S]*?exact: true/)
