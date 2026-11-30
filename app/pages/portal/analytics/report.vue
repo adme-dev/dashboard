@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { parseDate, type CalendarDate, type DateValue } from '@internationalized/date'
 import { buildClientReportPrintUrl, normalizeClientReportPrintQuery } from '~/utils/clientReportPrint'
+import { buildClientReportFirstPage, type FirstPageKeywordDetail } from '~/utils/clientReportFirstPage'
 
 definePageMeta({ layout: 'portal', middleware: 'portal-auth' })
 
@@ -150,6 +151,7 @@ interface ClientReportResponse {
     clicks: number | null
     conversions: number | null
     latestSyncedAt: string | null
+    deliveryDates?: string[]
     statusNote: string
   }>
   templatePages: Array<{
@@ -232,6 +234,39 @@ const query = computed(() => ({ startDate: startDate.value, endDate: endDate.val
 
 const { data, status, error, refresh } = await useFetch<ClientReportResponse>(reportEndpoint, { query })
 
+// Live Search keywords feed the opening page's retail takeaway. Loaded after the
+// report (client-side) so a slow or failed Google read never blocks the page.
+const searchDelivered = computed(() => Boolean(data.value?.channelSummaries.some(ch => ch.key === 'google_search' && ch.available)))
+const keywordQuery = computed(() => ({ startDate: startDate.value, endDate: endDate.value, channel: 'SEARCH', detail: 'keywords' }))
+const { data: searchKeywords, status: keywordStatus, execute: loadKeywords } = useFetch<FirstPageKeywordDetail>('/api/portal/analytics/google-campaign-detail', {
+  query: keywordQuery,
+  server: false,
+  immediate: false,
+  watch: false
+})
+watch([searchDelivered, keywordQuery], ([delivered]) => {
+  if (delivered) void loadKeywords()
+  else searchKeywords.value = undefined
+}, { immediate: true })
+
+const firstPage = computed(() => {
+  if (!data.value) return null
+  const d = data.value
+  return buildClientReportFirstPage({
+    clientName: d.cover.clientName,
+    timezone: d.cover.reportingTimezone,
+    period: d.cover.period,
+    expectedDays: d.cover.expectedDays,
+    provisional: d.cover.provisional,
+    crmEnquiries: d.cover.crmLeadsSelected,
+    ga4MappedProperties: d.cover.ga4MappedProperties,
+    channels: d.channelSummaries,
+    conversionDefinitions: d.conversionDefinitions,
+    ownImpressionShare: d.auctionInsights.ownImpressionShare,
+    searchKeywords: searchDelivered.value ? searchKeywords.value : null
+  })
+})
+
 function csvUrl(section: 'summary' | 'conversionActions' | 'glossary') {
   return `${reportEndpoint}?${new URLSearchParams({
     startDate: startDate.value,
@@ -280,7 +315,7 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
             Full Client Report
           </h1>
           <p class="mt-1 text-sm text-muted">
-            Cohesive dealer report cover, channel navigation, Auction Insights, Benchmarks &amp; Glossary, and Google Ads conversion definitions.
+            Monthly summary, channel detail, Auction Insights, Benchmarks &amp; Glossary, and Google Ads conversion definitions for this dealer.
           </p>
         </div>
       </div>
@@ -380,6 +415,14 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
     </UAlert>
 
     <template v-else-if="data">
+      <PortalClientReportFirstPage
+        v-if="firstPage"
+        :model="firstPage"
+        :logo="data.cover.clientLogo"
+        :websites="data.cover.websites.map(w => w.url)"
+        :insight-pending="searchDelivered && (keywordStatus === 'pending' || keywordStatus === 'idle')"
+      />
+
       <PortalClientReportCover
         :cover="data.cover"
         :channel-summaries="data.channelSummaries"
