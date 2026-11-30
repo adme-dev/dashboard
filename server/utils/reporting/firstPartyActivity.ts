@@ -46,6 +46,8 @@ export interface FirstPartyCoverage {
   /** Earliest local date still held under the longest site retention. */
   retainedFrom: string | null
   activeSites: number
+  /** The period reaches today, so its latest day is still being collected. */
+  inProgress: boolean
   note: string | null
 }
 
@@ -165,6 +167,7 @@ export function resolveFirstPartyCoverage(input: {
     coveredStart: null,
     coveredEnd: null,
     coveredDays: 0,
+    inProgress: false,
     note
   })
 
@@ -192,17 +195,20 @@ export function resolveFirstPartyCoverage(input: {
     notes.push(`Website events are kept from ${formatReportDate(retainedFrom)} onward.`)
   }
   let coveredEnd = periodEnd
-  if (coveredEnd > today) {
+  // Today is not over yet, so a period that reaches today is still in progress.
+  const inProgress = coveredEnd >= today
+  if (inProgress) {
     coveredEnd = today
-    notes.push(`Figures run to ${formatReportDate(today)}; the period is still in progress.`)
+    notes.push(`Figures run to ${formatReportDate(today)} (today, still in progress), so the latest day is incomplete.`)
   }
   const coveredDays = inclusiveDays(coveredStart, coveredEnd)
   return {
     ...base,
-    status: coveredDays < periodDays ? 'partial' : 'available',
+    status: inProgress || coveredDays < periodDays ? 'partial' : 'available',
     coveredStart,
     coveredEnd,
     coveredDays,
+    inProgress,
     note: notes.length ? notes.join(' ') : null
   }
 }

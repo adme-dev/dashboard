@@ -12,7 +12,8 @@
     "coveredStart": "2026-11-01",
     "coveredEnd": "2026-11-30",
     "coveredDays": 30,
-    "note": null
+    "note": null,
+    "inProgress": false
   },
   "shopper": {
     "visitors": 4469,

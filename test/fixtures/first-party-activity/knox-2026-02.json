@@ -12,7 +12,8 @@
     "coveredStart": null,
     "coveredEnd": null,
     "coveredDays": 0,
-    "note": "Website tracking started on 31 July 2026, after this period ended, so website activity is unavailable here. Figures from later months are not carried back."
+    "note": "Website tracking started on 31 July 2026, after this period ended, so website activity is unavailable here. Figures from later months are not carried back.",
+    "inProgress": false
   },
   "shopper": null,
   "campaignTagging": null,

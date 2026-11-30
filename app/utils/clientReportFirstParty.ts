@@ -237,7 +237,7 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
 
   return {
     status,
-    statusLabel: STATUS_LABEL[cov.status],
+    statusLabel: cov.inProgress ? 'Period in progress' : STATUS_LABEL[cov.status],
     coverageNote: cov.note,
     coveredRange,
     timezone: report.timezone,

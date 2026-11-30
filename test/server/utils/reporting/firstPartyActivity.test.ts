@@ -39,6 +39,12 @@ describe('resolveFirstPartyCoverage', () => {
     expect(c.note).toContain('still in progress')
   })
 
+  it('treats a period ending today as in progress, not a full period', () => {
+    const c = resolveFirstPartyCoverage({ ...base, periodStart: '2026-11-01', periodEnd: '2026-11-30' })
+    expect(c).toMatchObject({ status: 'partial', inProgress: true, coveredEnd: '2026-11-30', coveredDays: 30, periodDays: 30 })
+    expect(c.note).toContain('latest day is incomplete')
+  })
+
   it('is unavailable when the tag never reported, the period is in the future, or events have aged out', () => {
     expect(resolveFirstPartyCoverage({ ...base, trackingStartedOn: null, periodStart: '2026-11-01', periodEnd: '2026-11-30' }).status).toBe('not_installed')
     expect(resolveFirstPartyCoverage({ ...base, periodStart: '2026-12-01', periodEnd: '2026-12-31' }).status).toBe('future')
