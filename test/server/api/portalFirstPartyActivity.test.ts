@@ -58,10 +58,23 @@ it('caches per signed-in dealer and period, and serves a hit without re-reading'
   vi.mocked(getFirstPartyActivityReport).mockResolvedValue({ fresh: true } as never)
   await handler(event('startDate=2026-02-01&endDate=2026-02-28'))
   const [, key, , ttl] = vi.mocked(kvPut).mock.calls[0]!
-  expect(key).toBe('report:first-party:v1:dealer-x:Australia/Melbourne:2026-02-01:2026-02-28:none')
+  expect(key).toBe('report:first-party:v2:dealer-x:Australia/Melbourne:2026-02-01:2026-02-28:none')
   expect(ttl).toBe(3600)
 
-  vi.mocked(kvGet).mockResolvedValueOnce({ cached: true })
+  expect(vi.mocked(kvPut).mock.calls[0]![2]).toMatchObject({ report: { fresh: true } })
+
+  vi.mocked(kvGet).mockResolvedValueOnce({ expiresAt: Date.now() + 60_000, report: { cached: true } })
   await expect(handler(event('startDate=2026-02-01&endDate=2026-02-28'))).resolves.toEqual({ cached: true })
   expect(getFirstPartyActivityReport).toHaveBeenCalledTimes(1)
+})
+
+it('ignores a cached entry past its own expiry even when the store still returns it', async () => {
+  vi.mocked(requireClientAuth).mockResolvedValue({ clientId: 'dealer-x', permissions: { canViewAnalytics: true } } as Client)
+  vi.mocked(resolveClientTimezone).mockResolvedValue('Australia/Melbourne')
+  vi.mocked(getFirstPartyActivityReport).mockResolvedValue({ fresh: true } as never)
+  vi.mocked(kvGet).mockResolvedValueOnce({ expiresAt: Date.now() - 1, report: { stale: true } })
+  await expect(handler(event('startDate=2026-11-01&endDate=2026-11-30'))).resolves.toEqual({ fresh: true })
+  vi.mocked(kvGet).mockResolvedValueOnce({ stale: 'legacy v1 shape' })
+  await expect(handler(event('startDate=2026-11-01&endDate=2026-11-30'))).resolves.toEqual({ fresh: true })
+  expect(getFirstPartyActivityReport).toHaveBeenCalledTimes(2)
 })

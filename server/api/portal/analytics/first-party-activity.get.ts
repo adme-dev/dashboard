@@ -13,9 +13,14 @@ import { kvGet, kvPut } from '~~/server/utils/kv'
 import { getFirstPartyActivityReport, type FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 
-const CACHE_VERSION = 'v1'
+const CACHE_VERSION = 'v2'
 const OPEN_PERIOD_TTL_SECONDS = 10 * 60
 const CLOSED_PERIOD_TTL_SECONDS = 60 * 60
+
+interface CachedReport {
+  expiresAt: number
+  report: FirstPartyActivityReport
+}
 
 /** Local calendar date in the dealer's reporting timezone. */
 function localToday(timezone: string): string {
@@ -46,8 +51,12 @@ export default defineEventHandler(async (event) => {
   const { startDate, endDate } = parsed.data
   // Keyed by the session's dealer only, so one dealer can never read another's entry.
   const cacheKey = `report:first-party:${CACHE_VERSION}:${client.clientId}:${timezone}:${startDate}:${endDate}:${customer360Access ? 'c360' : 'none'}`
-  const cached = await kvGet<FirstPartyActivityReport>(event, cacheKey)
-  if (cached) return cached
+  // The shared KV helper re-warms its in-memory copy for a fixed hour on every
+  // hit, so the entry carries its own expiry and is ignored once that passes.
+  const cached = await kvGet<CachedReport>(event, cacheKey)
+  if (cached && typeof cached.expiresAt === 'number' && cached.expiresAt > Date.now() && cached.report) {
+    return cached.report
+  }
 
   const report = await getFirstPartyActivityReport({
     clientId: client.clientId,
@@ -58,6 +67,7 @@ export default defineEventHandler(async (event) => {
   })
   // A period that includes yesterday or today can still receive events and leads.
   const yesterday = new Date(Date.parse(`${localToday(timezone)}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-  await kvPut(event, cacheKey, report, endDate >= yesterday ? OPEN_PERIOD_TTL_SECONDS : CLOSED_PERIOD_TTL_SECONDS)
+  const ttlSeconds = endDate >= yesterday ? OPEN_PERIOD_TTL_SECONDS : CLOSED_PERIOD_TTL_SECONDS
+  await kvPut<CachedReport>(event, cacheKey, { expiresAt: Date.now() + ttlSeconds * 1000, report }, ttlSeconds)
   return report
 })
