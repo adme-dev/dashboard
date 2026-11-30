@@ -1,0 +1,159 @@
+{
+  "generatedAt": "2026-11-30T04:30:00.000Z",
+  "timezone": "Australia/Melbourne",
+  "coverage": {
+    "periodStart": "2026-11-01",
+    "periodEnd": "2026-11-30",
+    "periodDays": 30,
+    "trackingStartedOn": "2026-07-31",
+    "retainedFrom": "2025-11-01",
+    "activeSites": 1,
+    "status": "available",
+    "coveredStart": "2026-11-01",
+    "coveredEnd": "2026-11-30",
+    "coveredDays": 30,
+    "note": null
+  },
+  "shopper": {
+    "visitors": 4469,
+    "sessions": 5698,
+    "pageViews": 12825,
+    "vehicleViews": 2418,
+    "returnToVehicle": 447,
+    "vehicleComparisons": 275,
+    "phoneClicks": 68,
+    "engagedSessions": 1929,
+    "avgEngagedSeconds": 164,
+    "sessionsScrolled75": 1034,
+    "botPageViewsExcluded": 1760
+  },
+  "campaignTagging": {
+    "pageViews": 12825,
+    "withUtm": 2484,
+    "withClickId": 4354,
+    "withBoth": 2216,
+    "withEither": 4622,
+    "sessions": 5698,
+    "campaignTaggedSessions": 2574,
+    "topSources": [
+      {
+        "label": "Direct or unknown",
+        "kind": "direct",
+        "sessions": 2034
+      },
+      {
+        "label": "fb / paid_social",
+        "kind": "utm",
+        "sessions": 1544
+      },
+      {
+        "label": "Google organic search",
+        "kind": "referral",
+        "sessions": 937
+      },
+      {
+        "label": "Google Ads click (no UTM tags)",
+        "kind": "click_id",
+        "sessions": 604
+      },
+      {
+        "label": "Meta ad click (no UTM tags)",
+        "kind": "click_id",
+        "sessions": 169
+      },
+      {
+        "label": "google / cpc",
+        "kind": "utm",
+        "sessions": 135
+      },
+      {
+        "label": "Bing organic search",
+        "kind": "referral",
+        "sessions": 62
+      },
+      {
+        "label": "chatgpt.com",
+        "kind": "utm",
+        "sessions": 43
+      }
+    ],
+    "otherSourceSessions": 170,
+    "topCampaigns": [
+      {
+        "campaign": "Capture_Fixed_Meta_Traffic_Knox_GWM_Knock_Out_Demo_Deals",
+        "source": "fb",
+        "medium": "paid_social",
+        "sessions": 1388,
+        "pageViews": 1433
+      },
+      {
+        "campaign": "Capture_Fixed_Meta_Traffic_Knox_GWM_Tradie_Breakfast_Cannon_Hi4-T_PHEV_Launch",
+        "source": "fb",
+        "medium": "paid_social",
+        "sessions": 142,
+        "pageViews": 140
+      },
+      {
+        "campaign": "{campaignname}",
+        "source": "google",
+        "medium": "cpc",
+        "sessions": 135,
+        "pageViews": 564
+      },
+      {
+        "campaign": "crm_leads",
+        "source": "pulsar",
+        "medium": "email",
+        "sessions": 25,
+        "pageViews": 56
+      },
+      {
+        "campaign": "Convert_Fixed_Meta_Leads_Knox_GWM_Black_Friday_Offer",
+        "source": "fb",
+        "medium": "paid_social",
+        "sessions": 18,
+        "pageViews": 46
+      },
+      {
+        "campaign": "Convert_Fixed_Meta_Leads_Knox_GWM_New_Demo",
+        "source": null,
+        "medium": "paid_social",
+        "sessions": 12,
+        "pageViews": 14
+      },
+      {
+        "campaign": "Knox-GWM-Meta-AIA-Lead-Gen-New-Demo-1.99%-P.A",
+        "source": "fb",
+        "medium": "paid_social",
+        "sessions": 9,
+        "pageViews": 40
+      },
+      {
+        "campaign": "knox-gwm-tradie-breakfast-event-dl-flyer",
+        "source": "qr",
+        "medium": "print",
+        "sessions": 8,
+        "pageViews": 9
+      }
+    ]
+  },
+  "enquiries": {
+    "formSubmits": 173,
+    "contactFormSubmits": 2,
+    "browserReportedSuccesses": 0,
+    "leadIntake": "connected",
+    "leadIntakeStartedOn": "2026-07-23",
+    "receivedLeads": 0,
+    "campaignAttributedLeads": 0,
+    "browserLinkedLeads": 0,
+    "note": null
+  },
+  "customer360": {
+    "status": "enabled",
+    "lifetimeProfiles": 288,
+    "periodActiveProfiles": 89,
+    "periodConsentEligibleProfiles": 0,
+    "periodLeadLinkedProfiles": 89,
+    "note": null
+  }
+}
