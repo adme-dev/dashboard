@@ -228,6 +228,8 @@ export interface BuildBannerOptions {
   includeAnimations?: boolean
   /** Render a real timeline frame without starting playback (saved/client previews). */
   pausedAt?: number
+  /** For a fixed still, keep layer geometry and timing without loading invisible media. */
+  loadOnlyFrameMedia?: boolean
   bgColor?: string
   feedUrl?: string
   feedBindings?: Record<number, { column: string; property: string }[]>
@@ -297,6 +299,10 @@ export function buildBannerHTML(
       }
 
       const frameStyle = style
+      if (options.loadOnlyFrameMedia && pausedAt !== undefined && l.src
+        && (l.hidden || (l.clipToPresence && (pausedAt < l.startTime || pausedAt > l.endTime)))) {
+        return visualLayer(style)
+      }
       if (l.type === 'bg') {
         if (l.src && l.srcType === 'video') {
           const objPos = `${l.focalX ?? 50}% ${l.focalY ?? 50}%`

@@ -231,8 +231,18 @@ async function downloadJpegSlides(projectId: string) {
   const archives = new Map<string, JSZip>()
   for (const [position, file] of files.entries()) {
     const query = new URLSearchParams({ formatKey: file.key, index: String(file.index), scale: String(scale), quality: String(quality) })
-    const blob = await $fetch<Blob>(`/api/agency/banner-studio/projects/${projectId}/slide-image?${query}`, { responseType: 'blob' })
-    if (blob.type !== 'image/jpeg' || !blob.size) throw new Error(`Could not download ${file.folder} slide ${file.index + 1}.`)
+    const label = `${file.folder} slide ${file.index + 1}`
+    const blob = await $fetch<Blob>(`/api/agency/banner-studio/projects/${projectId}/slide-image?${query}`, {
+      responseType: 'blob',
+      timeout: 30000,
+      retry: 1,
+      retryDelay: 1500,
+      retryStatusCodes: [502, 503, 504]
+    }).catch((error: unknown) => {
+      const detail = apiErrorStatus(error) === null ? 'The renderer did not respond.' : apiErrorDescription(error, 'The renderer returned an error.')
+      throw new Error(`Could not render ${label}. ${detail}`)
+    })
+    if (blob.type !== 'image/jpeg' || !blob.size) throw new Error(`Could not download ${label}. The renderer returned an empty or invalid JPEG.`)
     if (files.length === 1) downloadBlob(blob, `${projectName}-${file.folder}-${file.name}`)
     else {
       const archive = archives.get(file.folder) ?? new JSZip()
