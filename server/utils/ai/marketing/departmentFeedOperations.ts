@@ -36,10 +36,11 @@ const MUTATIONS = new Set([
   'marketing_review_inventory_feed_change',
   'marketing_execute_inventory_feed_change'
 ])
+const localFeedError = Symbol('localFeedError')
 function stop(message: string, code = 'forbidden'): never {
   throw Object.assign(
     createError({ statusCode: 403, statusMessage: message }),
-    { feedCode: code }
+    { feedCode: code, [localFeedError]: true }
   )
 }
 function canonical(value: unknown): string {
@@ -626,7 +627,7 @@ export async function runOwnerFeedOperation(name: string, raw: unknown, initial:
     if (name === 'marketing_get_inventory_feed_change')
       return ok(await proposalView(await readProposal(ctx, input.proposalId!, input.clientId, 'owner', true)))
     if (name === 'marketing_get_inventory_feed_health' || name === 'marketing_preview_inventory_feed')
-      return await readFeed(name, input, ctx)
+      return await readFeed(name, input, ctx, 'owner')
     if (!owner || !/^mcp:[0-9a-f]{64}$/.test(ctx.godModeExecutionKey ?? ''))
       return fail('Owner execution coordinator required.', 'coordinator_required')
     if (name === 'marketing_execute_inventory_feed_change') return await execute(input, ctx, owner)
@@ -635,7 +636,13 @@ export async function runOwnerFeedOperation(name: string, raw: unknown, initial:
     if (!supportedExistingFeedSettings(input)) return fail('Destination changes require a separate workflow.', 'bad_args')
     return await propose(name, input, ctx, ctx.godModeExecutionKey!, hash({ name, input }), owner)
   } catch (error) {
-    return fail('Owner feed operation unavailable. Check the client, proposal and provider.', (error as { feedCode?: string }).feedCode ?? 'unavailable')
+    const safe = error as { feedCode?: string, statusMessage?: string, [localFeedError]?: boolean }
+    return fail(
+      safe[localFeedError] && safe.feedCode === 'not_ready' && safe.statusMessage
+        ? safe.statusMessage
+        : 'Owner feed operation unavailable. Check the client, proposal and provider.',
+      safe.feedCode ?? 'unavailable'
+    )
   }
 }
 
@@ -684,7 +691,7 @@ export async function runDepartmentFeedOperation(
   }
 }
 
-async function readFeed(name: string, input: FeedOperationInput, ctx: ToolContext) {
+async function readFeed(name: string, input: FeedOperationInput, ctx: ToolContext, audience: 'marketing' | 'owner' = 'marketing') {
   const loaded = await load(ctx, input.clientId)
   if (name === 'marketing_preview_inventory_feed') {
     const detail = await scopedFeed(loaded, input.feedId!)
@@ -729,7 +736,9 @@ async function readFeed(name: string, input: FeedOperationInput, ctx: ToolContex
     complete: list.length <= 50,
     dataStatus: feeds.length ? 'available' : 'no_scoped_feeds',
     ...(feeds.length ? {} : {
-      nextStep: list.length > 50
+      nextStep: audience === 'owner'
+        ? 'Use owner_inspect_org_feeds to check the existing source and exact rooftop before setup. Once the source is approved and bound, use owner_create_inventory_feed with dryRun:true.'
+        : list.length > 50
         ? 'Ask the agency feed administrator to inspect the full organisation for an existing client-bound feed before proposing setup.'
         : 'Ask the agency feed administrator to check the approved source, rooftop scope and default feed binding. If native seller inventory is confirmed and no feed exists, use marketing_propose_inventory_feed_setup for a reviewed preview.'
     }),
