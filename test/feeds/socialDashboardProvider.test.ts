@@ -212,6 +212,7 @@ describe('socialDashboard provider', () => {
       }
     })
     expect(call).toHaveBeenNthCalledWith(3, ctx, 'POST', '/api/feeds/preview', {
+      source: { type: 'meilisearch' },
       filters: { makes: ['Hyundai'], onlyActive: true, sellerIds: ['kia-springvale'] },
       limit: 20,
       offset: 0
