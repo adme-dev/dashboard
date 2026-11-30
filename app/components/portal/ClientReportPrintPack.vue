@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import ClientReportGlance from './ClientReportGlance.vue'
+import ClientReportFirstPage from './ClientReportFirstPage.vue'
+import { buildClientReportFirstPage } from '~/utils/clientReportFirstPage'
 import {
   CLIENT_REPORT_PRINT_LIMITS,
   boundPrintRows,
@@ -260,6 +261,9 @@ export interface ClientReportPrintPackData {
       currency?: string | null
       currencies?: string[]
       spendWithheldReason?: string | null
+      impressions?: number | null
+      clicks?: number | null
+      deliveryDates?: string[] | null
     }>
     auctionInsights: {
       competitorMetricsAvailable: false
@@ -846,10 +850,34 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
 })
 
 const excludedSections = computed(() => sectionAvailability.value.filter(s => !s.included))
+
+// Opening page — same builder as the portal report so both read identically.
+const firstPage = computed(() => buildClientReportFirstPage({
+  clientName: props.pack.core.cover.clientName,
+  timezone: props.pack.core.cover.reportingTimezone,
+  period: props.pack.core.cover.period,
+  expectedDays: props.pack.core.cover.expectedDays,
+  provisional: props.pack.core.cover.provisional,
+  crmEnquiries: props.pack.core.cover.crmLeadsSelected,
+  ga4MappedProperties: props.pack.core.cover.ga4MappedProperties,
+  channels: props.pack.core.channelSummaries ?? [],
+  conversionDefinitions: props.pack.core.conversionDefinitions,
+  ownImpressionShare: props.pack.core.auctionInsights.ownImpressionShare,
+  searchKeywords: props.pack.googleSearchKeywords
+}))
 </script>
 
 <template>
   <article class="client-print-pack">
+    <!-- 0. OPENING PAGE: dealer, period, KPIs, spend allocation, conversions, retail takeaway -->
+    <ClientReportFirstPage
+      :model="firstPage"
+      :logo="pack.core.cover.clientLogo"
+      :websites="pack.core.cover.websites.map(w => w.url)"
+      variant="print"
+      class="print-chapter"
+    />
+
     <!-- 1. COVER, REPORTING PERIOD & DEALER OUTCOMES -->
     <section class="print-chapter print-cover">
       <header class="print-header">
@@ -897,13 +925,6 @@ const excludedSections = computed(() => sectionAvailability.value.filter(s => !s
       <div v-if="pack.core.cover.currencyNote" class="print-notice">
         <strong>Currency note:</strong> {{ pack.core.cover.currencyNote }}
       </div>
-
-      <ClientReportGlance
-        :channels="pack.core.channelSummaries ?? []"
-        :period="pack.core.cover.period"
-        :expected-days="pack.core.cover.expectedDays"
-        :crm="pack.core.cover.crmLeadsSelected"
-      />
 
       <!-- Dealer Outcomes -->
       <div class="print-subsection">

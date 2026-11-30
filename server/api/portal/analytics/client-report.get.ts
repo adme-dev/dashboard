@@ -78,6 +78,7 @@ interface ChannelCoverageRow {
   clicks: number
   conversions: number
   latestSyncedAt: string | null
+  deliveryDates?: string[] | null
 }
 
 interface Ga4CoverageRow {
@@ -405,7 +406,12 @@ export default defineEventHandler(async (event) => {
               COALESCE(SUM(impressions), 0)::float8 AS impressions,
               COALESCE(SUM(clicks), 0)::float8 AS clicks,
               COALESCE(SUM(conversions), 0)::float8 AS conversions,
-              MAX(synced_at)::text AS "latestSyncedAt"
+              MAX(synced_at)::text AS "latestSyncedAt",
+              COALESCE(
+                array_agg(DISTINCT spend_date::text ORDER BY spend_date::text)
+                  FILTER (WHERE COALESCE(spend, 0) > 0 OR COALESCE(impressions, 0) > 0),
+                ARRAY[]::text[]
+              ) AS "deliveryDates"
        FROM scoped_spend
        GROUP BY platform, campaign_type`,
       [startDate, endDate, client.clientId]
@@ -708,6 +714,7 @@ export default defineEventHandler(async (event) => {
       clicks: pmax ? pmax.clicks : null,
       conversions: pmax ? pmax.conversions : null,
       latestSyncedAt: pmax?.latestSyncedAt ?? null,
+      deliveryDates: pmax?.deliveryDates ?? [],
       statusNote: pmax ? `${pmax.observedDays}/${expectedDays} stored days` : 'No stored Performance Max rows in period'
     },
     {
@@ -726,6 +733,7 @@ export default defineEventHandler(async (event) => {
       clicks: search ? search.clicks : null,
       conversions: search ? search.conversions : null,
       latestSyncedAt: search?.latestSyncedAt ?? null,
+      deliveryDates: search?.deliveryDates ?? [],
       statusNote: search ? `${search.observedDays}/${expectedDays} stored days` : 'No stored Search rows in period'
     },
     {
@@ -743,6 +751,7 @@ export default defineEventHandler(async (event) => {
       clicks: meta ? meta.clicks : null,
       conversions: meta ? meta.conversions : null,
       latestSyncedAt: meta?.latestSyncedAt ?? null,
+      deliveryDates: meta?.deliveryDates ?? [],
       statusNote: meta ? `${meta.observedDays}/${expectedDays} stored days` : 'No stored Meta rows in period'
     },
     {
@@ -800,6 +809,7 @@ export default defineEventHandler(async (event) => {
       clicks: tiktok ? tiktok.clicks : null,
       conversions: tiktok ? tiktok.conversions : null,
       latestSyncedAt: tiktok?.latestSyncedAt ?? null,
+      deliveryDates: tiktok?.deliveryDates ?? [],
       statusNote: tiktok
         ? `${tiktok.observedDays}/${expectedDays} stored days`
         : 'Dedicated TikTok report route — open to verify advertiser mapping and coverage'

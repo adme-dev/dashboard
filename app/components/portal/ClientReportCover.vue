@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import ClientReportGlance from './ClientReportGlance.vue'
-
 interface VerifiedWebsite {
   url: string
   source: string
@@ -105,7 +103,7 @@ function fmtSync(iso: string | null, tz: string): string {
         </div>
         <div>
           <p class="text-xs font-medium uppercase tracking-wider text-muted">
-            Client Performance Report · Cover
+            Report details · Coverage and sources
           </p>
           <h2 class="text-xl font-bold text-default mt-0.5">
             {{ cover.clientName }}
@@ -146,13 +144,6 @@ function fmtSync(iso: string | null, tz: string): string {
         />
       </div>
     </div>
-
-    <ClientReportGlance
-      :channels="channelSummaries"
-      :period="cover.period"
-      :expected-days="cover.expectedDays"
-      :crm="cover.crmLeadsSelected"
-    />
 
     <!-- Period & identity metadata strip -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
