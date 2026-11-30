@@ -520,6 +520,74 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     expect(res.coverageNotes.some(n => n.includes('split by historical scope window'))).toBe(true)
   })
 
+  it('flags an empty live read as unavailable (not zero) when stored Meta delivery exists for the window', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111', '222'], storedSpend: 3951.6, storedImpressions: 98481 }]
+    })])
+    // Restricted Meta tier from datacenter egress: 200 + empty data on account and campaign nodes.
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const res = await detail(makeEvent(range + '&detail=campaign')) as {
+      rows: unknown[]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+      coverageNotes: string[]
+    }
+    expect(res.rows).toEqual([])
+    expect(res.incomplete).toBe(true)
+    expect(res.liveDetailUnavailable).toBe(true)
+    expect(res.coverageNotes.join(' ')).toMatch(/did not return live detail.*recorded Meta delivery exists/)
+    // 1 account-level read + 1 campaign-node read per campaign.
+    expect(mocks.ofetch).toHaveBeenCalledTimes(3)
+    await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('keeps a genuine zero as complete when no stored delivery exists for the window', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'], storedSpend: 0, storedImpressions: 0 }]
+    })])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const res = await detail(makeEvent(range + '&detail=campaign')) as {
+      rows: unknown[]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+    }
+    expect(res.rows).toEqual([])
+    expect(res.incomplete).toBe(false)
+    expect(res.liveDetailUnavailable).toBe(false)
+  })
+
+  it('reads campaign-node fallbacks concurrently but returns rows in campaign-ID order', async () => {
+    const ids = ['101', '102', '103', '104', '105', '106', '107']
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids, storedSpend: 70, storedImpressions: 700 }]
+    })])
+    let inFlight = 0
+    let peak = 0
+    mocks.ofetch.mockImplementation(async (url: string) => {
+      const id = /\/(\d+)\/insights$/.exec(url)?.[1]
+      if (!id || id.startsWith('act_') || url.includes('act_')) return { data: [] }
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      // Later campaigns resolve first to prove ordering does not depend on timing.
+      await new Promise(resolve => setTimeout(resolve, 20 - Number(id.slice(-1))))
+      inFlight--
+      return { data: [{ campaign_id: id, campaign_name: 'C' + id, spend: '10', impressions: '100' }] }
+    })
+
+    const res = await detail(makeEvent(range + '&detail=campaign')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+    }
+    expect(res.incomplete).toBe(false)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(5)
+    const campaignCol = res.columns.indexOf('Campaign')
+    expect(res.rows.map(r => r[campaignCol])).toEqual(ids.map(id => 'C' + id))
+  })
+
   it('marks scopes with missing campaign IDs or capped fallback as incomplete and blocks CSV with 409', async () => {
     mocks.queryRows.mockResolvedValue([activeScope({
       windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'], missingIds: true }]
@@ -675,6 +743,16 @@ describe('metaClientReport pure helpers', () => {
     expect(merged.merged).toEqual([
       { start: '2026-09-01', end: '2026-10-31', ids: ['111', '222'] },
       { start: '2026-11-01', end: '2026-11-15', ids: ['111', '333'] }
+    ])
+  })
+
+  it('sums stored delivery when merging adjacent windows', () => {
+    const merged = mergeScopedWindows([
+      { start: '2026-09-01', end: '2026-09-30', ids: ['111'], storedSpend: 10, storedImpressions: 100 },
+      { start: '2026-10-01', end: '2026-10-31', ids: ['111'], storedSpend: 0, storedImpressions: 5 }
+    ])
+    expect(merged.merged).toEqual([
+      { start: '2026-09-01', end: '2026-10-31', ids: ['111'], storedSpend: 10, storedImpressions: 105 }
     ])
   })
 

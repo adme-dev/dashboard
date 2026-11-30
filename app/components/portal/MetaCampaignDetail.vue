@@ -9,6 +9,7 @@ const props = defineProps<{
 interface DetailResponse {
   detail: string
   incomplete?: boolean
+  liveDetailUnavailable?: boolean
   source?: string
   currency?: string | null
   currencies?: string[]
@@ -269,7 +270,7 @@ function toggleShowAll(): void {
       v-if="data.incomplete"
       color="warning"
       variant="subtle"
-      title="Some Meta campaign detail is incomplete or disconnected"
+      :title="data.liveDetailUnavailable ? 'Live Meta breakdowns are unavailable for this period' : 'Some Meta campaign detail is incomplete or disconnected'"
       :description="data.coverageNotes?.join(' ') || 'Complete CSV export is disabled while account connections or campaign mappings are incomplete.'"
     />
 
@@ -320,7 +321,7 @@ function toggleShowAll(): void {
       <UTable
         :columns="columns"
         :data="visibleRows"
-        empty="No reported Meta detail for this selection."
+        :empty="data.liveDetailUnavailable ? 'Live Meta detail is unavailable for this selection. This is not zero delivery.' : 'No reported Meta detail for this selection.'"
       />
     </div>
 
