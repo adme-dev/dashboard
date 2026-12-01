@@ -202,7 +202,7 @@ function fillCanvas() {
     />
     <UFormField
       label="Clip playback"
-      help="Video plays silently with the banner timeline. Trim and loop settings apply to this layout."
+      help="Trim and loop settings apply to this layout."
     >
       <UCheckbox
         label="Loop selected clip"
@@ -211,6 +211,11 @@ function fillCanvas() {
         @update:model-value="(value) => set({ mediaLoop: value === true })"
       />
     </UFormField>
+    <BannerInspectorClipVolume
+      :model-value="selectedLayer.videoVolume"
+      :disabled="disabled || !selectedLayer.src"
+      @update:model-value="videoVolume => set({ videoVolume })"
+    />
     <UFormField label="Video fit">
       <USelect
         :model-value="selectedLayer.fit ?? 'cover'"

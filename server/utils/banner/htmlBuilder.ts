@@ -9,6 +9,7 @@ import { mediaMaskCss, revealCommands, safeWordEntrance, wordEntranceSteps, REVE
 import { bannerAnimationTiming } from '~~/app/utils/banner-animation-timing'
 import { bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
+import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerVideoMediaTimeScript } from '~~/shared/bannerVideoClock'
 import { bannerEffectCss, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
@@ -253,6 +254,7 @@ export function buildBannerHTML(
   if (pausedAt !== undefined && (!includeAnimations || !Number.isFinite(pausedAt) || pausedAt < 0)) {
     throw new Error('Paused previews require animations and a non-negative finite time')
   }
+  if (includeAnimations) layers = bannerLayersWithVideoAudio(layers)
   const playback = resolveBannerPlayback(options.playback)
   const cycleEnd = playback?.duration ?? estimateBannerDuration(layers)
   const customFontFamilies = new Set(customFonts.map(cf => cf.family))

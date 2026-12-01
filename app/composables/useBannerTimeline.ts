@@ -362,13 +362,13 @@ function buildPresetLayer(tl: gsap.core.Timeline, el: HTMLElement, layer: Layer)
 }
 
 /** Add video sync proxy to timeline */
-function addVideoSync(tl: gsap.core.Timeline, el: HTMLElement, layer: Layer) {
+function addVideoSync(tl: gsap.core.Timeline, el: HTMLElement, layer: Layer, audible: boolean) {
   if ((layer.type === 'bg' && layer.srcType === 'video') || layer.type === 'video') {
     const videoEl = el.querySelector('video') as HTMLVideoElement
     if (videoEl) {
       const startTime = layer.startTime || 0
       const endTime = layer.endTime || startTime + 3
-      registerTimelineVideo(tl, videoEl, { ...layer, startTime, endTime })
+      registerTimelineVideo(tl, videoEl, { ...layer, startTime, endTime, videoVolume: audible ? layer.videoVolume : 0 })
       // Keep the video presence in the timeline; native decoding owns its frames.
       tl.to({}, { duration: endTime - startTime }, startTime)
     }
@@ -468,7 +468,7 @@ function addSlideFades(tl: gsap.core.Timeline, artboard: HTMLElement, layers: La
 }
 
 /** Add a layer's animation to a GSAP timeline (keyframes or preset) */
-function addLayerToTimeline(tl: gsap.core.Timeline, el: HTMLElement, layer: Layer, soloPathLayerId?: number | null, cycleEnd?: number, syncVideo = true) {
+function addLayerToTimeline(tl: gsap.core.Timeline, el: HTMLElement, layer: Layer, soloPathLayerId?: number | null, cycleEnd?: number, syncVideo = true, audible = true) {
   if (layer.type === 'audio') {
     // Audio layers skip visual animation — only sync playback
     addAudioSync(tl, el, layer)
@@ -531,7 +531,7 @@ function addLayerToTimeline(tl: gsap.core.Timeline, el: HTMLElement, layer: Laye
     }
   }
 
-  if (syncVideo) addVideoSync(tl, el, layer)
+  if (syncVideo) addVideoSync(tl, el, layer, audible)
   else if (layer.type === 'video' || (layer.type === 'bg' && layer.srcType === 'video')) tl.to({}, { duration: layer.endTime || 3 }, 0)
 }
 
@@ -898,7 +898,7 @@ export function useBannerTimeline() {
     layers.forEach(layer => {
       const el = artboardEl.querySelector(`#lyr-${layer.id}`) as HTMLElement
       if (!el) return
-      if (layer.type !== 'audio' || audible) addLayerToTimeline(tl, el, layer, null, playback?.duration, syncVideo)
+      if (layer.type !== 'audio' || audible) addLayerToTimeline(tl, el, layer, null, playback?.duration, syncVideo, audible)
       else tl.to({}, { duration: layer.endTime || 3 }, 0)
       addMaskAnimation(tl, el, layer, layers)
     })

@@ -56,7 +56,7 @@ const { connect: connectRealtime, disconnect: disconnectRealtime, remoteUsers } 
 
 // Timeline resize
 const editorRoot = ref<HTMLElement | null>(null)
-const { height: editorHeight } = useElementSize(editorRoot)
+const { width: editorWidth, height: editorHeight } = useElementSize(editorRoot)
 const preferredTimelineHeight = useLocalStorage('banner-studio-timeline-height', 0)
 const timelineDock = computed(() => timelineDockSize(editorHeight.value, preferredTimelineHeight.value))
 const tlCollapsed = ref(false)
@@ -203,6 +203,59 @@ function onSidebarResizeKey(event: KeyboardEvent) {
   sidebarWidth.value = clampSidebarWidth((Number(sidebarWidth.value) || 320) + (event.key === 'ArrowRight' ? 24 : -24))
 }
 onBeforeUnmount(stopSidebarResize)
+
+const toolsSidebar = ref<HTMLElement | null>(null)
+const { width: toolsSidebarWidth } = useElementSize(toolsSidebar)
+const preferredInspectorWidth = useLocalStorage('banner-studio-inspector-width', 0)
+const MIN_INSPECTOR_WIDTH = 240
+const maxInspectorWidth = computed(() => {
+  const available = editorWidth.value - toolsSidebarWidth.value - 40 - 240 // Toolbar and canvas space
+  return Math.max(MIN_INSPECTOR_WIDTH, Math.min(520, Math.floor(available)))
+})
+const inspectorWidth = computed(() => clampInspectorWidth(preferredInspectorWidth.value || (editorWidth.value >= 1280 ? 256 : 240)))
+const inspectorDrag = shallowRef<{ pointerId: number, startX: number, startWidth: number } | null>(null)
+
+function clampInspectorWidth(width: number) {
+  return Math.min(maxInspectorWidth.value, Math.max(MIN_INSPECTOR_WIDTH, Math.round(width)))
+}
+function startInspectorResize(event: PointerEvent) {
+  if (event.button !== 0 || inspectorDrag.value) return
+  event.preventDefault()
+  const handle = event.currentTarget as HTMLElement
+  handle.focus({ preventScroll: true })
+  handle.setPointerCapture(event.pointerId)
+  inspectorDrag.value = { pointerId: event.pointerId, startX: event.clientX, startWidth: inspectorWidth.value }
+}
+function moveInspectorResize(event: PointerEvent) {
+  const drag = inspectorDrag.value
+  if (drag?.pointerId !== event.pointerId) return
+  preferredInspectorWidth.value = clampInspectorWidth(drag.startWidth + drag.startX - event.clientX)
+}
+function stopInspectorResize(event: PointerEvent) {
+  if (inspectorDrag.value?.pointerId === event.pointerId) inspectorDrag.value = null
+}
+function onInspectorResizeKey(event: KeyboardEvent) {
+  const width = inspectorWidth.value
+  switch (event.key) {
+    case 'ArrowLeft':
+      preferredInspectorWidth.value = clampInspectorWidth(width + 24)
+      break
+    case 'ArrowRight':
+      preferredInspectorWidth.value = clampInspectorWidth(width - 24)
+      break
+    case 'Home':
+      preferredInspectorWidth.value = MIN_INSPECTOR_WIDTH
+      break
+    case 'End':
+      preferredInspectorWidth.value = maxInspectorWidth.value
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 const leftTabItems = [
   { id: 'elements' as const, label: 'Insert', icon: 'i-lucide-circle-plus' },
   { id: 'brand' as const, label: 'Brand kit', icon: 'i-lucide-palette' },
@@ -905,6 +958,7 @@ const { activeSize } = useBannerFileSize()
     <div class="flex flex-1 min-h-0 overflow-hidden">
       <!-- Left Sidebar -->
       <aside
+        ref="toolsSidebar"
         aria-label="Banner tools"
         class="relative shrink-0 min-h-0 border-r border-default flex flex-col bg-elevated"
         :class="leftPanelCollapsed ? 'w-12' : ''"
@@ -1006,9 +1060,32 @@ const { activeSize } = useBannerFileSize()
       </div>
 
       <!-- Right Inspector -->
-      <div class="w-60 shrink-0 overflow-y-auto border-l border-default bg-elevated @min-[80rem]:w-64">
-        <BannerInspector />
-      </div>
+      <aside class="relative flex min-h-0 shrink-0 border-l border-default bg-elevated" :style="{ width: `${inspectorWidth}px` }">
+        <div
+          v-if="maxInspectorWidth > MIN_INSPECTOR_WIDTH"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize inspector sidebar"
+          aria-orientation="vertical"
+          aria-controls="banner-inspector-content"
+          :aria-valuemin="MIN_INSPECTOR_WIDTH"
+          :aria-valuemax="maxInspectorWidth"
+          :aria-valuenow="inspectorWidth"
+          class="group absolute inset-y-0 -left-1 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20 focus-visible:outline-2 focus-visible:outline-primary"
+          :class="inspectorDrag ? 'bg-primary/20' : ''"
+          @pointerdown="startInspectorResize"
+          @pointermove="moveInspectorResize"
+          @pointerup="stopInspectorResize"
+          @pointercancel="stopInspectorResize"
+          @lostpointercapture="stopInspectorResize"
+          @keydown="onInspectorResizeKey"
+        >
+          <span aria-hidden="true" class="h-8 w-0.5 rounded-full bg-accented group-hover:bg-primary group-focus-visible:bg-primary" />
+        </div>
+        <div id="banner-inspector-content" class="min-w-0 flex-1 overflow-y-auto">
+          <BannerInspector />
+        </div>
+      </aside>
     </div>
 
     <!-- Timeline resize handle -->

@@ -1,6 +1,7 @@
 // Versioned, data-only soundtrack contract shared by HTML export and the render container.
 export const MAX_AUDIO_TRACKS = 32
 export const MAX_AUDIO_BYTES = 20 * 1024 * 1024
+export const MAX_VIDEO_AUDIO_BYTES = 100 * 1024 * 1024
 export function isInlineBannerAudio(src) {
   return typeof src === 'string' && src.length <= Math.ceil(MAX_AUDIO_BYTES / 3) * 4 + 80 && /^data:audio\/(?:mpeg|mp3|wav|wave|x-wav|ogg|aac|mp4|flac);base64,[A-Za-z0-9+/]+={0,2}$/.test(src)
 }
@@ -18,7 +19,11 @@ export function validateBannerAudioTracks(tracks) {
       optional[key] = t[key]
     }
     if (t.mediaEnd !== undefined && t.mediaEnd <= (t.mediaStart ?? 0)) throw new Error('Invalid banner audio trim range')
-    if (t.loop && t.mediaStart > 0 && t.mediaEnd === undefined) throw new Error('Looped trimmed audio requires a source end')
+    if (t.videoSource !== undefined) {
+      if (t.videoSource !== true || url.protocol !== 'https:') throw new Error('Invalid video soundtrack source')
+      optional.videoSource = true
+    }
+    if (t.loop && t.mediaStart > 0 && t.mediaEnd === undefined && !t.videoSource) throw new Error('Looped trimmed audio requires a source end')
     return { src: t.src, start: t.start, end: t.end, volume: t.volume, loop: t.loop, ...optional }
   })
 }
@@ -26,9 +31,12 @@ export function buildBannerAudioManifest(layers) {
   const tracks = layers.filter(l => l.type === 'audio' && l.src).map(l => ({
     src: l.src, start: l.startTime ?? 0, end: l.endTime ?? ((l.startTime ?? 0) + 3),
     volume: l.muted || l.hidden ? 0 : (l.volume ?? 1), loop: !!l.loopAudio,
+    ...(l.audioVideoSource ? { videoSource: true } : {}),
     ...Object.fromEntries(['mediaStart', 'mediaEnd', 'audioFadeIn', 'audioFadeOut'].filter(key => l[key] !== undefined).map(key => [key, l[key]]))
   }))
-  return `<script type="application/json" id="banner-audio">${JSON.stringify({ version: tracks.some(t => ['mediaStart', 'mediaEnd', 'audioFadeIn', 'audioFadeOut'].some(key => t[key] !== undefined)) ? 2 : 1, tracks }).replace(/</g, '\\u003c')}</script>`
+  const version = tracks.some(t => t.videoSource) ? 3
+    : tracks.some(t => ['mediaStart', 'mediaEnd', 'audioFadeIn', 'audioFadeOut'].some(key => t[key] !== undefined)) ? 2 : 1
+  return `<script type="application/json" id="banner-audio">${JSON.stringify({ version, tracks }).replace(/</g, '\\u003c')}</script>`
 }
 export function readBannerAudioManifest(html) {
   const matches = [...html.matchAll(/<script type="application\/json" id="banner-audio">([\s\S]*?)<\/script>/g)]
@@ -38,8 +46,9 @@ export function readBannerAudioManifest(html) {
   }
   if (matches.length !== 1) throw new Error('Duplicate banner audio manifest')
   const manifest = JSON.parse(matches[0][1])
-  if (![1, 2].includes(manifest.version)) throw new Error('Unsupported banner audio version')
+  if (![1, 2, 3].includes(manifest.version)) throw new Error('Unsupported banner audio version')
   const tracks = validateBannerAudioTracks(manifest.tracks)
+  if (manifest.version < 3 && tracks.some(track => track.videoSource)) throw new Error('Invalid video soundtrack manifest version')
   if ([...html.matchAll(/<audio\b/gi)].length !== tracks.length) throw new Error('Banner audio manifest does not match the artwork')
   return tracks
 }
@@ -56,7 +65,8 @@ export function buildBannerAudioMixArgs(tracks, paths, duration) {
     const trimmed = sourceStart > 0 || t.mediaEnd !== undefined
     if (t.loop && !trimmed) inputs.push('-stream_loop', '-1')
     if (sourceStart) inputs.push('-ss', String(sourceStart))
-    inputs.push('-t', String(Math.min(length, sourceLength)), '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mp3,wav,ogg,mov,flac,aac', '-i', paths[i])
+    const formats = t.videoSource ? 'mov,matroska,webm' : 'mp3,wav,ogg,mov,flac,aac'
+    inputs.push('-t', String(Math.min(length, sourceLength)), '-protocol_whitelist', 'file,pipe', '-format_whitelist', formats, '-i', paths[i])
     const label = `ba${i}`
     const chain = ['aresample=48000', 'aformat=channel_layouts=stereo', 'asetpts=PTS-STARTPTS']
     if (t.loop && trimmed && sourceLength < length) chain.push(`aloop=loop=-1:size=${Math.max(1, Math.round(sourceLength * 48000))}`)
