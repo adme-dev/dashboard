@@ -2,10 +2,11 @@
 import { createExportJobPoller, exportFormatLabel, exportJobTiming, summarizeExportJobs, type ExportJob } from '~/utils/bannerExportPoll'
 import { apiErrorDescription } from '~/utils/apiError'
 import { FORMATS } from '~/utils/banner-constants'
+import { downloadBlob } from '~/utils/banner-download'
 import { createBannerSocialDraftSession } from '~/utils/bannerSocialDraftSession'
 import { bannerRenderSuggestions } from '~/utils/bannerRenderSuggestions'
 
-const props = defineProps<{ projectId: string, clientId?: string | null, completed: ExportJob[], open: boolean, downloadOnly?: boolean, socialSuggestion?: { caption?: string, suggestedSchedule?: string } }>()
+const props = defineProps<{ projectId: string, projectName?: string, clientId?: string | null, completed: ExportJob[], open: boolean, downloadOnly?: boolean, socialSuggestion?: { caption?: string, suggestedSchedule?: string } }>()
 const emit = defineEmits<{ 'blocked': [value: boolean], 'pending-formats': [value: string[]] }>()
 const toast = useToast()
 const history = ref<ExportJob[]>([])
@@ -26,6 +27,9 @@ const jobs = computed(() => {
 })
 const summary = computed(() => summarizeExportJobs(jobs.value))
 const videos = computed(() => jobs.value.filter(job => job.status === 'done' && job.url).slice(0, 20))
+const selectedVideoIds = reactive(new Set<string>())
+const selectedVideos = computed(() => videos.value.filter(job => selectedVideoIds.has(job.jobId)))
+const downloading = ref(false)
 const pendingJobs = computed(() => jobs.value.filter(job => job.status !== 'done'))
 const poller = createExportJobPoller({
   fetchJobs: async () => {
@@ -48,6 +52,7 @@ watch([() => props.open, () => props.projectId], ([open], previous) => {
   if (!previous || previous[1] !== props.projectId) {
     history.value = []
     checked.value = false
+    selectedVideoIds.clear()
   }
   if (open) {
     checked.value = false
@@ -69,6 +74,43 @@ onMounted(() => {
     now.value = Date.now()
   }, 1000)
 })
+
+function videoFilename(job: ExportJob) {
+  return `${job.formatKey}-${job.jobId}.mp4`
+}
+
+function selectVideo(jobId: string, checked: boolean | 'indeterminate') {
+  if (checked === true) selectedVideoIds.add(jobId)
+  else selectedVideoIds.delete(jobId)
+}
+
+function selectReadyVideos(checked: boolean | 'indeterminate') {
+  selectedVideoIds.clear()
+  if (checked === true) for (const job of videos.value) selectedVideoIds.add(job.jobId)
+}
+
+async function downloadSelectedVideos() {
+  const selection = selectedVideos.value
+  if (!selection.length || downloading.value) return
+  const filename = `${props.projectName || 'banner'}-mp4.zip`
+  downloading.value = true
+  try {
+    const { default: JSZip } = await import('jszip')
+    const zip = new JSZip()
+    for (const job of selection) {
+      const response = await fetch(job.url!)
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('video/mp4')) {
+        throw new Error(`Could not download ${exportFormatLabel(job.formatKey, FORMATS[job.formatKey]?.name)}.`)
+      }
+      zip.file(videoFilename(job), await response.arrayBuffer())
+    }
+    downloadBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), filename)
+  } catch (error: unknown) {
+    toast.add({ title: 'Could not download selected MP4s', description: apiErrorDescription(error, 'Try downloading the selected videos again.'), color: 'error' })
+  } finally {
+    downloading.value = false
+  }
+}
 
 function canRetry(job: ExportJob) {
   return job.canRetry === true && job.status !== 'done'
@@ -184,6 +226,22 @@ async function createDraft(job: ExportJob) {
     <p v-if="!jobs.length && !loading && !loadError" class="text-xs text-muted">
       {{ downloadOnly ? 'No MP4 exports yet. Open the editor to create one.' : 'Completed MP4s will appear here for preview, download and social publishing.' }}
     </p>
+    <div v-if="videos.length > 1" class="flex flex-wrap items-center justify-between gap-2">
+      <UCheckbox
+        label="Select all ready MP4s"
+        :model-value="selectedVideos.length === videos.length ? true : selectedVideos.length ? 'indeterminate' : false"
+        :disabled="downloading"
+        @update:model-value="selectReadyVideos"
+      />
+      <UButton
+        :label="selectedVideos.length ? `Download ${selectedVideos.length} as ZIP` : 'Download ZIP'"
+        icon="i-lucide-download"
+        size="sm"
+        :disabled="!selectedVideos.length"
+        :loading="downloading"
+        @click="downloadSelectedVideos"
+      />
+    </div>
     <article v-for="job in videos" :key="job.jobId" class="rounded-lg border border-default overflow-hidden">
       <video
         :src="job.url!"
@@ -194,7 +252,14 @@ async function createDraft(job: ExportJob) {
         :aria-label="`${exportFormatLabel(job.formatKey, FORMATS[job.formatKey]?.name)} export preview`"
       />
       <div class="p-3 space-y-3">
-        <div class="text-xs font-medium">
+        <div class="flex items-center gap-2 text-xs font-medium">
+          <UCheckbox
+            v-if="videos.length > 1"
+            :aria-label="`Select ${exportFormatLabel(job.formatKey, FORMATS[job.formatKey]?.name)} MP4${job.updatedAt ? ` completed ${new Date(job.updatedAt).toLocaleString()}` : ''}`"
+            :model-value="selectedVideoIds.has(job.jobId)"
+            :disabled="downloading"
+            @update:model-value="selectVideo(job.jobId, $event)"
+          />
           {{ exportFormatLabel(job.formatKey, FORMATS[job.formatKey]?.name) }} <span class="text-muted">{{ job.width ?? FORMATS[job.formatKey]?.w }} × {{ job.height ?? FORMATS[job.formatKey]?.h }}</span>
         </div>
         <p v-if="job.updatedAt" class="text-xs text-muted">
@@ -206,7 +271,7 @@ async function createDraft(job: ExportJob) {
             icon="i-lucide-download"
             :href="job.url!"
             external
-            :download="`${job.formatKey}-${job.jobId}.mp4`"
+            :download="videoFilename(job)"
             variant="outline"
             size="sm"
           />

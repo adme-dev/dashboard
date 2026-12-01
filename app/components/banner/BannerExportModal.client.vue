@@ -5,6 +5,7 @@ import { resolveSlides, slideAtTime, slidePoster } from '~/utils/banner-slides'
 import { apiErrorDescription, apiErrorStatus } from '~/utils/apiError'
 import { FORMATS, PLATFORM_META, resolveBannerFormat } from '~/utils/banner-constants'
 import { buildBannerHTML } from '~/utils/banner-html-builder'
+import { downloadBlob } from '~/utils/banner-download'
 import type { Layer, ImageExportResult } from '~/types/banner-studio'
 import { exportFormatLabel } from '~/utils/bannerExportPoll'
 import type { ExportJob } from '~/utils/bannerExportPoll'
@@ -154,15 +155,6 @@ function getScaledLayers(fmtKey: string): Layer[] {
     if (n.fontSize) n.fontSize = Math.max(7, Math.round(n.fontSize * Math.min(sx, sy)))
     return n
   })
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function downloadHTML(html: string, filename: string) {
@@ -758,6 +750,7 @@ const exportButtonLabel = computed(() => {
           v-if="state.project?.id && isVideoExport"
           :key="state.project.id"
           :project-id="state.project.id"
+          :project-name="state.project.name"
           :client-id="state.project.clientId"
           :completed="currentJobs"
           :social-suggestion="props.socialSuggestion"

@@ -22,6 +22,7 @@ const emit = defineEmits<{ 'update:open': [value: boolean] }>()
         v-if="props.open"
         :key="props.projectId"
         :project-id="props.projectId"
+        :project-name="props.projectName"
         :client-id="props.clientId"
         :completed="[]"
         :open="props.open"
