@@ -24,6 +24,7 @@ export interface ClientReportPrintSources<TCore> {
   dealerContext: PromiseSettledResult<unknown>
   googlePmax: PromiseSettledResult<unknown>
   googleSearch: PromiseSettledResult<unknown>
+  metaActions: PromiseSettledResult<unknown>
   meta: PromiseSettledResult<unknown>
   ga4All: PromiseSettledResult<unknown>
   gbp: PromiseSettledResult<unknown>
@@ -104,6 +105,9 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
   const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity] = await channelPromise
   if (!isCurrent()) return null
 
+  const metaActions = core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0)
+    ? (await Promise.allSettled([fetcher('/api/portal/analytics/meta-campaign-detail', { ...dates, detail: 'actions' })]))[0]!
+    : NOT_NEEDED
   const needSearch = channelHasSearchRows(googleSearch!)
   const needGa4 = channelHasGa4(ga4All!)
   const [searchRes, ga4Res] = await Promise.all([
@@ -117,6 +121,7 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     dealerContext: dealerContext!,
     googlePmax: googlePmax!,
     googleSearch: googleSearch!,
+    metaActions,
     meta: meta!,
     ga4All: ga4All!,
     gbp: gbp!,
