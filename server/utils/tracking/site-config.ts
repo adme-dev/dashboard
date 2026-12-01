@@ -116,7 +116,8 @@ export async function resolveSiteByWriteKey(
       `SELECT id, client_id, name, write_key, allowed_origins, enforce_origin, spa, consent_mode,
               lead_selectors, vehicle_page_patterns, retention_days, is_active, provider_tracking
          FROM tracking_sites
-        WHERE write_key = $1 AND is_active = TRUE`,
+        WHERE write_key = $1 AND is_active = TRUE
+          AND NOT EXISTS (SELECT 1 FROM driveagent_bridge_links link WHERE link.tracking_site_id=tracking_sites.id)`,
       [writeKey]
     )
     const site = row ? mapRow(row) : null

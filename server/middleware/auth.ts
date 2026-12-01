@@ -118,6 +118,7 @@ const SOCIAL_MEDIA_CAPABILITY_PATH = /^\/api\/public\/social-media\/v1\.[A-Za-z0
 // Keep this exact-match allowlist narrow: Workflow mutation routes still use
 // the normal staff-session boundary.
 const selfAuthenticatingRoutes = new Set([
+  '/api/internal/driveagent/bridge',
   // Fixed-client newsroom delivery verifies x-newsroom-secret in its handler.
   '/api/internal/newsroom/social',
   // audio-jobs Worker storyboard render authority; the handler verifies the

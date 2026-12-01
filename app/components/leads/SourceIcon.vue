@@ -4,6 +4,7 @@ import type { LeadSource } from '~/types'
 const props = defineProps<{ source: LeadSource; size?: 'sm' | 'md' }>()
 
 const ICONS: Record<LeadSource, string> = {
+  driveagent: 'i-lucide-car',
   meta: 'i-lucide-facebook',
   google: 'i-lucide-search',
   manual: 'i-lucide-pencil',
@@ -12,6 +13,7 @@ const ICONS: Record<LeadSource, string> = {
   email: 'i-lucide-mail',
 }
 const TITLES: Record<LeadSource, string> = {
+  driveagent: 'DriveAgent dealer enquiry',
   meta: 'Meta Lead Ads',
   google: 'Google Lead Forms',
   manual: 'Manual entry',
