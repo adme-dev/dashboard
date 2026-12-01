@@ -177,6 +177,26 @@ it('exports the second slide of a portrait set at its own midpoint, scale and JP
   expect(mocks.put.mock.calls[0]![0]).toMatch(/^banner-slide-images\//)
 })
 
+it('keeps the saved timeline but only loads media needed for the exported slide', async () => {
+  const layer = { type: 'image', x: 0, y: 0, w: 1200, h: 1200, opacity: 1, clipToPresence: true }
+  mocks.load.mockResolvedValueOnce({ project: { id: 'project', canvasData: { custom_1200x1200: {
+    layers: [
+      { ...layer, id: 1, startTime: 0, endTime: 2, src: '/previous-slide.jpg' },
+      { ...layer, id: 2, startTime: 2, endTime: 4, src: '/requested-slide.jpg' },
+      { ...layer, id: 3, startTime: 2, endTime: 4, src: '/hidden-layer.jpg', hidden: true },
+      { ...layer, id: 4, startTime: 4, endTime: 6, src: '/following-slide.jpg' }
+    ],
+    slides: ['a', 'b', 'c'].map(id => ({ id, name: id, duration: 2 })),
+    playback: { duration: 6, loopCount: 1 }
+  } } }, fonts: [] })
+  await bannerShareImage(event as never, mocks.load, false, { index: 1, scale: 1, quality: 90 })
+  const { html } = mocks.screenshot.mock.calls[0]![1]
+  expect(html).toContain('/requested-slide.jpg')
+  expect(html).not.toMatch(/previous-slide\.jpg|hidden-layer\.jpg|following-slide\.jpg/)
+  expect(html).toContain('data-id="4"')
+  expect(html).toContain('window.__engagrFrame.seek(3)')
+})
+
 it('plans separately named JPEGs for selected slides in all three PMax sizes', async () => {
   const { planSlideDownloads } = await import('../../app/utils/banner-slide-downloads')
   const sizes = ['custom_1200x628', 'custom_1200x1200', 'custom_1200x1500']

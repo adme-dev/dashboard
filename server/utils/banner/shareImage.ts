@@ -54,7 +54,7 @@ export async function bannerShareImage(event: H3Event, load = () => loadPublicBa
   const scale = slideExport?.scale ?? Math.min(1, (gallery ? 480 : 1200) / Math.max(format.w, format.h))
   const width = Math.max(1, Math.round(format.w * scale)), height = Math.max(1, Math.round(format.h * scale))
   const html = buildBannerHTML(key, board.layers.filter(layer => layer.type !== 'audio'), {
-    pausedAt: time, playback: board.playback, bgColor: board.bgColor, customFonts,
+    pausedAt: time, loadOnlyFrameMedia: Boolean(slideExport), playback: board.playback, bgColor: board.bgColor, customFonts,
     baseUrl: 'https://app.xeroflow.io'
   }).replace('</head>', `<style>body{width:${width}px;height:${height}px;overflow:hidden}.ad{transform:scale(${scale});transform-origin:top left}</style></head>`)
   if (html.length > 2 * 1024 * 1024) throw createError({ statusCode: 413, statusMessage: 'Artwork preview is too large' })

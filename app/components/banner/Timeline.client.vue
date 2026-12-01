@@ -1270,17 +1270,18 @@ onUnmounted(() => {
               >
                 <!-- Presence bar group (draggable) -->
                 <div
-                  class="presence-bar-group group/presence absolute top-1"
+                  class="presence-bar-group group/presence absolute"
+                  :class="layer.type === 'image' ? 'top-2' : 'top-1'"
                   :style="{
                     left: `${(layer.startTime || 0) * pxPerSec}px`,
                     width: `${((layer.endTime || 3) - (layer.startTime || 0)) * pxPerSec}px`,
-                    height: `${laneHeight(layer) - 8}px`
+                    height: `${laneHeight(layer) - (layer.type === 'image' ? 16 : 8)}px`
                   }"
                 >
                   <!-- Full presence bar -->
                   <div
                     class="absolute inset-x-0 rounded-sm cursor-grab active:cursor-grabbing"
-                    :class="layer.type === 'audio' || layer.type === 'video' ? 'inset-y-0' : 'inset-y-1'"
+                    :class="['audio', 'video', 'image'].includes(layer.type) ? 'inset-y-0' : 'inset-y-1'"
                     :title="`Drag to move ${layer.name}`"
                     :style="{
                       backgroundColor: getLayerColor(layer),

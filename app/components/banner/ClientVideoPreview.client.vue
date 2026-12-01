@@ -24,6 +24,7 @@ const result = ref<VideoStatus | null>(null)
 const knownVideos = ref<VideoStatus[]>(props.initialVideos || [])
 const error = ref('')
 const preparing = ref(false)
+const waitingForCapacity = ref(false)
 const playbackVersion = ref(0)
 const mode = ref<'artwork' | 'social'>('artwork')
 const zoom = ref<number | null>(null)
@@ -73,6 +74,7 @@ async function load(retry = false) {
   const signal = controller.signal
   const deadline = setTimeout(() => controller.abort(), 15000)
   error.value = ''
+  waitingForCapacity.value = false
   preparing.value = true
   const current = () => request === generation
   try {
@@ -84,9 +86,9 @@ async function load(retry = false) {
     if (!result.value) throw new Error('Artwork size unavailable')
     const recoveryKey = `${basePath.value}:${key}:${result.value.revision}`
     if (result.value.status === 'queued' && result.value.canRetry && !recoveredQueues.has(recoveryKey)) {
-      recoveredQueues.add(recoveryKey)
       await $fetch(endpoint.value, { method: 'POST', body: { formatKey: key, retry: true }, signal, retry: false })
       if (!current()) return
+      recoveredQueues.add(recoveryKey)
       result.value = { ...result.value, canRetry: false }
     }
     if (result.value.status === 'missing') {
@@ -98,7 +100,17 @@ async function load(retry = false) {
   } catch (cause) {
     const failure = cause as { data?: { statusMessage?: string }, statusCode?: number, status?: number }
     if (!current()) return
-    if ([404, 410].includes(failure?.statusCode || failure?.status)) {
+    const status = failure?.statusCode || failure?.status
+    if (status === 429) {
+      const resetAt = failure.data?.statusMessage?.match(/after (\S+)$/)?.[1]
+      const wait = resetAt ? Date.parse(resetAt) - Date.now() : NaN
+      if (wait > 0 && wait <= 600_000) {
+        waitingForCapacity.value = true
+        timer = setTimeout(() => load(retry), wait + 1000)
+        return
+      }
+    }
+    if ([404, 410].includes(status)) {
       video.value?.pause()
       result.value = null
     }
@@ -115,6 +127,7 @@ watch(() => [basePath.value, active.value?.key], ([token], previous) => {
   result.value = null
   error.value = ''
   preparing.value = false
+  waitingForCapacity.value = false
   posterFailed.value = false
   iteration = 1
   zoom.value = null
@@ -248,6 +261,10 @@ function mediaError() {
           <UIcon name="i-lucide-info" class="size-8 text-muted" />
           <p>This size needs a separate preview export. Contact the team for a video.</p>
         </template>
+        <template v-else-if="waitingForCapacity">
+          <p class="font-medium">Waiting to prepare the latest preview</p>
+          <p class="max-w-sm text-sm text-muted">Preview preparation is temporarily limited. This page will retry automatically.</p>
+        </template>
         <template v-else-if="result?.status === 'failed'">
           <p>The video could not be prepared.</p>
         </template>
@@ -261,7 +278,7 @@ function mediaError() {
           </p>
         </template>
         <UButton
-          v-if="result?.canRetry"
+          v-if="result?.canRetry && !waitingForCapacity"
           color="neutral"
           :loading="preparing"
           @click="load(true)"
