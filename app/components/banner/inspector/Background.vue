@@ -333,6 +333,12 @@ function removeBgImage() {
             />
           </div>
 
+          <BannerInspectorClipVolume
+            v-if="bgSourceType === 'video'"
+            :model-value="activeBg.videoVolume"
+            @update:model-value="volume => setBgProp('videoVolume', volume)"
+          />
+
           <!-- Fit selector -->
           <div>
             <label class="text-[10px] text-(--ui-text-muted)">Object Fit</label>

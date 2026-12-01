@@ -211,21 +211,11 @@ function fillCanvas() {
         @update:model-value="(value) => set({ mediaLoop: value === true })"
       />
     </UFormField>
-    <UFormField label="Clip volume (%)" help="0% is muted. Adjusts the sound recorded in this video." size="xs">
-      <UInput
-        class="w-full"
-        type="number"
-        min="0"
-        max="100"
-        size="xs"
-        :disabled="disabled || !selectedLayer.src"
-        :model-value="Math.round((selectedLayer.videoVolume ?? 0) * 100)"
-        @change="event => {
-          const value = (event.target as HTMLInputElement).valueAsNumber
-          if (Number.isFinite(value)) set({ videoVolume: Math.max(0, Math.min(100, value)) / 100 })
-        }"
-      />
-    </UFormField>
+    <BannerInspectorClipVolume
+      :model-value="selectedLayer.videoVolume"
+      :disabled="disabled || !selectedLayer.src"
+      @update:model-value="videoVolume => set({ videoVolume })"
+    />
     <UFormField label="Video fit">
       <USelect
         :model-value="selectedLayer.fit ?? 'cover'"

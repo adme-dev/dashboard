@@ -25,6 +25,8 @@ it('exports video sound only when enabled and preserves the clip clock in both H
       src: video.src, start: 1, end: 2, volume: 0.45, loop: true,
       mediaStart: 0.1, mediaEnd: 0.6, videoSource: true
     }])
+    const background = { ...video, type: 'bg', srcType: 'video', videoVolume: 0.45 } as const
+    expect(readBannerAudioManifest(build('mrec', [background]))).toEqual(readBannerAudioManifest(html))
   }
 })
 
