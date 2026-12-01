@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { consumeMcpRequestClaim } from '../../server/utils/ai/mcp/requestClaim'
 import { digestMcpRequestBody, MCP_REQUEST_AUDIENCE, signMcpRequestClaim } from '../../shared/utils/mcpRequestClaim'
-import { marketingBridgeTools, resolveOwnerBridge, runBridgeTool } from '../../server/utils/ai/mcp/bridgeTools'
+import { marketingBridgeTools, resolveOwnerBridgeMcpExecutions, runBridgeTool } from '../../server/utils/ai/mcp/bridgeTools'
 import type { ToolContext } from '../../server/utils/ai/toolContext'
 import type { McpProjectionContext } from '../../server/utils/ai/mcp/project'
 import type { LeadTransactionClient } from '../../server/utils/leads/db'
@@ -52,7 +52,7 @@ describe('scoped bridge tool execution', () => {
 
     const owner = context()
     const tool = 'owner_configure_driveagent_bridge'
-    const entry = resolveOwnerBridge({ governanceBypass: true } as McpProjectionContext).find(t => t.name === tool)!
+    const entry = resolveOwnerBridgeMcpExecutions({ governanceBypass: true } as McpProjectionContext).find(t => t.name === tool)!
     const body = { userId, tool, args: config }
     const signingSecret = randomBytes(32).toString('hex')
     const path = '/api/internal/mcp/call'

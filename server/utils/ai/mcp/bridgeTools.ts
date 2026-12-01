@@ -55,10 +55,10 @@ function toolsFor(prefix: 'owner' | 'marketing'): AiTool<unknown>[] {
 
 export const marketingBridgeTools = toolsFor('marketing')
 const ownerTools = toolsFor('owner')
-export function projectOwnerBridge(context: McpProjectionContext) {
+export function projectOwnerBridgeMcpSuite(context: McpProjectionContext) {
   return context.governanceBypass ? ownerTools.map(toMcpToolManifest) : []
 }
-export function resolveOwnerBridge(context: McpProjectionContext): McpExecutionDescriptor[] {
+export function resolveOwnerBridgeMcpExecutions(context: McpProjectionContext): McpExecutionDescriptor[] {
   return context.governanceBypass
     ? ownerTools.map(tool => ({
         name: tool.name, canonicalName: tool.name, tool, kind: 'supplemental',

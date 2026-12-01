@@ -195,8 +195,11 @@ describe('authoritative registered MCP suite projection', () => {
     const executions = resolveGodModeMcpExecutions(ownerContext)
 
     expect(manifests).toHaveLength(executions.length)
-    // Includes the six active-owner inventory-feed tools and seven owner dealer-feed admin tools.
-    expect(manifests).toHaveLength(194)
+    // The three DriveAgent bridge operations are available alongside the existing owner tools.
+    expect(manifests).toHaveLength(197)
+    expect(manifests.map(tool => tool.name)).toEqual(expect.arrayContaining([
+      'owner_diagnose_driveagent_bridge', 'owner_configure_driveagent_bridge', 'owner_verify_driveagent_bridge'
+    ]))
     expect(new Set(executions.map(execution => execution.name)).size).toBe(executions.length)
     expect(manifests.map(manifest => manifest.name)).toContain('list_video_source_assets')
     expect(manifests.map(manifest => manifest.name)).toContain('propose_promote_creative_asset')

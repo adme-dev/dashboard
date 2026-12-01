@@ -1,4 +1,4 @@
-import { projectOwnerBridge, resolveOwnerBridge } from './bridgeTools'
+import { projectOwnerBridgeMcpSuite, resolveOwnerBridgeMcpExecutions } from './bridgeTools'
 import { projectTask4StaffSuite, resolveTask4StaffExecutions } from './marketingTask4Tools'
 import { z } from 'zod'
 import { hasWriteScope, isWriteScopeToolName } from './scope'
@@ -114,7 +114,7 @@ const suiteDefinitions: RegisteredMcpSuite[] = [
     executions: resolveGoogleAdsMcpExecutions,
     sourceProjectors: [projectGoogleAdsTools]
   },
-  { key: 'owner-driveagent-bridge', project: projectOwnerBridge, executions: resolveOwnerBridge },
+  { key: 'owner-driveagent-bridge', project: projectOwnerBridgeMcpSuite, executions: resolveOwnerBridgeMcpExecutions },
   { key: 'owner-inventory-feeds', project: projectOwnerFeedMcpSuite, executions: resolveOwnerFeedMcpExecutions },
   { key: 'owner-dealer-feed-admin', project: projectOwnerDealerFeedAdminMcpSuite, executions: resolveOwnerDealerFeedAdminMcpExecutions },
   {

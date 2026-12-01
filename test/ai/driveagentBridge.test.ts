@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { authenticateBridge, bridgeConsent, messageSchema } from '../../server/utils/driveagent/contract'
 import { configureSchema } from '../../server/utils/driveagent/management'
-import { marketingBridgeTools, resolveOwnerBridge, runBridgeTool } from '../../server/utils/ai/mcp/bridgeTools'
+import { marketingBridgeTools, resolveOwnerBridgeMcpExecutions, runBridgeTool } from '../../server/utils/ai/mcp/bridgeTools'
 import { isWriteScopeToolName } from '../../server/utils/ai/mcp/scope'
 import type { McpProjectionContext } from '../../server/utils/ai/mcp/project'
 import type { ToolContext } from '../../server/utils/ai/toolContext'
@@ -37,8 +37,8 @@ describe('DriveAgent signed messages', () => {
 })
 describe('DriveAgent MCP authority', () => {
   it('projects matching schemas, uses the owner transaction coordinator and rejects direct mutations', async () => {
-    const owner = resolveOwnerBridge({ governanceBypass: true } as McpProjectionContext)
-    expect(resolveOwnerBridge({ governanceBypass: false } as McpProjectionContext)).toEqual([])
+    const owner = resolveOwnerBridgeMcpExecutions({ governanceBypass: true } as McpProjectionContext)
+    expect(resolveOwnerBridgeMcpExecutions({ governanceBypass: false } as McpProjectionContext)).toEqual([])
     expect(owner.map(t => t.name.replace('owner_', 'marketing_'))).toEqual(marketingBridgeTools.map(t => t.name))
     for (const [i, t] of owner.entries()) expect(t.tool.parameters).toBe(marketingBridgeTools[i]!.parameters)
     const input = { clientId: randomUUID(), trackingSiteId: randomUUID(), dealerId: randomUUID(), dealerCode: 'test', domain: 'dealer.invalid' }
