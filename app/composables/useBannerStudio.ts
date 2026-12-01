@@ -243,12 +243,20 @@ export function useBannerStudio() {
 
   function addMediaToLayouts(asset: BannerAsset, targetKey = state.activeKey, point?: { x: number, y: number }, allLayouts = state.layoutView === 'all'): number {
     if (!asset.url) throw new Error('Choose available media.')
-    return placeMedia(targetKey, allLayouts, format => bannerAssetLayer(asset, format), point)
+    return placeLayer(targetKey, allLayouts, format => bannerAssetLayer(asset, format), point)
+  }
+
+  function addTextToLayouts(text: Partial<Layer>) {
+    return placeLayer(state.activeKey, true, (format) => {
+      const w = Math.min(format.w, text.w ?? 200)
+      const h = Math.min(format.h, text.h ?? 40)
+      return { ...text, type: 'text', w, h, x: (format.w - w) / 2, y: (format.h - h) / 2 }
+    })
   }
 
   function addBrandLogoToAllLayouts(logo: BrandKitLogo, width: number, height: number) {
     if (!(width > 0 && height > 0) || !logo.url) throw new Error('Choose an available logo.')
-    return placeMedia(state.activeKey, true, format => {
+    return placeLayer(state.activeKey, true, format => {
       const scale = Math.min(format.w * 0.4 / width, format.h * 0.3 / height, 1)
       const w = width * scale, h = height * scale
       return { type: 'image', isLogo: true, name: logo.name, src: logo.url, fit: 'contain',
@@ -256,11 +264,11 @@ export function useBannerStudio() {
     })
   }
 
-  function placeMedia(targetKey: string, allLayouts: boolean, makeLayer: (format: { w: number, h: number }) => Partial<Layer>, point?: { x: number, y: number }) {
+  function placeLayer(targetKey: string, allLayouts: boolean, makeLayer: (format: { w: number, h: number }) => Partial<Layer>, point?: { x: number, y: number }) {
     const origin = resolveBannerFormat(targetKey)
     if (!origin || !state.setKeys.includes(targetKey)) throw new Error('Choose an available canvas.')
     const keys = allLayouts ? [...state.setKeys] : [targetKey]
-    if (!keys.length) throw new Error('Open a banner design before adding media.')
+    if (!keys.length) throw new Error('Open a banner design before adding a layer.')
     const activeRanges = slideRanges(resolveSlides(state.sets[state.activeKey]))
     const activeSlideIndex = Math.max(0, activeRanges.findIndex(slide => slide.id === currentSlide.value?.id))
     const targets = keys.map((key) => {
@@ -271,7 +279,7 @@ export function useBannerStudio() {
       const slide = ranges[Math.min(activeSlideIndex, ranges.length - 1)]
       return { key, board, format, slide, hasMultipleSlides: ranges.length > 1 || !!board.slides?.length }
     })
-    const linkId = `media:${nextId()}`
+    const linkId = `insert:${nextId()}`
     const added: Array<{ key: string, layer: Layer }> = []
     withCanvasUndo(() => {
       for (const { key, board, format, slide, hasMultipleSlides } of targets) {
@@ -281,13 +289,17 @@ export function useBannerStudio() {
           partial.x = Math.max(0, Math.min(format.w - partial.w!, point.x / origin.w * format.w - partial.w! / 2))
           partial.y = Math.max(0, Math.min(format.h - partial.h!, point.y / origin.h * format.h - partial.h! / 2))
         }
+        let endTime: number | undefined = hasMultipleSlides ? slide.end : Math.max(state.duration, slide.end)
+        if (!hasMultipleSlides && partial.type === 'text') {
+          endTime = (board.layers.length || board.playback?.duration) ? slide.end : undefined
+        }
         const layer = migrateLayer({
           ...partial,
           id: nextId(), linkId,
           zIndex: Math.max(0, ...board.layers.filter(item => !item.slideTransitionFor).map(item => item.zIndex)) + 1,
           opacity: 1,
           startTime: hasMultipleSlides ? slide.start : 0,
-          endTime: hasMultipleSlides ? slide.end : Math.max(state.duration, slide.end),
+          endTime,
           ...(hasMultipleSlides ? { slideId: slide.id, clipToPresence: true } : {})
         })
         board.layers.push(layer)
@@ -682,6 +694,27 @@ export function useBannerStudio() {
   }
 
   // ── Artboard operations ───────────────
+
+  function setArtboardBackground(color: string) {
+    const updates = (state.layoutView === 'all' ? state.setKeys : [state.activeKey]).flatMap((key) => {
+      const board = state.sets[key]
+      if (!board) return []
+      const background = board.layers.filter(layer => layer.type === 'bg').sort((a, b) => a.startTime - b.startTime)[0]
+      return board.bgColor === color && (!background || background.bgColor === color) ? [] : [{ key, board, background }]
+    })
+    if (!updates.length) return
+    withCanvasUndo(() => {
+      for (const { board, background } of updates) {
+        board.bgColor = color
+        if (background) background.bgColor = color
+      }
+    })
+    for (const { key, background } of updates) {
+      if (background) {
+        try { useBannerRealtime().sendLayerUpdate(background.id, key, { bgColor: color }) } catch {}
+      }
+    }
+  }
 
   function zoomToFitFormat(fmtKey: string, viewport?: { width: number; height: number }, maxScale = 1) {
     const fmt = FORMATS[fmtKey]
@@ -1547,6 +1580,8 @@ export function useBannerStudio() {
     addLayer,
     addMotorStackImageToAllLayouts,
     addMediaToLayouts,
+    addTextToLayouts,
+    setArtboardBackground,
     addBrandLogoToAllLayouts,
     addMotorStackOfferToAllLayouts,
     addLayerSet,

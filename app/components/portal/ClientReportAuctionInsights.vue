@@ -49,7 +49,7 @@ const columns = [
 ]
 
 const rows = computed(() =>
-  props.data.ownImpressionShare.map(r => ({
+  props.data.ownImpressionShare.filter(r => r.channel.toLowerCase() === 'search').map(r => ({
     campaignName: r.campaignName,
     channel: r.channel,
     spend: r.currency ? `${r.currency} ${r.spend.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—',

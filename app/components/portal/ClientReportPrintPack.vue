@@ -327,6 +327,7 @@ export interface ClientReportPrintPackData {
   googleSearch: { rows: GoogleCampaignRow[], currency?: string | null } | null
   googleSearchAdGroups: GoogleDetailResponse | null
   googleSearchKeywords: GoogleDetailResponse | null
+  metaLeadSplit?: { onsite: number, website: number } | null
   meta: MetaReportPayload | null
   ga4All: Ga4SummaryPayload | null
   ga4PaidSearch: Ga4SummaryPayload | null
@@ -710,7 +711,7 @@ const tiktokCampaigns = computed(() =>
 // --- Auction Insights & Conversion Actions ---
 const ownImpressionShare = computed(() =>
   boundPrintRows(
-    props.pack.core.auctionInsights.ownImpressionShare || [],
+    (props.pack.core.auctionInsights.ownImpressionShare || []).filter(r => r.channel.toLowerCase() === 'search'),
     CLIENT_REPORT_PRINT_LIMITS.impressionShare,
     'Google Ads campaigns',
     'Google Ads detail CSV'
@@ -839,7 +840,7 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
     {
       key: 'auction_insights',
       label: 'Search Impression Share & Auction Insights',
-      included: true,
+      included: ownImpressionShare.value.rows.length > 0,
       statusLabel: ownImpressionShare.value.rows.length ? 'Included (own Search share)' : 'Competitor shares unavailable',
       reason: 'Competitor Auction Insights shares are not exposed via the Google Ads API; own Search Impression Share is shown where available.'
     },
@@ -866,7 +867,8 @@ const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
   ]
 })
 
-const excludedSections = computed(() => sectionAvailability.value.filter(s => !s.included))
+const errorKeys: Record<string, string> = { google_pmax: 'googlePmax', google_search: 'googleSearch', ga4: 'ga4All' }
+const includedSections = computed(() => sectionAvailability.value.filter(s => s.included || props.pack.sectionErrors[errorKeys[s.key] ?? s.key]))
 
 const firstPartyModel = computed(() => props.pack.firstPartyActivity ? buildFirstPartyViewModel(props.pack.firstPartyActivity) : null)
 
@@ -876,6 +878,8 @@ const firstPage = computed(() => buildClientReportFirstPage({
   timezone: props.pack.core.cover.reportingTimezone,
   period: props.pack.core.cover.period,
   expectedDays: props.pack.core.cover.expectedDays,
+  shopper: props.pack.firstPartyActivity?.shopper,
+  metaLeadSplit: props.pack.metaLeadSplit,
   provisional: props.pack.core.cover.provisional,
   crmEnquiries: props.pack.core.cover.crmLeadsSelected,
   ga4MappedProperties: props.pack.core.cover.ga4MappedProperties,
@@ -957,9 +961,9 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <span class="print-kpi-note">Google Ads call reporting across campaigns</span>
           </div>
           <div class="print-kpi-card">
-            <span class="print-kpi-label">Vehicle-to-enquiry journeys</span>
+            <span class="print-kpi-label">Vehicle view followed by form submit</span>
             <strong class="print-kpi-value">{{ pack.dealerContext?.journeys != null ? fmtInt(pack.dealerContext.journeys) : 'Not available' }}</strong>
-            <span class="print-kpi-note">Website sessions with a vehicle view before enquiry</span>
+            <span class="print-kpi-note">Website sessions with a vehicle view before a form submission. Enquiry receipt is measured separately.</span>
           </div>
         </div>
         <p class="print-footnote">
@@ -990,7 +994,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in sectionAvailability" :key="item.key">
+            <tr v-for="item in includedSections" :key="item.key">
               <td>
                 <strong>{{ item.label }}</strong>
               </td>
@@ -1507,6 +1511,9 @@ const firstPage = computed(() => buildClientReportFirstPage({
         Selected: {{ metaSelected.start }} – {{ metaSelected.end }} ({{ metaSelected.observedDays }}/{{ pack.core.cover.expectedDays }} days with reported activity)
         <span v-if="metaSelectedCurrency"> · Currency: {{ metaSelectedCurrency }}</span>
         <span v-if="pack.meta.context.earliestMetaConversionDate"> · Meta conversion history from {{ pack.meta.context.earliestMetaConversionDate }}</span>
+      </p>
+      <p class="print-footnote">
+        {{ pack.metaLeadSplit ? `Meta-attributed leads: ${pack.metaLeadSplit.onsite} on-platform and ${pack.metaLeadSplit.website} on the website.` : 'An exclusive Meta lead split could not be verified for this period.' }}
       </p>
       <p v-if="!metaSelectedCurrency" class="print-footnote">
         Meta account currency is unspecified or mixed across linked accounts; combined monetary totals are withheld (“—”).
@@ -2410,22 +2417,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
       </p>
     </section>
 
-    <section v-if="excludedSections.length" class="print-chapter">
-      <h2>
-        Sections without data in this period
-      </h2>
-      <p class="print-meta">
-        Channels without connected accounts or reported activity for {{ pack.startDate }} – {{ pack.endDate }} are omitted from the detailed tables above.
-      </p>
-      <ul class="print-list">
-        <li v-for="item in excludedSections" :key="item.key">
-          <strong>{{ item.label }}</strong> ({{ item.statusLabel }}): {{ item.reason }}
-        </li>
-      </ul>
-    </section>
-
-    <!-- 8. AUCTION INSIGHTS & SEARCH IMPRESSION SHARE -->
-    <section class="print-chapter print-page-break">
+    <section v-if="ownImpressionShare.rows.length" class="print-chapter print-page-break">
       <h2>
         Search Impression Share &amp; Auction Insights
       </h2>

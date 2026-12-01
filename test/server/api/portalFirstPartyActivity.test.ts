@@ -58,7 +58,7 @@ it('caches per signed-in dealer and period, and serves a hit without re-reading'
   vi.mocked(getFirstPartyActivityReport).mockResolvedValue({ fresh: true } as never)
   await handler(event('startDate=2026-02-01&endDate=2026-02-28'))
   const [, key, , ttl] = vi.mocked(kvPut).mock.calls[0]!
-  expect(key).toBe('report:first-party:v2:dealer-x:Australia/Melbourne:2026-02-01:2026-02-28:none')
+  expect(key).toBe('report:first-party:v3:dealer-x:Australia/Melbourne:2026-02-01:2026-02-28:none')
   expect(ttl).toBe(3600)
 
   expect(vi.mocked(kvPut).mock.calls[0]![2]).toMatchObject({ report: { fresh: true } })

@@ -38,7 +38,7 @@ const GEN_WRITE_NAMES = new Set(generationTools.map(t => t.name).filter(n => !is
  * Single source of truth used by both the manifest filter (tools.post) and execution gate (call.post).
  */
 export function isWriteScopeToolName(name: string): boolean {
-  return name === 'remember'
+  return name === 'remember' || name === 'owner_configure_driveagent_bridge'
     || isDepartmentWriteTool(name)
     || name === MCP_CONFIRM_TOOL
     || resolveProposeAction(name) !== null

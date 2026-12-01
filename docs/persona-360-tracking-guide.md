@@ -363,3 +363,7 @@ refreshed in this dispatch. Their staff-GTM, review and template descriptions ma
 be stale and are not release evidence. No dealer/container was selected here;
 dealer-specific current-source, guide, wiki and Conversion Delivery inspection
 remains required before recording actual ownership evidence.
+
+### DriveAgent-hosted dealers
+
+The signed DriveAgent bridge receives server-side website activity and accepted enquiries for an explicitly linked dealer and tracking site. Marketing and owner MCP tools preview the link and report scoped consent, duplicate and attribution counts. See the [receiver contract and sender rollout](architecture/driveagent-xeroflow-bridge-contract.md).

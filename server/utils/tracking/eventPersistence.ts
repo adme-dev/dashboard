@@ -62,6 +62,11 @@ function insertParams(row: TrackingEventRow): unknown[] {
   ]
 }
 
+export async function insertTrackingEvent(db: TransactionClient, row: TrackingEventRow) {
+  const inserted = await db.query(INSERT_TRACKING_EVENT_SQL, insertParams(row))
+  return Boolean(inserted.rows?.length)
+}
+
 export function createTrackingEventPersistence(deps: TrackingEventPersistenceDeps = defaultDeps) {
   return {
     async persist(input: {
@@ -96,8 +101,8 @@ export function createTrackingEventPersistence(deps: TrackingEventPersistenceDep
         }
 
         for (const row of input.rows) {
-          const inserted = await db.query(INSERT_TRACKING_EVENT_SQL, insertParams(row))
-          if (!inserted.rows?.length) {
+          const inserted = await insertTrackingEvent(db, row)
+          if (!inserted) {
             // A retry of a successfully stored candidate is also a recovery
             // opportunity if its earlier confirmation query failed.
             await reconcileBrowserLead(row)

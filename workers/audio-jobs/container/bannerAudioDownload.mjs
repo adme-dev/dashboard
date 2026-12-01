@@ -16,7 +16,7 @@ export async function resolveAudioDownloadUrl(value, resolve = lookup) {
   return { url, address: addresses[0].address }
 }
 
-export async function downloadBannerAudio(value, redirects = 0) {
+export async function downloadBannerAudio(value, redirects = 0, maxBytes = MAX_AUDIO_BYTES) {
   if (isInlineBannerAudio(value)) {
     const bytes = Buffer.from(value.slice(value.indexOf(',') + 1), 'base64')
     if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) throw new Error('Invalid inline audio size')
@@ -37,11 +37,11 @@ export async function downloadBannerAudio(value, redirects = 0) {
         return resolve({ redirect: new URL(res.headers.location, url).href })
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`Audio download failed (${res.statusCode})`)) }
-      if (Number(res.headers['content-length']) > MAX_AUDIO_BYTES) { res.destroy(); return reject(new Error('Audio asset exceeds 20 MB')) }
+      if (Number(res.headers['content-length']) > maxBytes) { res.destroy(); return reject(new Error('Soundtrack source exceeds its size limit')) }
       const chunks = []; let size = 0
       res.on('data', chunk => {
         size += chunk.length
-        if (size > MAX_AUDIO_BYTES) { res.destroy(); reject(new Error('Audio asset exceeds 20 MB')); return }
+        if (size > maxBytes) { res.destroy(); reject(new Error('Soundtrack source exceeds its size limit')); return }
         chunks.push(chunk)
       })
       res.on('error', reject)
@@ -50,5 +50,5 @@ export async function downloadBannerAudio(value, redirects = 0) {
     req.on('error', () => reject(new Error('Audio download failed')))
     req.end()
   })
-  return result.redirect ? downloadBannerAudio(result.redirect, redirects + 1) : result.bytes
+  return result.redirect ? downloadBannerAudio(result.redirect, redirects + 1, maxBytes) : result.bytes
 }

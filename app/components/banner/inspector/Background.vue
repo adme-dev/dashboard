@@ -4,7 +4,7 @@ import { ANIM_IN, EASES, EASE_GROUPS, easeSvgPath } from '~/utils/banner-constan
 import { layerSlideId } from '~/utils/banner-slides'
 import { createBannerUploadSession } from '~/utils/bannerUpload'
 
-const { state, activeLayers, selectedLayer, currentSlide, updateLayer, addBgLayer, removeLayer } = useBannerStudio()
+const { state, activeLayers, selectedLayer, currentSlide, updateLayer, addBgLayer, removeLayer, setArtboardBackground } = useBannerStudio()
 const toast = useToast()
 const apiFetch = $fetch as <T = unknown>(request: string, options?: {
   method?: string
@@ -91,13 +91,7 @@ function selectBgEase(id: string) {
 // Source type for the active bg layer
 const bgSourceType = computed(() => activeBg.value?.srcType || 'image')
 
-// Sync state.bgColor → first bg layer's bgColor
-watch(() => state.bgColor, (color) => {
-  const firstBg = bgLayers.value[0]
-  if (firstBg && firstBg.bgColor !== color) {
-    updateLayer(firstBg.id, { bgColor: color })
-  }
-})
+const backgroundFill = computed(() => state.sets[state.activeKey]?.bgColor || bgLayers.value[0]?.bgColor || state.bgColor)
 
 function setBgProp(key: string, val: any) {
   if (!activeBg.value) return
@@ -209,20 +203,12 @@ function removeBgImage() {
           v-for="c in bgPresets"
           :key="c"
           class="w-6 h-6 rounded border cursor-pointer transition-all"
-          :class="state.bgColor === c ? 'border-(--ui-primary) ring-1 ring-(--ui-primary)' : 'border-(--ui-border)'"
+          :class="backgroundFill === c ? 'border-(--ui-primary) ring-1 ring-(--ui-primary)' : 'border-(--ui-border)'"
           :style="{ backgroundColor: c }"
-          @click="state.bgColor = c"
+          @click="setArtboardBackground(c)"
         />
       </div>
-      <div class="flex items-center gap-1.5">
-        <input
-          type="color"
-          :value="state.bgColor"
-          class="w-6 h-6 rounded cursor-pointer border border-(--ui-border)"
-          @input="(e: Event) => state.bgColor = (e.target as HTMLInputElement).value"
-        />
-        <UInput size="xs" class="flex-1" v-model="state.bgColor" />
-      </div>
+      <BannerInspectorFill label="Artboard fill" :model-value="backgroundFill" @update:model-value="setArtboardBackground" />
     </div>
     </details>
 
@@ -259,7 +245,6 @@ function removeBgImage() {
       <!-- Bg Color for this layer -->
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <label class="text-[10px] text-(--ui-text-muted)">Layer Color</label>
           <UButton
             v-if="bgLayers.length > 1"
             icon="i-lucide-trash-2"
@@ -269,15 +254,7 @@ function removeBgImage() {
             @click="onRemoveBg"
           />
         </div>
-        <div class="flex items-center gap-1.5">
-          <input
-            type="color"
-            :value="activeBg.bgColor || '#000'"
-            class="w-6 h-6 rounded cursor-pointer border border-(--ui-border)"
-            @input="(e: Event) => setBgProp('bgColor', (e.target as HTMLInputElement).value)"
-          />
-          <UInput size="xs" class="flex-1" :model-value="activeBg.bgColor || '#000'" @update:model-value="v => setBgProp('bgColor', v)" />
-        </div>
+        <BannerInspectorFill label="Background layer fill" :model-value="activeBg.bgColor || '#000000'" @update:model-value="v => setBgProp('bgColor', v)" />
       </div>
 
       <!-- Timing controls -->
@@ -355,6 +332,12 @@ function removeBgImage() {
               @click="removeBgImage"
             />
           </div>
+
+          <BannerInspectorClipVolume
+            v-if="bgSourceType === 'video'"
+            :model-value="activeBg.videoVolume"
+            @update:model-value="volume => setBgProp('videoVolume', volume)"
+          />
 
           <!-- Fit selector -->
           <div>

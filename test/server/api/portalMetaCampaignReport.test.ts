@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEvent } from 'h3'
+import { verifiedMetaLeadSplit } from '~~/server/utils/metaLeadSplit'
 import summary from '~~/server/api/portal/analytics/meta-campaign-report.get'
 import detail from '~~/server/api/portal/analytics/meta-campaign-detail.get'
 import {
@@ -542,6 +543,18 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
   })
 
+  it('uses complete synced campaign-month counts when live delivery is empty, and withholds them for a partial month', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      stored_split: { onsite: 84, website: 3 },
+      windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111'], storedSpend: 100 }]
+    })])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+    expect(await detail(makeEvent(range + '&detail=actions'))).toMatchObject({
+      incomplete: true, rows: [], leadSplit: { onsite: 84, website: 3 }, leadSplitSource: 'synced_campaign_month'
+    })
+    expect(await detail(makeEvent('startDate=2026-10-02&endDate=2026-10-31&detail=actions'))).toMatchObject({ leadSplit: null })
+  })
+
   it('types every date parameter explicitly so Postgres never infers $1/$2 as date for left()', async () => {
     // Production 500: "function left(date, integer) does not exist" once $1::date appeared first.
     mocks.queryRows.mockResolvedValue([])
@@ -743,6 +756,14 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
 })
 
 describe('metaClientReport pure helpers', () => {
+  it('reconciles exclusive provider leaves and rejects missing, duplicated or contradictory evidence', () => {
+    const actions = [{ action_type: 'lead', value: '3' }, { action_type: 'onsite_conversion.lead_grouped', value: '1' }, { action_type: 'offsite_conversion.fb_pixel_lead', value: '2' }]
+    expect(verifiedMetaLeadSplit(actions)).toEqual({ onsite: 1, website: 2 })
+    expect(verifiedMetaLeadSplit([])).toBeNull()
+    expect(verifiedMetaLeadSplit(actions.slice(1))).toBeNull()
+    expect(verifiedMetaLeadSplit([...actions, actions[1]!])).toBeNull()
+  })
+
   it('merges adjacent months only when campaign membership is identical', () => {
     const merged = mergeScopedWindows([
       { start: '2026-09-01', end: '2026-09-30', ids: ['222', '111'] },

@@ -222,7 +222,7 @@ const categories = [
     iconBg: 'bg-emerald-50 dark:bg-emerald-500/10',
     iconColor: 'text-emerald-600',
     features: [
-      { title: 'Lead Capture & Routing', slug: 'lead-capture-routing', icon: 'i-lucide-inbox', description: 'Signed gateways, native ad forms, and dedicated inbound email that securely captures each client\'s CRM conversation — with safe tests and exact automotive routing into one real-time inbox.' },
+      { title: 'Lead Capture & Routing', slug: 'lead-capture-routing', icon: 'i-lucide-inbox', description: 'DriveAgent dealer enquiries, signed gateways, native ad forms, and dedicated inbound email that securely captures each client\'s CRM conversation — with safe tests and exact automotive routing into one real-time inbox.' },
       { title: 'Xero Integration', slug: 'xero-integration', icon: 'i-lucide-link', description: 'Two-way sync with Xero for invoices, expenses, contacts, project allocations, and chart of accounts. Reconcile Agency Gross Income and unallocated-source reconciliation in one place.' },
       { title: 'EOM Engine', slug: 'eom-engine', icon: 'i-lucide-file-spreadsheet', description: 'End-of-month invoice generation with configurable line items, tax, and auto-upload to Xero.' },
       { title: 'Meta Ads Tracking', slug: 'meta-ads-tracking', icon: 'i-lucide-megaphone', description: 'OAuth-connected Meta Ads spend syncing with policy issues, ad-set learning state, frequency, CPM, daily breakdowns, and campaign budgets.' },
@@ -250,7 +250,7 @@ const categories = [
       { title: 'Campaign Alerts', slug: 'campaign-alerts', icon: 'i-lucide-bell-ring', description: 'Detects ad-spend pacing problems and keeps campaign review available for every synced Meta and Google campaign — including on-demand AI analysis that proposes a daily budget beside the rule-based number.' },
       { title: 'Platform Comparison', slug: 'platform-comparison', icon: 'i-lucide-git-compare', description: 'Side-by-side platform performance with unified metrics, normalised for cross-channel analysis.' },
       { title: 'On-Demand Sync', slug: 'on-demand-sync', icon: 'i-lucide-refresh-cw', description: 'Pull the latest data from ad platforms on demand — no waiting for scheduled syncs.' },
-      { title: 'Export & Reporting', slug: 'export-reporting', icon: 'i-lucide-file-down', description: 'Open each dealer’s report on a one-page monthly summary with website shopper and campaign attribution, print it as a PDF and download campaign, daily and channel detail as CSV.' },
+      { title: 'Export & Reporting', slug: 'export-reporting', icon: 'i-lucide-file-down', description: 'Read a monthly executive summary with paid media results and website behaviour by first-touch channel, print it as a PDF and download campaign, daily and channel detail as CSV.' },
       { title: 'GA4 Funnel & Website Analytics', slug: 'ga4-funnel', icon: 'i-lucide-filter', description: 'Connect Google Analytics 4 for channel-level reporting, with optional edit authorization for key-event setup.' },
       { title: 'Dynamic QR Codes', slug: 'qr-codes', icon: 'i-lucide-qr-code', description: 'Print-ready QR codes with editable destinations, scan analytics, inline client creation and separate team access.' },
       { title: 'Website Audience Intelligence', slug: 'website-audience-intelligence', icon: 'i-lucide-radio-tower', description: 'Connect client-owned audience evidence to a non-exhaustive list of up to 20 nearby dealerships, with human approval required before monitoring public competitor changes.' },

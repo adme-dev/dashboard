@@ -9,6 +9,7 @@ import { mediaMaskCss, revealCommands, safeWordEntrance, wordEntranceSteps, REVE
 import { bannerAnimationTiming } from '~~/app/utils/banner-animation-timing'
 import { bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
+import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerVideoMediaTimeScript } from '~~/shared/bannerVideoClock'
 import { bannerEffectCss, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
@@ -228,6 +229,8 @@ export interface BuildBannerOptions {
   includeAnimations?: boolean
   /** Render a real timeline frame without starting playback (saved/client previews). */
   pausedAt?: number
+  /** For a fixed still, keep layer geometry and timing without loading invisible media. */
+  loadOnlyFrameMedia?: boolean
   bgColor?: string
   feedUrl?: string
   feedBindings?: Record<number, { column: string; property: string }[]>
@@ -251,6 +254,7 @@ export function buildBannerHTML(
   if (pausedAt !== undefined && (!includeAnimations || !Number.isFinite(pausedAt) || pausedAt < 0)) {
     throw new Error('Paused previews require animations and a non-negative finite time')
   }
+  if (includeAnimations) layers = bannerLayersWithVideoAudio(layers)
   const playback = resolveBannerPlayback(options.playback)
   const cycleEnd = playback?.duration ?? estimateBannerDuration(layers)
   const customFontFamilies = new Set(customFonts.map(cf => cf.family))
@@ -297,6 +301,10 @@ export function buildBannerHTML(
       }
 
       const frameStyle = style
+      if (options.loadOnlyFrameMedia && pausedAt !== undefined && l.src
+        && (l.hidden || (l.clipToPresence && (pausedAt < l.startTime || pausedAt > l.endTime)))) {
+        return visualLayer(style)
+      }
       if (l.type === 'bg') {
         if (l.src && l.srcType === 'video') {
           const objPos = `${l.focalX ?? 50}% ${l.focalY ?? 50}%`

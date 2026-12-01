@@ -1,3 +1,4 @@
+import { verifiedMetaLeadSplit, type MetaLeadSplit } from '~~/server/utils/metaLeadSplit'
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
@@ -42,6 +43,7 @@ interface ScopedMetaConnection {
   status: string | null
   access_token: string | null
   token_expires_at: string | Date | null
+  stored_split?: MetaLeadSplit | null
   windows: MetaScopeWindow[]
 }
 
@@ -184,6 +186,10 @@ export default defineEventHandler(async (event) => {
     WITH months AS (
       SELECT ms.connection_id, ms.period,
         bool_or(ms.campaign_id IS NULL) AS missing_ids,
+        CASE WHEN ${FULL_MONTH_SQL} AND COUNT(*) = COUNT(DISTINCT ms.campaign_id)
+          AND COUNT(*) = COUNT(ms.meta_onsite_leads) AND COUNT(*) = COUNT(ms.meta_website_leads)
+          THEN jsonb_build_object('onsite', SUM(ms.meta_onsite_leads), 'website', SUM(ms.meta_website_leads))
+          END AS stored_split,
         array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
         -- Stored delivery inside the requested dates. Daily rows are exact; a
         -- month without daily rows counts its monthly totals only when the
@@ -203,7 +209,8 @@ export default defineEventHandler(async (event) => {
         AND ${buildClientCondition(3)}
       GROUP BY ms.connection_id, ms.period
     ), scopes AS (
-      SELECT connection_id, jsonb_agg(jsonb_build_object(
+      SELECT connection_id, CASE WHEN COUNT(*) = 1 THEN (jsonb_agg(stored_split)->0) END AS stored_split,
+        jsonb_agg(jsonb_build_object(
         'ids', ids,
         'missingIds', missing_ids,
         'storedSpend', stored_spend,
@@ -214,16 +221,27 @@ export default defineEventHandler(async (event) => {
       FROM months GROUP BY connection_id
     )
     SELECT sc.id, sc.account_id, sc.account_name, sc.metadata, sc.status,
-      sc.access_token, sc.token_expires_at, scopes.windows
+      sc.access_token, sc.token_expires_at, scopes.windows, scopes.stored_split
     FROM scopes
     LEFT JOIN social_connections sc ON sc.id = scopes.connection_id AND sc.platform = 'meta'
   `, [startDate, endDate, client.clientId])
 
+  const monthEnd = new Date(Date.UTC(Number(startDate.slice(0, 4)), Number(startDate.slice(5, 7)), 0)).toISOString().slice(0, 10)
+  const storedSplit = detail === 'actions' && startDate.endsWith('-01') && endDate === monthEnd && sources.length
+    && sources.every(source => source.id && source.stored_split)
+    ? sources.reduce((total, source) => ({
+        onsite: total.onsite + source.stored_split!.onsite,
+        website: total.website + source.stored_split!.website
+      }), { onsite: 0, website: 0 })
+    : null
   const columns = columnsForDetail(detail)
   const rows: (number | string | null)[][] = []
   const unavailableByField = new Map<string, string>()
   const coverageNotes = new Set<string>()
   const observedCurrencies = new Set<string>()
+  let splitVerified = false
+  let invalidSplit = false
+  const leadSplit = { onsite: 0, website: 0 }
   let incomplete = false
   // Live Graph reads that came back empty although stored delivery exists.
   let liveDetailUnavailable = false
@@ -334,6 +352,13 @@ export default defineEventHandler(async (event) => {
           for (const r of result.rows) {
             const rowCurrency = resolveRowCurrency(r.account_currency, source.metadata)
             const campaignName = r.campaign_name || r.campaign_id || 'Unnamed campaign'
+            const split = verifiedMetaLeadSplit(r.actions)
+            if (!split) invalidSplit = true
+            else {
+              splitVerified = true
+              leadSplit.onsite += split.onsite
+              leadSplit.website += split.website
+            }
             const valueByType = new Map<string, number>()
             for (const av of r.action_values || []) {
               const parsedVal = parseOptionalCount(av.value)
@@ -421,12 +446,13 @@ export default defineEventHandler(async (event) => {
       }
     }
   } catch {
-    throw createError({
-      statusCode: 502,
-      statusMessage: 'Meta detail unavailable. Try a shorter period or check the Meta account connection.'
-    })
+    if (!storedSplit || format === 'csv') {
+      throw createError({ statusCode: 502, statusMessage: 'Meta detail unavailable. Try a shorter period or check the Meta account connection.' })
+    }
+    incomplete = true
+    liveDetailUnavailable = true
+    coverageNotes.add('Live Meta detail could not be refreshed.')
   }
-
   const sortColumn = columns.indexOf(detail === 'actions' ? 'Default attribution' : 'Spend')
   rows.sort((a, b) => Number(b[sortColumn] ?? -1) - Number(a[sortColumn] ?? -1)
     || JSON.stringify(a).localeCompare(JSON.stringify(b), 'en-AU'))
@@ -455,12 +481,18 @@ export default defineEventHandler(async (event) => {
   const unavailableFields: MetaUnavailableField[] = [...unavailableByField.entries()]
     .map(([field, reason]) => ({ field, reason }))
 
+  const liveSplit = splitVerified && !invalidSplit && !incomplete && !liveDetailUnavailable ? leadSplit : null
+  const fallback = !invalidSplit && incomplete ? storedSplit : null
+  if (fallback) coverageNotes.add('The lead split uses verified synced campaign-month actions.')
   return {
     detail,
     columns,
     rows,
     incomplete,
     liveDetailUnavailable,
+    startDate, endDate,
+    leadSplit: liveSplit ?? fallback,
+    leadSplitSource: liveSplit ? 'live_meta' : fallback ? 'synced_campaign_month' : null,
     source: 'live_meta' as const,
     currency: currencies.length === 1 ? currencies[0] : null,
     currencies,

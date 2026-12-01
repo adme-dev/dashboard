@@ -63,7 +63,7 @@ function safeText(value: unknown): string | null {
     : null
 }
 /** Fresh active-client check applies before any link, provider, or proposal read. */
-async function requireClient(ctx: ToolContext, clientId: string) {
+export async function requireClient(ctx: ToolContext, clientId: string) {
   if (ctx.clientScope && ctx.clientScope !== clientId)
     stop('Client not available.', 'not_found')
   if (
@@ -604,11 +604,11 @@ async function execute(
 }
 const activeOwnerSql = 'SELECT email FROM team_members WHERE id=$1 AND is_active AND user_role=\'owner\''
 
-async function lockActiveOwner(db: { query: (sql: string, args: string[]) => Promise<{ rows: unknown[] }> }, userId: string) {
-  if (!(await db.query(activeOwnerSql + ' FOR SHARE', [userId])).rows.length) stop('Active owner required.', 'forbidden')
+export async function lockActiveOwner(db: { query: (sql: string, args: string[]) => Promise<{ rows?: unknown[] }> }, userId: string) {
+  if (!(await db.query(activeOwnerSql + ' FOR SHARE', [userId])).rows?.length) stop('Active owner required.', 'forbidden')
 }
 
-async function requireOwnerFeedContext(ctx: ToolContext): Promise<ToolContext> {
+export async function requireOwnerFeedContext(ctx: ToolContext): Promise<ToolContext> {
   if (!isActiveGodModeAuthority(getMcpRequestGodModeAuthority(ctx.event, ctx.userId), ctx.userId))
     stop('Verified owner MCP request required.', 'forbidden')
   const actor = await queryOneFresh<{ email: string }>(activeOwnerSql, [ctx.userId])

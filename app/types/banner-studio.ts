@@ -161,6 +161,7 @@ export interface Layer {
   mediaStart?: number
   mediaEnd?: number
   mediaLoop?: boolean
+  videoVolume?: number // 0–1, defaults to silent for existing clips
   // Button
   /** Style-guide treatment to retain when a brand kit is reapplied. */
   brandButtonVariant?: 'primary' | 'secondary' | 'dark-secondary'

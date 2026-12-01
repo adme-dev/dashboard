@@ -14,6 +14,13 @@ withDefaults(defineProps<{
   insightPending: false
 })
 
+const definitions = {
+  spend: 'Sum of stored daily media costs in the verified account currency. Daily rounding can differ from the provider’s period total.',
+  clicks: 'The platform counts ad clicks. A website visit requires the tag to load and can include multiple clicks.',
+  google_conversions: 'Google counts primary actions and can split credit across ad interactions, producing fractional conversions.',
+  meta_conversions: 'Meta attributes actions under its own reporting window. A customer may also receive Google credit.'
+}
+
 // Bars scale to the largest value so the label always fits beside the longest bar.
 function width(value: number, max: number): string {
   return max > 0 ? `${Math.max((value / max) * 80, 1).toFixed(2)}%` : '1%'
@@ -53,6 +60,10 @@ function width(value: number, max: number): string {
       </div>
     </header>
 
+    <aside class="fp-takeaway">
+      <b class="fp-takeaway-head">Executive summary</b>{{ model.summary }}
+      <strong v-if="model.paidFreshnessNote">{{ model.paidFreshnessNote }}</strong>
+    </aside>
     <dl class="fp-kpis">
       <div
         v-for="kpi in model.kpis"
@@ -60,9 +71,18 @@ function width(value: number, max: number): string {
         class="fp-kpi"
         :class="`fp-kpi--${kpi.accent}`"
       >
-        <dt>{{ kpi.label }}</dt>
+        <dt>
+          <UTooltip v-if="variant === 'portal'" :text="definitions[kpi.key]">
+            <span tabindex="0">{{ kpi.label }} ⓘ</span>
+          </UTooltip><template v-else>
+            {{ kpi.label }}
+          </template>
+        </dt>
         <dd class="fp-kpi-value">
           {{ kpi.value }}
+        </dd>
+        <dd v-if="variant === 'print'" class="fp-kpi-note">
+          {{ definitions[kpi.key] }}
         </dd>
         <dd v-for="note in kpi.notes" :key="note" class="fp-kpi-note">
           {{ note }}
@@ -133,7 +153,7 @@ function width(value: number, max: number): string {
           </ul>
           <template v-if="model.conversions.byAction.length">
             <p class="fp-subhead">
-              By action (all {{ model.conversions.byActionTotalLabel }})
+              By primary action ({{ model.conversions.byActionTotalLabel }})
             </p>
             <div class="fp-stack" role="img" :aria-label="model.conversions.byAction.map(a => `${a.label} ${a.conversionsLabel}`).join(', ')">
               <span

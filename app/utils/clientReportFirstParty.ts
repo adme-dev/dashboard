@@ -56,6 +56,8 @@ export interface FirstPartyViewModel {
   coverageNote: string | null
   coveredRange: string | null
   timezone: string
+  behaviour: NonNullable<NonNullable<FirstPartyActivityReport['campaignTagging']>['behaviour']>
+  compactFunnel: boolean
   tiles: FirstPartyTile[]
   tagging: FirstPartyShareRow[]
   taggingNote: string | null
@@ -189,7 +191,7 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
     ? t.topCampaigns.map((row) => {
         const flagged = isUnresolvedTemplate(row.campaign)
         return {
-          campaign: flagged ? `Unresolved tracking template ${row.campaign}` : row.campaign,
+          campaign: flagged && row.resolvedName ? row.resolvedName : flagged ? `Unresolved tracking template ${row.campaign}` : row.campaign,
           sourceMedium: [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged',
           sessions: int(row.sessions),
           pageViews: int(row.pageViews),
@@ -198,7 +200,7 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
       })
     : []
   const campaignNote = campaigns.some(c => c.flagged)
-    ? 'A campaign shown as an unresolved tracking template arrived with a literal placeholder such as {campaignname}, so the ad platform did not fill in the campaign name. The tracking template on those ads needs correcting.'
+    ? 'Some landing links contained an unresolved tracking template. Where the link supplied a Google campaign ID matching this dealer and month, the table shows the synced name. Other placeholders remain unresolved.'
     : null
 
   const e = report.enquiries
@@ -241,6 +243,8 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
     coverageNote: cov.note,
     coveredRange,
     timezone: report.timezone,
+    compactFunnel: e.leadIntake !== 'connected',
+    behaviour: t?.behaviour ?? [],
     tiles,
     tagging,
     taggingNote,

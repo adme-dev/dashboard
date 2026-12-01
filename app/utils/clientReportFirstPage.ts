@@ -10,6 +10,7 @@
 export interface FirstPageChannelInput {
   key: string
   available?: boolean
+  oldestSyncedAt?: string | null
   observedDays?: number
   spend?: number | null
   currency?: string | null
@@ -44,6 +45,8 @@ export interface FirstPageInput {
   timezone: string
   period: { startDate: string, endDate: string, isFullCalendarMonth: boolean }
   expectedDays: number
+  shopper?: { sessions: number, vehicleViews: number, phoneClicks: number } | null
+  metaLeadSplit?: { onsite: number, website: number } | null
   provisional?: boolean
   /** Portal-visible CRM enquiries recorded in XeroFlow for the period. */
   crmEnquiries?: number | null
@@ -100,6 +103,8 @@ export interface FirstPageInsight {
 }
 
 export interface FirstPageModel {
+  summary: string
+  paidFreshnessNote: string | null
   title: string
   monthLabel: string
   rangeLabel: string
@@ -145,7 +150,7 @@ const RANK_LOST_THRESHOLD = 20
 const BUDGET_LOST_THRESHOLD = 20
 
 const intFmt = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 0 })
-const decFmt = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 1 })
+const decFmt = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 })
 
 function isoCurrency(code: string | null | undefined): string | null {
   const c = (code ?? '').trim().toUpperCase()
@@ -167,7 +172,7 @@ export function formatFirstPageMoney(value: number, currency: string): string {
 }
 
 function countLabel(value: number): string {
-  return Number.isInteger(Math.round(value * 10) / 10) ? intFmt.format(value) : decFmt.format(value)
+  return decFmt.format(value)
 }
 
 function utcDate(iso: string): Date {
@@ -501,8 +506,8 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
       }))
     : []
   let byActionNote: string | null = null
-  if (byAction.length && googleConversions != null && Math.abs(actionTotal - googleConversions) >= 0.5) {
-    byActionNote = `Action split read live from Google Ads (${countLabel(actionTotal)} in total); campaign-type figures are the stored daily totals (${countLabel(googleConversions)}). Google can restate recent conversions.`
+  if (byAction.length && googleConversions != null && Math.abs(actionTotal - googleConversions) >= 0.005) {
+    byActionNote = `Primary action split read live from mapped Google campaigns (${countLabel(actionTotal)} in total); campaign-type figures are the stored daily totals (${countLabel(googleConversions)}). Daily figures are stored to two decimals. Google can also restate conversions.`
   } else if (!byAction.length && google.length && (googleConversions ?? 0) > 0) {
     byActionNote = input.conversionDefinitions?.liveStatus === 'live'
       ? null
@@ -526,10 +531,21 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
       ? `XeroFlow recorded ${plural(input.crmEnquiries, 'CRM enquiry', 'CRM enquiries')} for the dealership in this period; these can overlap with platform conversions.`
       : 'No CRM enquiries were recorded in XeroFlow for this period.')
   }
-  if (input.ga4MappedProperties === 0) sources.push('Website analytics (GA4) is not connected to this report.')
+  const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: input.timezone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const stale = paid.filter(ch => !ch.oldestSyncedAt || !Number.isFinite(Date.parse(ch.oldestSyncedAt)) || localDay.format(new Date(ch.oldestSyncedAt)) <= period.endDate)
+  const paidFreshnessNote = stale.length ? `Provisional paid figures. A sync after the final local day has yet to be verified for ${stale.map(ch => CHANNEL_LABELS[ch.key]).join(', ')}.` : null
+  const summary = [
+    totalSpend != null ? `Paid media spend was ${money(totalSpend)}, including ${bars.map(bar => bar.spendLabel + ' on ' + bar.label).join(' and ')}.` : kpis[0]!.notes[0] + '.',
+    googleConversions != null ? `Google Ads recorded ${countLabel(googleConversions)} primary conversions.` : null,
+    metaTotalLabel ? `Meta reported ${metaTotalLabel} conversions under its own attribution.` : null,
+    input.metaLeadSplit ? `Meta attributed ${countLabel(input.metaLeadSplit.onsite)} on-platform leads and ${countLabel(input.metaLeadSplit.website)} website leads.` : null,
+    input.shopper ? `The website recorded ${intFmt.format(input.shopper.sessions)} visits, ${intFmt.format(input.shopper.vehicleViews)} vehicle views and ${intFmt.format(input.shopper.phoneClicks)} phone taps.` : null
+  ].filter(Boolean).join(' ')
   if (input.provisional) sources.push('The period includes today, so platforms may still restate recent figures.')
 
   return {
+    summary,
+    paidFreshnessNote,
     title: input.clientName,
     monthLabel,
     rangeLabel,
