@@ -695,6 +695,27 @@ export function useBannerStudio() {
 
   // ── Artboard operations ───────────────
 
+  function setArtboardBackground(color: string) {
+    const updates = (state.layoutView === 'all' ? state.setKeys : [state.activeKey]).flatMap((key) => {
+      const board = state.sets[key]
+      if (!board) return []
+      const background = board.layers.filter(layer => layer.type === 'bg').sort((a, b) => a.startTime - b.startTime)[0]
+      return board.bgColor === color && (!background || background.bgColor === color) ? [] : [{ key, board, background }]
+    })
+    if (!updates.length) return
+    withCanvasUndo(() => {
+      for (const { board, background } of updates) {
+        board.bgColor = color
+        if (background) background.bgColor = color
+      }
+    })
+    for (const { key, background } of updates) {
+      if (background) {
+        try { useBannerRealtime().sendLayerUpdate(background.id, key, { bgColor: color }) } catch {}
+      }
+    }
+  }
+
   function zoomToFitFormat(fmtKey: string, viewport?: { width: number; height: number }, maxScale = 1) {
     const fmt = FORMATS[fmtKey]
     if (typeof window === 'undefined' || !fmt) return
@@ -1560,6 +1581,7 @@ export function useBannerStudio() {
     addMotorStackImageToAllLayouts,
     addMediaToLayouts,
     addTextToLayouts,
+    setArtboardBackground,
     addBrandLogoToAllLayouts,
     addMotorStackOfferToAllLayouts,
     addLayerSet,

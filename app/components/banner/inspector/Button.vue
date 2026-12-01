@@ -118,17 +118,7 @@ function setStrokePreset(v: string) {
     </div>
 
     <div class="grid grid-cols-2 gap-1.5">
-      <div>
-        <label>Background</label>
-        <div class="flex items-center gap-1.5">
-          <input
-            type="color"
-            :value="selectedLayer.bgColor ?? '#e8c84a'"
-            @input="(e: Event) => set('bgColor', (e.target as HTMLInputElement).value)"
-          >
-          <UInput size="xs" class="flex-1 min-w-0" :model-value="selectedLayer.bgColor ?? '#e8c84a'" @update:model-value="v => set('bgColor', v)" />
-        </div>
-      </div>
+      <BannerInspectorFill label="Button fill" :model-value="selectedLayer.bgColor ?? '#e8c84a'" @update:model-value="v => set('bgColor', v)" />
       <div>
         <label>Text</label>
         <div class="flex items-center gap-1.5">
