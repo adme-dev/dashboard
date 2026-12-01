@@ -41,7 +41,8 @@ describe('Search Authority cron worker registration', () => {
     expect(pagesConfig.vars?.SEARCH_AUTHORITY_ENABLED).toBe('true')
     expect(pagesConfig.vars?.NUXT_SEARCH_AUTHORITY_ENABLED).toBe('true')
     expect(pagesConfig.vars?.NUXT_PUBLIC_SEARCH_AUTHORITY_ENABLED).toBe('true')
-    expect(productionVars?.SEARCH_AUTHORITY_ENABLED).toBe('true')
+    // The unprefixed flag supplies build defaults. Nitro uses the two runtime overrides below.
+    expect(productionVars).not.toHaveProperty('SEARCH_AUTHORITY_ENABLED')
     expect(productionVars?.NUXT_SEARCH_AUTHORITY_ENABLED).toBe('true')
     expect(productionVars?.NUXT_PUBLIC_SEARCH_AUTHORITY_ENABLED).toBe('true')
   })
