@@ -86,7 +86,7 @@ describe('first-party report view model', () => {
 
   it('prints definitions next to every enquiry measure and the portal variant links to Personas & audiences', async () => {
     const html = await render(fixture('knox-2026-11'))
-    for (const label of ['Website form submits', 'Contact-form submits', 'Browser-reported successes', 'Received enquiries', 'Campaign-attributed enquiries']) {
+    for (const label of ['Website form submits', 'Contact-form submits', 'Browser-reported successes', 'Confirmed intake unavailable', 'multi-step']) {
       expect(html).toContain(label)
     }
     expect(html).toContain('Australia/Melbourne')

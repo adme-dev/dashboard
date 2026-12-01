@@ -224,6 +224,9 @@ export default defineEventHandler(async (event) => {
   const unavailableByField = new Map<string, string>()
   const coverageNotes = new Set<string>()
   const observedCurrencies = new Set<string>()
+  let splitVerified = false
+  let invalidSplit = false
+  const leadSplit = { onsite: 0, website: 0 }
   let incomplete = false
   // Live Graph reads that came back empty although stored delivery exists.
   let liveDetailUnavailable = false
@@ -334,6 +337,21 @@ export default defineEventHandler(async (event) => {
           for (const r of result.rows) {
             const rowCurrency = resolveRowCurrency(r.account_currency, source.metadata)
             const campaignName = r.campaign_name || r.campaign_id || 'Unnamed campaign'
+            const actions = r.actions ?? []
+            const count = (type: string) => {
+              const entries = actions.filter(a => a.action_type === type)
+              if (!entries.length) return 0
+              const value = parseOptionalCount(entries[0]?.value)
+              return entries.length === 1 && value != null && value >= 0 ? value : NaN
+            }
+            const onsite = count('onsite_conversion.lead_grouped')
+            const website = count('offsite_conversion.fb_pixel_lead')
+            if (!actions.length || Math.abs(onsite + website - count('lead')) > 0.000001 || !Number.isFinite(onsite + website + count('lead'))) invalidSplit = true
+            else {
+              splitVerified = true
+              leadSplit.onsite += onsite
+              leadSplit.website += website
+            }
             const valueByType = new Map<string, number>()
             for (const av of r.action_values || []) {
               const parsedVal = parseOptionalCount(av.value)
@@ -461,6 +479,8 @@ export default defineEventHandler(async (event) => {
     rows,
     incomplete,
     liveDetailUnavailable,
+    startDate, endDate,
+    leadSplit: splitVerified && !invalidSplit && !incomplete && !liveDetailUnavailable ? leadSplit : null,
     source: 'live_meta' as const,
     currency: currencies.length === 1 ? currencies[0] : null,
     currencies,

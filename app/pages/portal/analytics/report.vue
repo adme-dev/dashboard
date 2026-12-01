@@ -267,6 +267,13 @@ const firstPartyModel = computed(() => {
   return buildFirstPartyViewModel(report)
 })
 
+const metaActions = computed(() => data.value?.channelSummaries.some(ch => ch.key === 'meta' && ch.available)
+  ? '/api/portal/analytics/meta-campaign-detail'
+  : null)
+const { data: metaDetail } = useAsyncData('client-report-meta-actions', async () => metaActions.value
+  ? $fetch<{ startDate: string, endDate: string, leadSplit: { onsite: number, website: number } | null }>(metaActions.value, { query: { ...query.value, detail: 'actions' } })
+  : null, { server: false, watch: [metaActions, query] })
+
 const firstPage = computed(() => {
   if (!data.value) return null
   const d = data.value
@@ -275,6 +282,8 @@ const firstPage = computed(() => {
     timezone: d.cover.reportingTimezone,
     period: d.cover.period,
     expectedDays: d.cover.expectedDays,
+    shopper: firstPartyModel.value ? firstPartyActivity.value?.shopper : null,
+    metaLeadSplit: metaDetail.value?.startDate === startDate.value && metaDetail.value?.endDate === endDate.value ? metaDetail.value.leadSplit : null,
     provisional: d.cover.provisional,
     crmEnquiries: d.cover.crmLeadsSelected,
     ga4MappedProperties: d.cover.ga4MappedProperties,
@@ -297,14 +306,15 @@ function csvUrl(section: 'summary' | 'conversionActions' | 'glossary') {
 
 const quickChannelLinks = computed(() => {
   const qs = `startDate=${encodeURIComponent(startDate.value)}&endDate=${encodeURIComponent(endDate.value)}`
+  const available = new Set(data.value?.channelSummaries.filter(ch => ch.available).map(ch => ch.key))
   return [
-    { label: 'Google Ads', to: data.value?.links.googleAds || `/portal/analytics/google_ads?${qs}`, icon: 'i-lucide-chrome' },
-    { label: 'Meta Ads', to: data.value?.links.metaAds || `/portal/analytics/meta?${qs}`, icon: 'i-lucide-facebook' },
-    { label: 'GA4', to: data.value?.links.ga4 || `/portal/analytics/website?${qs}`, icon: 'i-lucide-globe' },
-    { label: 'Paid Search GA4', to: data.value?.links.paidSearchGa4 || `/portal/analytics/website?${qs}&scope=paid_search`, icon: 'i-lucide-search' },
-    { label: 'Google Business Profile', to: data.value?.links.googleBusinessProfile || `/portal/analytics/google-business-profile?${qs}`, icon: 'i-lucide-map-pin' },
-    { label: 'TikTok Ads', to: data.value?.links.tiktok || `/portal/analytics/tiktok?${qs}`, icon: 'i-lucide-music' }
-  ]
+    { available: available.has('google_pmax') || available.has('google_search'), label: 'Google Ads', to: data.value?.links.googleAds || `/portal/analytics/google_ads?${qs}`, icon: 'i-lucide-chrome' },
+    { available: available.has('meta'), label: 'Meta Ads', to: data.value?.links.metaAds || `/portal/analytics/meta?${qs}`, icon: 'i-lucide-facebook' },
+    { available: available.has('ga4'), label: 'GA4', to: data.value?.links.ga4 || `/portal/analytics/website?${qs}`, icon: 'i-lucide-globe' },
+    { available: available.has('ga4'), label: 'Paid Search GA4', to: data.value?.links.paidSearchGa4 || `/portal/analytics/website?${qs}&scope=paid_search`, icon: 'i-lucide-search' },
+    { available: available.has('gbp'), label: 'Google Business Profile', to: data.value?.links.googleBusinessProfile || `/portal/analytics/google-business-profile?${qs}`, icon: 'i-lucide-map-pin' },
+    { available: available.has('tiktok'), label: 'TikTok Ads', to: data.value?.links.tiktok || `/portal/analytics/tiktok?${qs}`, icon: 'i-lucide-music' }
+  ].filter(link => link.available)
 })
 
 const fullPrintUrl = computed(() => buildClientReportPrintUrl({
@@ -444,8 +454,8 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
 
       <PortalClientReportCover
         :cover="data.cover"
-        :channel-summaries="data.channelSummaries"
-        :template-pages="data.templatePages"
+        :channel-summaries="data.channelSummaries.filter(ch => ch.available)"
+        :template-pages="data.templatePages.filter(item => item.pageNumber === 1 || item.pageNumber >= 8 || (item.status === 'ready') || (item.pageNumber === 5 && searchDelivered))"
         :overview-route="data.links.overview"
         :summary-csv-url="csvUrl('summary')"
       />
@@ -476,6 +486,7 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
       <USkeleton v-else class="h-72 w-full rounded-lg" />
 
       <PortalClientReportAuctionInsights
+        v-if="searchDelivered"
         :data="data.auctionInsights"
         :google-ads-route="data.links.googleAds"
         :start-date="startDate"

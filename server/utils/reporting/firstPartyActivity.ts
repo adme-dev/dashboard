@@ -18,6 +18,7 @@
  * reason. Its counts are null and are never borrowed from another period or
  * shown as zero.
  */
+import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { queryOne } from '~~/server/utils/db'
 import { PORTAL_VISIBLE_LEADS_EXISTS } from '~~/server/utils/leads/portalAnalytics'
 import { isPersonaIdentityEnabled } from '~~/server/utils/persona/feature'
@@ -57,7 +58,17 @@ export interface FirstPartySourceRow {
   sessions: number
 }
 
+export interface ChannelBehaviour {
+  channel: string
+  visits: number
+  vehicleViews: number
+  engagedVisits: number
+  phoneTaps: number
+  formSubmits: number
+}
+
 export interface FirstPartyCampaignRow {
+  resolvedName?: string | null
   campaign: string
   source: string | null
   medium: string | null
@@ -90,6 +101,7 @@ export interface FirstPartyActivityReport {
     withEither: number
     sessions: number
     campaignTaggedSessions: number
+    behaviour?: ChannelBehaviour[]
     topSources: FirstPartySourceRow[]
     otherSourceSessions: number
     topCampaigns: FirstPartyCampaignRow[]
@@ -320,6 +332,7 @@ interface SourceSqlRow {
 }
 
 interface CampaignSqlRow {
+  resolved_name: string | null
   campaign: string
   source: string | null
   medium: string | null
@@ -432,13 +445,20 @@ export async function getFirstPartyActivityReport(input: {
   // One scan of the dealer's events for the covered window feeds every
   // activity, tagging, first-touch and campaign figure.
   const eventsPromise = observable
-    ? queryOne<ShopperRow & { sources: SourceSqlRow[] | null, campaigns: CampaignSqlRow[] | null }>(
-        `WITH base AS MATERIALIZED (
+    ? queryOne<ShopperRow & { behaviour: ChannelBehaviour[], sources: SourceSqlRow[] | null, campaigns: CampaignSqlRow[] | null }>(
+        `WITH campaign_map AS (
+           SELECT ms.period, ms.campaign_id, MIN(ms.campaign_name) AS name
+             FROM media_spend ms
+            WHERE ms.platform = 'google_ads' AND ms.period BETWEEN LEFT($2::text, 7) AND LEFT($3::text, 7)
+              AND ${buildClientCondition(1)}
+            GROUP BY ms.period, ms.campaign_id HAVING COUNT(DISTINCT ms.campaign_name) = 1
+         ), base AS MATERIALIZED (
            SELECT e.id, e.anon_id, e.session_id, e.event_name, e.event_data,
                   COALESCE(e.occurred_at, e.received_at) AS at,
                   NULLIF(LEFT(TRIM(e.utm_source), 80), '') AS utm_source,
                   NULLIF(LEFT(TRIM(e.utm_medium), 80), '') AS utm_medium,
                   NULLIF(LEFT(TRIM(e.utm_campaign), 120), '') AS utm_campaign,
+                  cm.name AS resolved_name,
                   ${UTM_SQL} AS has_utm,
                   ${CLICK_ID_SQL} AS has_click,
                   CASE WHEN e.gclid IS NOT NULL OR e.gbraid IS NOT NULL OR e.wbraid IS NOT NULL THEN 'google'
@@ -450,6 +470,10 @@ export async function getFirstPartyActivityReport(input: {
                   CASE WHEN e.page_url ~* '^https?://' THEN LOWER(SUBSTRING(e.page_url FROM '^https?://([^/:?#]+)')) END AS page_host,
                   NOT (${clean}) AS is_noise
              FROM tracking_events e
+             LEFT JOIN campaign_map cm ON cm.period = to_char(e.received_at AT TIME ZONE $4, 'YYYY-MM')
+               AND cm.campaign_id = substring(split_part(e.page_url, '#', 1) from '[?&]gad_campaignid=([0-9]+)(?:&|$)')
+               AND e.utm_campaign ~ '^[{][^{}]+[}]$'
+               AND (lower(e.utm_source) = 'google' OR e.gclid IS NOT NULL OR e.gbraid IS NOT NULL OR e.wbraid IS NOT NULL)
             WHERE e.client_id = $1 AND ${eventWindow}
          ), c AS (
            SELECT * FROM base WHERE NOT is_noise
@@ -459,12 +483,31 @@ export async function getFirstPartyActivityReport(input: {
              FROM c WHERE event_name = 'engagement' AND session_id IS NOT NULL
             GROUP BY session_id
          ), first_touch AS (
-           SELECT DISTINCT ON (session_id) session_id, utm_source, utm_medium, utm_campaign, click_kind,
+           SELECT DISTINCT ON (session_id) session_id, utm_source, utm_medium, utm_campaign, resolved_name, click_kind,
                   CASE WHEN referrer_host IS NULL OR page_host IS NULL
                          OR REPLACE(referrer_host, 'www.', '') = REPLACE(page_host, 'www.', '') THEN NULL
                        ELSE referrer_host END AS referrer_host
              FROM c WHERE session_id IS NOT NULL
             ORDER BY session_id, at, id
+         ), assigned AS (
+           SELECT session_id, CASE
+             WHEN lower(utm_source) IN ('fb','ig','facebook','instagram','meta') AND lower(utm_medium) IN ('paid','cpc','paid_social','paidsocial','paid-social') THEN 'Meta paid social'
+             WHEN lower(utm_source) = 'google' AND lower(utm_medium) IN ('paid','cpc','ppc','paid_search') THEN 'Google Ads'
+             WHEN click_kind = 'google' THEN 'Google Ads'
+             WHEN click_kind = 'meta' THEN 'Meta click ID (paid status unknown)'
+             WHEN lower(utm_medium) = 'organic' OR (utm_source IS NULL AND click_kind IS NULL
+               AND referrer_host ~* '(^|[.])(google[.][a-z.]+|bing[.]com|duckduckgo[.]com|search[.]yahoo[.][a-z.]+)$') THEN 'Organic search'
+             WHEN utm_source IS NULL AND click_kind IS NULL AND referrer_host IS NULL THEN 'Direct or unknown'
+             ELSE 'Other sources' END AS channel
+             FROM first_touch
+         ), behaviour AS (
+           SELECT a.channel, COUNT(DISTINCT a.session_id)::int AS visits,
+                  COUNT(*) FILTER (WHERE c.event_name = 'vehicle_view')::int AS "vehicleViews",
+                  COUNT(DISTINCT se.session_id) FILTER (WHERE se.max_duration > 0)::int AS "engagedVisits",
+                  COUNT(*) FILTER (WHERE c.event_name = 'phone_click')::int AS "phoneTaps",
+                  COUNT(*) FILTER (WHERE c.event_name = 'form_submit' AND COALESCE(c.event_data->>'capture_source', '') <> 'explicit_provider_bridge')::int AS "formSubmits"
+             FROM assigned a JOIN c USING (session_id) LEFT JOIN session_engagement se USING (session_id)
+            GROUP BY a.channel
          ), source_groups AS (
            SELECT CASE WHEN utm_source IS NOT NULL THEN LOWER(utm_source) END AS utm_source,
                   CASE WHEN utm_source IS NOT NULL THEN LOWER(utm_medium) END AS utm_medium,
@@ -473,17 +516,17 @@ export async function getFirstPartyActivityReport(input: {
                   COUNT(*)::int AS sessions
              FROM first_touch GROUP BY 1, 2, 3, 4
          ), campaign_sessions AS (
-           SELECT utm_campaign AS campaign,
+           SELECT utm_campaign AS campaign, resolved_name,
                   MODE() WITHIN GROUP (ORDER BY LOWER(utm_source)) AS source,
                   MODE() WITHIN GROUP (ORDER BY LOWER(utm_medium)) AS medium,
                   COUNT(*)::int AS sessions
-             FROM first_touch WHERE utm_campaign IS NOT NULL GROUP BY utm_campaign
+             FROM first_touch WHERE utm_campaign IS NOT NULL GROUP BY utm_campaign, resolved_name
          ), campaign_views AS (
-           SELECT utm_campaign AS campaign, COUNT(*)::int AS page_views
-             FROM c WHERE event_name = 'page_view' AND utm_campaign IS NOT NULL GROUP BY utm_campaign
+           SELECT utm_campaign AS campaign, resolved_name, COUNT(*)::int AS page_views
+             FROM c WHERE event_name = 'page_view' AND utm_campaign IS NOT NULL GROUP BY utm_campaign, resolved_name
          ), top_campaigns AS (
-           SELECT s.campaign, s.source, s.medium, s.sessions, COALESCE(v.page_views, 0)::int AS page_views
-             FROM campaign_sessions s LEFT JOIN campaign_views v ON v.campaign = s.campaign
+           SELECT s.campaign, s.resolved_name, s.source, s.medium, s.sessions, COALESCE(v.page_views, 0)::int AS page_views
+             FROM campaign_sessions s LEFT JOIN campaign_views v ON v.campaign = s.campaign AND v.resolved_name IS NOT DISTINCT FROM s.resolved_name
             ORDER BY s.sessions DESC, s.campaign
             LIMIT ${TOP_CAMPAIGNS}
          )
@@ -510,6 +553,7 @@ export async function getFirstPartyActivityReport(input: {
                 COUNT(*) FILTER (WHERE event_name = 'page_view' AND has_utm AND has_click)::int AS pv_both,
                 COUNT(*) FILTER (WHERE event_name = 'page_view' AND (has_utm OR has_click))::int AS pv_either,
                 (SELECT COUNT(*)::int FROM first_touch WHERE utm_source IS NOT NULL OR utm_campaign IS NOT NULL OR click_kind IS NOT NULL) AS tagged_sessions,
+                (SELECT jsonb_agg(to_jsonb(b) ORDER BY b.visits DESC, b.channel) FROM behaviour b) AS behaviour,
                 (SELECT jsonb_agg(to_jsonb(g) ORDER BY g.sessions DESC) FROM source_groups g) AS sources,
                 (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.sessions DESC, t.campaign) FROM top_campaigns t) AS campaigns
            FROM c`,
@@ -558,9 +602,11 @@ export async function getFirstPartyActivityReport(input: {
         withEither: n(shopperRow.pv_either),
         sessions: n(shopperRow.sessions),
         campaignTaggedSessions: n(shopperRow.tagged_sessions),
+        behaviour: shopperRow.behaviour ?? [],
         topSources,
         otherSourceSessions,
         topCampaigns: campaignRows.map(row => ({
+          resolvedName: row.resolved_name,
           campaign: row.campaign,
           source: row.source,
           medium: row.medium,
