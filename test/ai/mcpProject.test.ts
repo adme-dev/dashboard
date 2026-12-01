@@ -196,7 +196,8 @@ describe('authoritative registered MCP suite projection', () => {
 
     expect(manifests).toHaveLength(executions.length)
     // The three DriveAgent bridge operations are available alongside the existing owner tools.
-    expect(manifests).toHaveLength(197)
+    expect(manifests).toHaveLength(198)
+    expect(manifests.map(manifest => manifest.name)).toContain('owner_preview_rooftop_inventory')
     expect(manifests.map(tool => tool.name)).toEqual(expect.arrayContaining([
       'owner_diagnose_driveagent_bridge', 'owner_configure_driveagent_bridge', 'owner_verify_driveagent_bridge'
     ]))

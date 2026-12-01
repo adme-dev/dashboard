@@ -68,6 +68,11 @@ const query = vi.hoisted(() =>
       return { rows: !state.revoked && p[0] === ctx.userId && !(state.loseGrantAtClaim && sql.includes('FOR SHARE')) ? [{ email: 'owner@example.test' }] : [] }
     if (sql.includes('FROM team_members') && sql.includes('user_role = \'owner\''))
       return { rows: !state.revoked && p[0] === ctx.userId ? [{ id: ctx.userId }] : [] }
+    if (sql.includes('SELECT external_org_id, seller_refs, default_feed_ids FROM client_feed_links')) {
+      const row = state.link
+      return { rows: sql.includes("status = 'active'") && row.status === 'active' && p[0] === row.clientId && p[1] === row.providerId
+        ? [{ external_org_id: row.externalOrgId, seller_refs: row.sellerRefs, default_feed_ids: row.defaultFeedIds }] : [] }
+    }
     if (sql.includes('can_manage_inventory_feed_directly'))
       return { rows: state.lead && p[0] === ctx.userId && p[1] === clientId && !(state.loseGrantAtClaim && sql.includes('FOR SHARE')) ? [{ id: clientId }] : [] }
     if (sql.includes('UPDATE client_feed_links')) {
@@ -156,7 +161,8 @@ vi.mock('~~/server/utils/feeds/dealerLinks', () => ({
 }))
 vi.mock('~~/server/utils/feeds/config', () => ({
   isDealerFeedsEnabled: () => state.enabled,
-  getSocialDashboardClient: async () => (state.providerReady ? {} : null)
+  getSocialDashboardClient: async () => (state.providerReady ? {} : null),
+  loadSocialDashboardConfig: async () => ({ baseUrl: 'https://socials.driveagent.io', serviceSecret: 'fixture' })
 }))
 vi.mock('~~/server/utils/feeds/registry', () => ({
   getFeedProvider: () => ({
@@ -402,7 +408,7 @@ describe('department inventory boundary', () => {
     expect(state.reads).toBe(0)
   })
   it('exports unique prefixed tools and fails closed for direct write handlers', async () => {
-    expect(new Set(departmentFeedTools.map(t => t.name)).size).toBe(8)
+    expect(new Set(departmentFeedTools.map(t => t.name)).size).toBe(9)
     for (const tool of departmentFeedTools) {
       expect(tool.name).toMatch(/^marketing_/)
       expect(typeof tool.mutates).toBe('boolean')
@@ -443,6 +449,12 @@ describe('department inventory boundary', () => {
     state.providerReady = false
     expect((await setup()).ok).toBe(false)
     expect(state.rows).toHaveLength(0)
+  })
+  it('keeps private preview behind employee client access and rejects a caller-selected route', async () => {
+    expect((await run('marketing_preview_rooftop_inventory', { clientId, routeId: 'untrusted' })).ok).toBe(false)
+    const denied = { ...ctx, clientScope: 'another-client' }
+    expect(await run('marketing_preview_rooftop_inventory', { clientId }, denied)).toMatchObject({ ok: false })
+    expect(state.reads).toBe(0)
   })
   it('identifies bound setup sources and gives scoped setup guidance without creating feeds', async () => {
     const health = () => run('marketing_get_inventory_feed_health', { clientId })
@@ -848,9 +860,9 @@ describe('department inventory boundary', () => {
 describe('owner MCP inventory feed controls', () => {
   const projection = { governanceBypass: true } as Parameters<typeof projectOwnerFeedMcpSuite>[0]
   const services = { markDispatched: vi.fn(async () => {}), captureResult: vi.fn(async () => {}) }
-  async function ownerCall(tool: string, args: object, signed = true) {
+  async function ownerCall(tool: string, args: object, signed = true, env?: Record<string, string>) {
     const entry = resolveOwnerFeedMcpExecutions(projection).find(e => e.name === tool)!
-    const event = { context: {} } as ToolContext['event']
+    const event = { context: env ? { cloudflare: { env } } : {} } as ToolContext['event']
     const owner = { ...ctx, event, userRole: 'owner', godModeExecutionKey: key }
     if (signed) {
       const body = { userId: ctx.userId, tool, args }
@@ -867,11 +879,46 @@ describe('owner MCP inventory feed controls', () => {
 
   it('projects only to owners and rejects an owner-shaped context without a verified request', async () => {
     expect(projectOwnerFeedMcpSuite({ ...projection, governanceBypass: false })).toEqual([])
-    expect(projectOwnerFeedMcpSuite(projection)).toHaveLength(6)
+    expect(projectOwnerFeedMcpSuite(projection)).toHaveLength(7)
     expect((await ownerCall('owner_get_inventory_feed_health', { clientId }, false)).ok).toBe(false)
     expect(state.reads).toBe(0)
   })
 
+  it('requires a verified owner claim for the private read', async () => {
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId }, false)).ok).toBe(false)
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId, source: 'anything' })).ok).toBe(false)
+    expect((await ownerCall('owner_preview_rooftop_inventory', { clientId })).code).toBe('not_ready')
+  })
+  it.each(['marketing', 'owner'])('checks the current private grant for each %s request and keeps unknown mileage', async role => {
+    const grant = { routeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', key: '9'.repeat(64), orgId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      location: '123', make: 'MG', seller: 'group', website: 'dealer.example', storeCode: '14203350364011786248' }
+    const env = { XEROFLOW_ROOFTOP_PREVIEW_GRANTS: JSON.stringify({ [clientId]: grant }) }
+    const event = { context: { cloudflare: { env } } } as ToolContext['event']
+    const invoke = () => role === 'owner'
+      ? ownerCall('owner_preview_rooftop_inventory', { clientId }, true, env)
+      : run('marketing_preview_rooftop_inventory', { clientId }, { ...ctx, event, userEmail: 'staff@example.test' })
+    const fetcher = vi.fn(async () => Response.json({ ok: true, matchedTotal: 2, validatedTotal: 2, invalidTotal: 0,
+      invalidIssueCounts: [], invalidSummaries: [], items: [
+        { stock_number: 'N1', condition: 'new', price: 100, make: 'MG' },
+        { stock_number: 'D1', condition: 'demo', price: 80, make: 'MG', kms: 51 }
+      ] }))
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      const link = { clientId, providerId: 'sd-rooftop:' + grant.routeId, externalOrgId: grant.orgId,
+        status: 'active', sellerRefs: [grant.seller], defaultFeedIds: [] }
+      for (const change of [{ status: 'inactive' }, { providerId: 'social-dashboard' }, { sellerRefs: ['another'] },
+        { sellerRefs: ['group','another'] }, { externalOrgId: 'unrelated' }, { defaultFeedIds: ['feed-1'] }]) {
+        state.link = { ...link, ...change }
+        expect(await invoke()).toMatchObject({ ok: false, code: 'not_ready' })
+      }
+      expect(fetcher).not.toHaveBeenCalled()
+      state.link = link
+      expect(await invoke()).toMatchObject({ ok: true, data: { eligible: 2, samples: [{ km: null }, { km: 51 }] } })
+      state.link = { ...link, status: 'inactive' }
+      expect(await invoke()).toMatchObject({ ok: false, code: 'not_ready' })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
   it('reports the approved rooftop binding and owner setup workflow when health is not ready', async () => {
     state.detail.filters.sellerIds = ['another-seller']
     expect(await ownerCall('owner_get_inventory_feed_health', { clientId })).toMatchObject({

@@ -12,6 +12,7 @@ import {
 } from '../marketing/departmentFeedSchemas'
 
 const definitions = [
+  ['marketing_preview_rooftop_inventory', departmentFeedClientSchema, false, 'Read an approved private rooftop stock preview for one active client, including Google validation counts and five stock, condition, price and kilometre samples.'],
   [
     'marketing_get_inventory_feed_health',
     departmentFeedClientSchema,

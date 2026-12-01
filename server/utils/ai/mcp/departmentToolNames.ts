@@ -35,7 +35,7 @@ export const DEPARTMENT_REVIEW_WRITE_NAMES = [
 ] as const
 export const DEPARTMENT_BUDGET_READ_NAMES = ['marketing_list_budget_allocations', 'marketing_get_budget_proposal'] as const
 export const DEPARTMENT_BUDGET_WRITE_NAMES = ['marketing_set_budget_allocations', 'marketing_propose_budget_allocations', 'marketing_review_budget_allocations'] as const
-export const DEPARTMENT_FEED_READ_NAMES = ['marketing_get_inventory_feed_health', 'marketing_preview_inventory_feed', 'marketing_get_inventory_feed_change'] as const
+export const DEPARTMENT_FEED_READ_NAMES = ['marketing_preview_rooftop_inventory', 'marketing_get_inventory_feed_health', 'marketing_preview_inventory_feed', 'marketing_get_inventory_feed_change'] as const
 export const DEPARTMENT_FEED_WRITE_NAMES = ['marketing_propose_inventory_feed_setup', 'marketing_propose_inventory_feed_change', 'marketing_execute_inventory_feed_change', 'marketing_review_inventory_feed_change', 'marketing_propose_inventory_feed_regeneration'] as const
 export const DEPARTMENT_WRITE_TOOL_NAMES: readonly string[] = ['marketing_configure_driveagent_bridge', ...DEPARTMENT_LEAD_WRITE_NAMES, ...DEPARTMENT_CREATIVE_WRITE_NAMES, ...DEPARTMENT_WEBSITE_WRITE_NAMES, ...DEPARTMENT_EMAIL_WRITE_NAMES, ...DEPARTMENT_INBOX_WRITE_NAMES, ...DEPARTMENT_REVIEW_WRITE_NAMES, ...DEPARTMENT_BUDGET_WRITE_NAMES, ...DEPARTMENT_FEED_WRITE_NAMES, ...DEPARTMENT_CAMPAIGN_WRITE_NAMES, ...DEPARTMENT_CATALOG_WRITE_NAMES, ...DEPARTMENT_UTILITY_WRITE_NAMES, ...DEPARTMENT_WORK_WRITE_NAMES, ...DEPARTMENT_CONTENT_WRITE_NAMES]
 export const DEPARTMENT_TOOL_NAMES: readonly string[] = [

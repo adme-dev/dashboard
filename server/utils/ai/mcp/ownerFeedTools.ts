@@ -5,6 +5,7 @@ import { toMcpToolManifest, type McpExecutionDescriptor, type McpProjectionConte
 import { departmentFeedOperationSchemas, ownerFeedChangeSchema } from '../marketing/departmentFeedSchemas'
 
 const descriptions = {
+  marketing_preview_rooftop_inventory: 'Read the approved private rooftop stock preview for one active client, including Google validation and five stock samples.',
   marketing_get_inventory_feed_health: 'List scoped inventory feeds and readiness for one active client.',
   marketing_preview_inventory_feed: 'Preview one existing client feed and its bounded inventory sample.',
   marketing_get_inventory_feed_change: 'Read your own owner feed proposal, exact revision, status and saved result.',

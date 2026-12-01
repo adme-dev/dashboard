@@ -22,13 +22,13 @@ const specs: readonly ToolSpec[] = [
   },
   {
     name: 'owner_upsert_dealer_feed_link',
-    description: 'Create or update a client dealer feed link (externalOrgId, sellerRefs, defaultFeedIds, status). Resolves externalOrgId via Social Dashboard if omitted on a new link; preserves existing externalOrgId and defaultFeedIds when omitted on updates. Requires ack:true.',
+    description: 'Create or update a client dealer feed link. An ordinary link resolves an omitted org or preserves its existing org and default feeds. For a private preview only, supply the approved privateRooftopRouteId and empty sellerRefs; the server selects the configured scope. Requires ack:true.',
     mutates: true,
     executionClass: 'external-provider'
   },
   {
     name: 'owner_deactivate_dealer_feed_link',
-    description: 'Deactivate an active client dealer feed link (sets status to inactive without deleting provider feeds). Requires ack:true.',
+    description: 'Deactivate a client dealer feed link. Supply privateRooftopRouteId to revoke only that private preview. Requires ack:true.',
     mutates: true,
     executionClass: 'internal-http'
   },

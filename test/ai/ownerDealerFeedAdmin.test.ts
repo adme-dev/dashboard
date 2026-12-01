@@ -137,10 +137,10 @@ vi.mock('~~/server/utils/feeds/config', () => ({
 const projection = { governanceBypass: true } as Parameters<typeof projectOwnerDealerFeedAdminMcpSuite>[0]
 const services = { markDispatched: vi.fn(async () => {}), captureResult: vi.fn(async () => {}) }
 
-async function callAdmin(tool: string, args: object, opts: { signed?: boolean, withServices?: boolean } = {}) {
+async function callAdmin(tool: string, args: object, opts: { signed?: boolean, withServices?: boolean, env?: Record<string,string> } = {}) {
   const { signed = true, withServices = true } = opts
   const entry = resolveOwnerDealerFeedAdminMcpExecutions(projection).find(e => e.name === tool)!
-  const event = { context: {} } as ToolContext['event']
+  const event = { context: opts.env ? { cloudflare: { env: opts.env } } : {} } as ToolContext['event']
   const ownerCtx = {
     userId: ownerId,
     userRole: 'owner',
@@ -236,6 +236,35 @@ describe('owner dealer-feed admin MCP suite', () => {
       ack: true
     }, { withServices: false })
     expect(noCoord).toMatchObject({ ok: false, code: 'coordinator_required' })
+  })
+
+  it('binds and revokes only the private client route, which ordinary listing, export and management cannot use', async () => {
+    const grant = { routeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', key: '9'.repeat(64), orgId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      location: '123', make: 'MG', seller: 'group', website: 'dealer.example', storeCode: '14203350364011786248' }
+    const opts = { env: { XEROFLOW_ROOFTOP_PREVIEW_GRANTS: JSON.stringify({ [clientId]: grant }) } }
+    const args = { clientId, privateRooftopRouteId: grant.routeId, sellerRefs: [], ack: true }
+    const providerId = 'sd-rooftop:' + grant.routeId
+    expect((await callAdmin('owner_upsert_dealer_feed_link', args, { ...opts, signed: false })).ok).toBe(false)
+    expect((await callAdmin('owner_upsert_dealer_feed_link', { ...args, sellerRefs: ['group'] }, opts)).ok).toBe(false)
+    for (let retry = 0; retry < 2; retry++) {
+      expect(await callAdmin('owner_upsert_dealer_feed_link', args, opts)).toMatchObject({ ok: true, data: { after: {
+        providerId, externalOrgId: grant.orgId, sellerRefs: [grant.seller], defaultFeedIds: [], status: 'active'
+      } } })
+    }
+    const { getDealerLink } = await import('~~/server/utils/feeds/dealerLinks')
+    const { getFeedProvider } = await import('~~/server/utils/feeds/registry')
+    const { listDealerLinks, upsertDealerLink, deactivateDealerLink } = await import('~~/server/utils/feeds/dealerLinkStore')
+    expect(await getDealerLink(clientId, providerId)).toBeNull()
+    expect(await listDealerLinks({ clientId, providerId })).toEqual([])
+    expect(() => getFeedProvider(providerId)).toThrow('unknown feed provider')
+    await expect(upsertDealerLink({ clientId, providerId, externalOrgId: grant.orgId })).rejects.toThrow('private rooftop')
+    await expect(deactivateDealerLink(clientId, { providerId })).rejects.toThrow('private rooftop')
+    expect(await callAdmin('owner_deactivate_dealer_feed_link', { clientId, privateRooftopRouteId: grant.routeId, ack: true }, opts))
+      .toMatchObject({ ok: true, data: { link: { providerId, status: 'inactive' } } })
+    expect(query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO client_feed_links') || sql.includes('UPDATE client_feed_links'))
+      .every(([, params]) => params[1] === providerId)).toBe(true)
+    expect(state.creates).toEqual([])
+    expect(state.updates).toEqual([])
   })
 
   it('lists, upserts (preserving existing org/defaultFeedIds when omitted) and deactivates dealer feed links', async () => {
