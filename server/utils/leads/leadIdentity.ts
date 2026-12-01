@@ -31,6 +31,13 @@ export async function linkLeadIdentity(
     email: fieldValue(input.fieldData, ['email', 'email_address', 'work_email']),
     phone: fieldValue(input.fieldData, ['phone_number', 'phone', 'mobile', 'mobile_number', 'telephone'])
   })
+  return linkLeadFingerprints(db, input, identity)
+}
+
+export async function linkLeadFingerprints(
+  db: LeadTransactionClient, input: { clientId: string, leadId: string, occurredAt: string },
+  identity: { emailFingerprint: string | null, phoneFingerprint: string | null }
+): Promise<LeadIdentityLinkResult> {
   const keys = [
     identity.emailFingerprint && { type: 'email', hash: identity.emailFingerprint },
     identity.phoneFingerprint && { type: 'phone', hash: identity.phoneFingerprint }
@@ -88,7 +95,7 @@ export async function linkLeadIdentity(
           OR (identity_type = 'phone' AND identity_hash = $3))`,
     [input.clientId, identity.emailFingerprint, identity.phoneFingerprint]
   )).map(row => row.profile_id)
-  if (resolved.length !== 1) {
+  if (resolved.length !== 1 || !resolved[0]) {
     return { status: 'identity_conflict', profileIds: resolved }
   }
   profileId = resolved[0]
@@ -97,7 +104,7 @@ export async function linkLeadIdentity(
     `INSERT INTO crm_lead_identity_links (lead_id, client_id, profile_id, match_method, confidence)
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (lead_id) DO NOTHING`,
-    [input.leadId, input.clientId, profileId, keys.length === 2 ? 'email_phone_hmac' : `${keys[0].type}_hmac`, keys.length === 2 ? 100 : 90]
+    [input.leadId, input.clientId, profileId, keys.length === 2 ? 'email_phone_hmac' : `${keys[0]!.type}_hmac`, keys.length === 2 ? 100 : 90]
   )
 
   return { status: 'linked', profileId, confidence: keys.length === 2 ? 100 : 90 }

@@ -171,6 +171,13 @@ jobs:
           SOCIAL_INBOX_SCOPE_PG_URL: postgresql://page_studio_test@127.0.0.1:5432/marketing_department_ci
           MARKETING_MCP_STUDIO_BRIDGE_DATABASE_TEST_URL: postgresql://page_studio_test@127.0.0.1:5432/marketing_department_ci
 
+      - name: DriveAgent bridge PostgreSQL transactions
+        run: |
+          psql postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE driveagent_bridge_test'
+          pnpm exec vitest run test/integration/driveagentBridge.database.test.ts test/ai/driveagentBridge.test.ts
+        env:
+          DRIVEAGENT_BRIDGE_TEST_DATABASE_URL: postgresql://page_studio_test@127.0.0.1:5432/driveagent_bridge_test
+
       - name: Pixel measurement enrolment native PostgreSQL races
         run: |
           psql postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE pixel_measurement_test'

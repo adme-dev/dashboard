@@ -1136,6 +1136,10 @@ const features: Record<string, Feature> = {
     description: 'Signed first-party and provider gateways, native ad-form and dedicated inbound email ingestion, safe end-to-end tests, and exact routing into one real-time inbox.',
     details: [
       {
+        title: 'DriveAgent dealer enquiries',
+        content: 'Linked DriveAgent websites can send accepted enquiries and consented Customer 360 activity directly from their servers. Marketing staff can preview the dealer link and verify recent attribution. The link records which platform owns advertising delivery.'
+      },
+      {
         title: 'Six ways in, one inbox',
         content: 'Google Ads native webhooks (per-client URL + key, paste into the lead form\'s webhook integration). Meta lead form CRM integration (live verify endpoint; after Meta approves leads_retrieval, each account must reconnect for the expanded scope before ingestion is verified). Dedicated inbound email securely captures each client\'s CRM conversation for marketplaces and websites, with deterministic ADF/provider parsing and optional privacy-approved structured AI fallback. The CRM inbox address is shown once when created or rotated, then cannot be retrieved later. A generic webhook endpoint for Zapier, Make, n8n, partner CRMs, embedded forms, and mobile apps. CSV import for Meta Lead Center exports with column auto-mapping. Manual entry for walk-ins and phone calls. Every source enters the same canonical routing and CRM pipeline; inbound email does not reply to customers.'
       },

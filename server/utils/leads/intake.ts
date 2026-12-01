@@ -71,6 +71,8 @@ export interface IngestLeadInput {
     reservationToken: string
   }
   emailEvidenceGuard?: EmailEvidenceGuard
+  /** A signed privacy-preserving transport owns its transactional enrichment. */
+  enrichAcceptedLead?: (db: LeadTransactionClient, leadId: string) => Promise<void>
   publishConversion?: boolean
   publishBrowserConfirmation?: boolean
   conversionEventName?: 'lead_created' | 'web_conversion'
@@ -210,7 +212,7 @@ export function createLeadIntakeService(
           : inserted
         if (!leadId) {
           const browserEventId = optionalAttribution(input.lead.attribution, 'browserEventId', 128)
-          if (browserEventId) {
+          if (browserEventId && input.publishBrowserConfirmation !== false) {
             await deps.retryBrowserConfirmation?.(db, {
               clientId: input.lead.client_id,
               browserEventId
@@ -227,7 +229,8 @@ export function createLeadIntakeService(
           })
         }
 
-        for (const [enrichment, operation] of [
+        if (input.enrichAcceptedLead) await input.enrichAcceptedLead(db, leadId)
+        else for (const [enrichment, operation] of [
           ['identity', () => deps.linkIdentity(db, {
             clientId: input.lead.client_id,
             leadId,

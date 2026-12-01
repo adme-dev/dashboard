@@ -1,3 +1,4 @@
+import { marketingBridgeTools, runBridgeTool } from './bridgeTools'
 import { departmentLeadTools, executeDepartmentLeadTool } from './departmentLeadTools'
 import { departmentCreativeTools, executeDepartmentCreativeTool } from './departmentCreativeTools'
 import { departmentWebsiteTools, executeDepartmentWebsiteTool } from './departmentWebsiteTools'
@@ -17,7 +18,7 @@ import { departmentFeedTools, executeDepartmentFeedTool } from './departmentFeed
 import { departmentReviewTools, executeDepartmentReviewTool } from './departmentReviewTools'
 import { toMcpToolManifest, type McpProjectionContext, type McpExecutionDescriptor, type McpSuiteFlags } from './project'
 
-export const departmentTools: AiTool<unknown>[] = [...departmentLeadTools, ...departmentCreativeTools, ...departmentWebsiteTools, ...departmentEmailTools, ...departmentInboxTools, ...departmentContentTools, ...departmentWorkTools, ...departmentUtilityTools, ...departmentCatalogTools, ...departmentCampaignTools, ...departmentReadTools, ...departmentBudgetTools, ...departmentFeedTools, ...departmentReviewTools]
+export const departmentTools: AiTool<unknown>[] = [...marketingBridgeTools, ...departmentLeadTools, ...departmentCreativeTools, ...departmentWebsiteTools, ...departmentEmailTools, ...departmentInboxTools, ...departmentContentTools, ...departmentWorkTools, ...departmentUtilityTools, ...departmentCatalogTools, ...departmentCampaignTools, ...departmentReadTools, ...departmentBudgetTools, ...departmentFeedTools, ...departmentReviewTools]
 
 function enabled(name: string, flags: McpSuiteFlags): boolean {
   if ([...DEPARTMENT_CREATIVE_READ_NAMES, ...DEPARTMENT_CREATIVE_WRITE_NAMES].some(n => n === name) && !flags.banners) return false
@@ -39,6 +40,7 @@ export function resolveDepartmentMcpExecutions(context: McpProjectionContext): M
 }
 
 async function run(name: string, args: unknown, ctx: ToolContext, key: string, digest: string): Promise<ToolResult> {
+  if (marketingBridgeTools.some(tool => tool.name === name)) return runBridgeTool(name, args, ctx)
   if ([...DEPARTMENT_LEAD_READ_NAMES, ...DEPARTMENT_LEAD_WRITE_NAMES].includes(name)) return executeDepartmentLeadTool(name, args, ctx, key, digest)
   if ([...DEPARTMENT_CREATIVE_READ_NAMES, ...DEPARTMENT_CREATIVE_WRITE_NAMES].some(n => n === name)) return executeDepartmentCreativeTool(name, args, ctx, key, digest)
   if ([...DEPARTMENT_WEBSITE_READ_NAMES, ...DEPARTMENT_WEBSITE_WRITE_NAMES].some(n => n === name)) return executeDepartmentWebsiteTool(name, args, ctx, key, digest)
