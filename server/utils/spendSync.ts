@@ -1,3 +1,4 @@
+import { verifiedMetaLeadSplit } from '~~/server/utils/metaLeadSplit'
 /**
  * Spend Sync — shared logic for Meta and Google Ads spend syncing.
  *
@@ -184,6 +185,7 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
       }
     }
 
+    const leadSplit = verifiedMetaLeadSplit(campaign.actions)
     const conversions = extractConversions(campaign.actions)
     const revenue = extractRevenue(campaign.action_values)
     const impressions = parseInt(campaign.impressions || '0', 10)
@@ -215,12 +217,12 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
            serving_status_reasons = CASE WHEN $14::timestamptz IS NOT NULL THEN ARRAY[]::text[] ELSE media_spend.serving_status_reasons END,
            provider_serving_status_reasons = CASE WHEN $14::timestamptz IS NOT NULL THEN ARRAY[]::text[] ELSE media_spend.provider_serving_status_reasons END,
            serving_status_synced_at = COALESCE($14::timestamptz, media_spend.serving_status_synced_at),
-           serving_status_unavailable_reason = $15,
+           serving_status_unavailable_reason = $15, meta_onsite_leads = $16, meta_website_leads = $17,
            synced_at = NOW(), updated_at = NOW()
          WHERE id = $7`,
         [spend, campaign.campaign_name || null, impressions, clicks, conversions, clientId, existing.id, commissionRate, revenue,
          cmeta?.status || null, cmeta?.endDate || null, cmeta?.bidStrategy || null, cmeta?.budgetType || null,
-         servingSyncedAt, servingUnavailableReason]
+         servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null]
       )
     } else {
       // Check for rolling budget from previous month
@@ -235,13 +237,13 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
            impressions, clicks, conversions, budget_rolling, revenue,
            campaign_status, end_date, bid_strategy, budget_type, synced_at,
            serving_status, serving_status_reasons, provider_serving_status_reasons,
-           serving_status_synced_at, serving_status_unavailable_reason
+           serving_status_synced_at, serving_status_unavailable_reason, meta_onsite_leads, meta_website_leads
          ) VALUES ($1, 'meta', $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, NOW(),
-                   $18, ARRAY[]::text[], ARRAY[]::text[], $19::timestamptz, $20)
+                   $18, ARRAY[]::text[], ARRAY[]::text[], $19::timestamptz, $20, $21, $22)
          RETURNING id`,
         [clientId, period, spend, commissionRate, conn.id, campaign.campaign_id || null, campaign.campaign_name || null, impressions, clicks, conversions, budgetVal, rollingVal, revenue,
          cmeta?.status || null, cmeta?.endDate || null, cmeta?.bidStrategy || null, cmeta?.budgetType || null,
-         cmeta?.status || null, servingSyncedAt, servingUnavailableReason]
+         cmeta?.status || null, servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null]
       )
     }
 
