@@ -313,7 +313,7 @@ defineExpose({ artboardEl })
     :style="{
       width: `${format?.w || 300}px`,
       height: `${format?.h || 250}px`,
-      backgroundColor: state.sets[formatKey]?.bgColor || state.bgColor || '#0a0a10'
+      background: state.sets[formatKey]?.bgColor || state.bgColor || '#0a0a10'
     }"
     @click="onBackgroundClick"
   >

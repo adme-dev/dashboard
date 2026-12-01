@@ -42,27 +42,7 @@ function setBlur(val: string | number) {
         <span class="text-[10px] font-semibold uppercase tracking-wider text-muted">Rectangle</span>
       </summary>
       <div class="pt-1.5 space-y-3">
-        <UFormField label="Fill color" size="xs">
-          <div class="flex items-center gap-2">
-            <UPopover>
-              <UButton
-                aria-label="Choose fill color"
-                variant="outline"
-                size="xs"
-                icon="i-lucide-palette"
-              />
-              <template #content>
-                <UColorPicker class="p-3" :model-value="selectedLayer.fillColor ?? '#000000'" @update:model-value="v => set('fillColor', v)" />
-              </template>
-            </UPopover>
-            <UInput
-              size="xs"
-              class="w-full"
-              :model-value="selectedLayer.fillColor ?? '#000000'"
-              @update:model-value="v => set('fillColor', v)"
-            />
-          </div>
-        </UFormField>
+        <BannerInspectorFill label="Shape fill" :model-value="selectedLayer.fillColor ?? '#000000'" @update:model-value="v => set('fillColor', v)" />
         <UFormField label="Shape" size="xs">
           <USelect
             size="xs"
