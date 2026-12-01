@@ -3,6 +3,7 @@ import { rowToDealerLinkRecord, upsertDealerLink } from '~~/server/utils/feeds/d
 import { executeGodModeDealerFeedLinkUpsert } from '~~/server/utils/feeds/godModeMutations'
 import { resolveDealerFeedOrganization } from '~~/server/utils/feeds/organizationResolver'
 import { cloudflareRuntimeEnv } from '~~/server/utils/feeds/serverContext'
+import { PRIVATE_ROOFTOP_PREFIX } from '~~/server/utils/feeds/constants'
 
 function queryOne(db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }) {
   return async <T = unknown>(sql: string, params: unknown[] = []): Promise<T | null> => {
@@ -14,6 +15,8 @@ function queryOne(db: { query: (sql: string, params?: unknown[]) => Promise<{ ro
 export default defineEventHandler(async (event) => {
   const user = await requireRole(event, ['admin', 'owner'])
   const body = await readBody(event)
+  if (typeof body?.providerId === 'string' && body.providerId.trim().startsWith(PRIVATE_ROOFTOP_PREFIX))
+    throw createError({ statusCode: 403, statusMessage: 'Verified owner private rooftop operation required' })
 
   try {
     const result = await executeGodModeDealerFeedLinkUpsert(

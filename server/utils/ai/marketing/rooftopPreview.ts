@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { fail, ok, type ToolContext } from '../toolContext'
 import { queryOneFresh } from '~~/server/utils/db'
+import { PRIVATE_ROOFTOP_PREFIX } from '~~/server/utils/feeds/constants'
 import { isDealerFeedsEnabled, loadSocialDashboardConfig } from '~~/server/utils/feeds/config'
 import { createSocialDashboardClient } from '~~/server/utils/feeds/socialDashboardClient'
 
@@ -11,9 +12,17 @@ const grantSchema = z.strictObject({
   seller: z.string().regex(/^[a-z0-9-]{1,100}$/), website: z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/),
   storeCode: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
 })
+export function configuredRooftopGrant(env: Record<string, string | undefined>, clientId: string) {
+  try {
+    const entries = JSON.parse(env.XEROFLOW_ROOFTOP_PREVIEW_GRANTS ?? '{}')
+    return grantSchema.safeParse(entries[clientId]).data
+  } catch {
+    return undefined
+  }
+}
 const rowSchema = z.object({
   stock_number: z.string().regex(/^[a-zA-Z0-9_ -]{1,80}$/), condition: z.enum(['new', 'demo']),
-  make: z.string(), price: z.number().finite().positive(), kms: z.number().finite().nonnegative().nullable(),
+  make: z.string(), price: z.number().finite().positive(), kms: z.number().finite().nonnegative().nullish(),
 })
 const resultSchema = z.object({
   ok: z.literal(true), items: z.array(rowSchema).max(100),
@@ -29,13 +38,15 @@ export async function readRooftopPreview(ctx: ToolContext, clientId: string) {
   const setupNeeded = () => fail('Ask the feed administrator to configure the approved private rooftop preview for this client.', 'not_ready')
   if (!env || !isDealerFeedsEnabled(env) || !ctx.userEmail) return setupNeeded()
   try {
-    const entry = JSON.parse(env.XEROFLOW_ROOFTOP_PREVIEW_GRANTS ?? '{}')[clientId]
-    const parsed = grantSchema.safeParse(entry)
-    if (!parsed.success) return setupNeeded()
-    const g = parsed.data
-    const link = await queryOneFresh('SELECT id FROM client_feed_links WHERE client_id=$1 AND external_org_id=$2 AND provider_id=$3',
-      [clientId, g.orgId, 'social-dashboard'])
-    if (!link) return setupNeeded()
+    const g = configuredRooftopGrant(env, clientId)
+    if (!g) return setupNeeded()
+    const providerId = PRIVATE_ROOFTOP_PREFIX + g.routeId
+    const link = await queryOneFresh<{ external_org_id: string, seller_refs: unknown, default_feed_ids: unknown }>(
+      `SELECT external_org_id, seller_refs, default_feed_ids FROM client_feed_links
+       WHERE client_id = $1 AND provider_id = $2 AND status = 'active'`, [clientId, providerId])
+    if (link?.external_org_id !== g.orgId || !Array.isArray(link.seller_refs) || link.seller_refs.length !== 1
+      || link.seller_refs[0] !== g.seller || !Array.isArray(link.default_feed_ids) || link.default_feed_ids.length)
+      return fail('Ask the feed administrator to enable the approved private rooftop link for this client and verify its organisation and seller scope.', 'not_ready')
     const cfg = await loadSocialDashboardConfig({ env, runtimeEnv: env, queryOne: queryOneFresh })
     if (!cfg || new URL(cfg.baseUrl).href !== 'https://socials.driveagent.io/') return setupNeeded()
     const expires = String(Math.floor(Date.now() / 1000) + 60)
@@ -61,7 +72,7 @@ export async function readRooftopPreview(ctx: ToolContext, clientId: string) {
       checkedAt: new Date().toISOString(), matched: result.matchedTotal, eligible: result.validatedTotal,
       excluded: result.invalidTotal, issues: result.invalidIssueCounts, excludedSample: result.invalidSummaries.map(i => i.id),
       samples: [...newStock.slice(0, newCount), ...demos.slice(0, 5 - newCount)].map(i => ({
-        stockNumber: i.stock_number, condition: i.condition, priceAUD: i.price, km: i.kms,
+        stockNumber: i.stock_number, condition: i.condition, priceAUD: i.price, km: i.kms ?? null,
       })),
     })
   } catch {

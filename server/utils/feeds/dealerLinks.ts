@@ -1,5 +1,5 @@
 import { queryOne as dbQueryOne } from '~~/server/utils/db'
-import { SOCIAL_DASHBOARD_PROVIDER_ID } from './constants'
+import { PRIVATE_ROOFTOP_PREFIX, SOCIAL_DASHBOARD_PROVIDER_ID } from './constants'
 import type { DealerLink, FeedProviderContext } from './types'
 
 function asStringArray(v: unknown): string[] {
@@ -27,6 +27,7 @@ export async function getDealerLink(
   providerId: string = SOCIAL_DASHBOARD_PROVIDER_ID,
   deps: { queryOne?: typeof dbQueryOne } = {},
 ): Promise<DealerLink | null> {
+  if (providerId.startsWith(PRIVATE_ROOFTOP_PREFIX)) return null
   const queryOne = deps.queryOne ?? dbQueryOne
   const row = await queryOne(
     `SELECT client_id, provider_id, external_org_id, seller_refs, default_feed_ids

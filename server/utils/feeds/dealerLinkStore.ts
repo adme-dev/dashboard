@@ -1,5 +1,5 @@
 import { queryOne as dbQueryOne, queryRows as dbQueryRows } from '~~/server/utils/db'
-import { SOCIAL_DASHBOARD_PROVIDER_ID } from './constants'
+import { PRIVATE_ROOFTOP_PREFIX, SOCIAL_DASHBOARD_PROVIDER_ID } from './constants'
 
 type QueryOne = typeof dbQueryOne
 type QueryRows = typeof dbQueryRows
@@ -85,6 +85,7 @@ export async function listDealerLinks(
   const queryRows = deps.queryRows ?? dbQueryRows
   const providerId = nonEmpty(deps.providerId) || SOCIAL_DASHBOARD_PROVIDER_ID
   const status = nonEmpty(deps.status) || 'active'
+  if (providerId.startsWith(PRIVATE_ROOFTOP_PREFIX)) return []
   const clientId = nonEmpty(deps.clientId)
   const params: unknown[] = [providerId, status]
   const clientFilter = clientId ? `AND l.client_id = $${params.push(clientId)}` : ''
@@ -112,9 +113,11 @@ export async function listDealerLinks(
 
 export async function upsertDealerLink(
   input: DealerLinkInput,
-  deps: { queryOne?: QueryOne; actorId?: string | null } = {},
+  deps: { queryOne?: QueryOne; actorId?: string | null; privateRooftop?: boolean } = {},
 ): Promise<DealerLinkRecord> {
   const link = normalizeDealerLinkInput(input)
+  if (link.providerId.startsWith(PRIVATE_ROOFTOP_PREFIX) && !deps.privateRooftop)
+    throw new Error('Verified owner private rooftop operation required')
   const queryOne = deps.queryOne ?? dbQueryOne
   const client = await queryOne<{ id: string }>(
     `SELECT id FROM agency_clients WHERE id = $1`,
@@ -166,10 +169,12 @@ export async function upsertDealerLink(
 
 export async function deactivateDealerLink(
   clientId: string,
-  deps: { queryOne?: QueryOne; providerId?: string } = {},
+  deps: { queryOne?: QueryOne; providerId?: string; privateRooftop?: boolean } = {},
 ): Promise<DealerLinkRecord> {
   const cleanClientId = nonEmpty(clientId)
   const providerId = nonEmpty(deps.providerId) || SOCIAL_DASHBOARD_PROVIDER_ID
+  if (providerId.startsWith(PRIVATE_ROOFTOP_PREFIX) && !deps.privateRooftop)
+    throw new Error('Verified owner private rooftop operation required')
   assertPresent('clientId', cleanClientId)
 
   const row = await (deps.queryOne ?? dbQueryOne)(`

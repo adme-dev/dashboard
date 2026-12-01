@@ -9,7 +9,8 @@ import {
 } from '~~/server/utils/feeds/dealerLinkStore'
 import { resolveDealerFeedOrganization } from '~~/server/utils/feeds/organizationResolver'
 import { getSocialDashboardClient, isDealerFeedsEnabled } from '~~/server/utils/feeds/config'
-import { SOCIAL_DASHBOARD_PROVIDER_ID } from '~~/server/utils/feeds/constants'
+import { PRIVATE_ROOFTOP_PREFIX, SOCIAL_DASHBOARD_PROVIDER_ID } from '~~/server/utils/feeds/constants'
+import { configuredRooftopGrant } from './rooftopPreview'
 import { getFeedProvider } from '~~/server/utils/feeds/registry'
 import { buildInventoryPreviewFilters } from '~~/server/utils/feeds/providers/socialDashboard'
 import { normalizeDealerFeedFilters } from '~~/server/utils/feeds/filterInput'
@@ -56,6 +57,7 @@ export const ownerDealerFeedAdminSchemas = {
   }),
   owner_upsert_dealer_feed_link: z.strictObject({
     clientId: UUID,
+    privateRooftopRouteId: UUID.optional(),
     externalOrgId: ORG_ID.optional(),
     sellerRefs: z.array(SELLER_REF).max(50),
     defaultFeedIds: z.array(FEED_ID).max(50).optional(),
@@ -64,6 +66,7 @@ export const ownerDealerFeedAdminSchemas = {
   }),
   owner_deactivate_dealer_feed_link: z.strictObject({
     clientId: UUID,
+    privateRooftopRouteId: UUID.optional(),
     ack: z.literal(true)
   }),
   owner_inspect_org_feeds: z.strictObject({
@@ -353,6 +356,22 @@ export async function runOwnerDealerFeedAdminOperation(
       const coord = requireWriteCoordinator(ctx, services)
       const input = parsed.data as z.infer<typeof ownerDealerFeedAdminSchemas.owner_upsert_dealer_feed_link>
       await requireActiveClient(input.clientId)
+      if (input.privateRooftopRouteId) {
+        if (input.sellerRefs.length || input.externalOrgId || input.defaultFeedIds?.length)
+          return fail('Private preview scope is selected by the approved route configuration.', 'bad_args')
+        const grant = configuredRooftopGrant(runtimeEnv(ctx), input.clientId)
+        if (!grant || grant.routeId !== input.privateRooftopRouteId)
+          return fail('Ask the feed administrator to configure the approved private route.', 'not_ready')
+        await coord.markDispatched()
+        const link = await transactionWithoutRetry(async db => {
+          await lockActiveOwner(db, ctx.userId)
+          return upsertDealerLink({
+            clientId: input.clientId, providerId: PRIVATE_ROOFTOP_PREFIX + grant.routeId,
+            externalOrgId: grant.orgId, sellerRefs: [grant.seller], defaultFeedIds: [], status: input.status
+          }, { queryOne: transactionalQueryOne(db), actorId: ctx.userId, privateRooftop: true })
+        })
+        return ok({ after: link, authorization: 'active_owner' })
+      }
       const priorRow = await queryOneFresh<{
         client_id: string
         provider_id: string
@@ -409,7 +428,8 @@ export async function runOwnerDealerFeedAdminOperation(
         await lockActiveOwner(db, ctx.userId)
         return await deactivateDealerLink(input.clientId, {
           queryOne: transactionalQueryOne(db),
-          providerId: SOCIAL_DASHBOARD_PROVIDER_ID
+          providerId: input.privateRooftopRouteId ? PRIVATE_ROOFTOP_PREFIX + input.privateRooftopRouteId : SOCIAL_DASHBOARD_PROVIDER_ID,
+          privateRooftop: Boolean(input.privateRooftopRouteId)
         })
       })
       return ok({ link, authorization: 'active_owner' })

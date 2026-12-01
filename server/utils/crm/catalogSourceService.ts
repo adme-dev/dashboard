@@ -78,7 +78,7 @@ export async function listCatalogSources(clientId: string) {
     queryOne(
       `SELECT provider_id, external_org_id, seller_refs, default_feed_ids, status
          FROM client_feed_links
-        WHERE client_id = $1 AND status = 'active'
+        WHERE client_id = $1 AND status = 'active' AND provider_id NOT LIKE 'sd-rooftop:%'
         ORDER BY updated_at DESC
         LIMIT 1`,
       [clientId]

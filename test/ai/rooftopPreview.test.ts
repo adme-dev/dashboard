@@ -16,7 +16,13 @@ const result = { ok: true, matchedTotal: 2, validatedTotal: 1, invalidTotal: 1,
   invalidSummaries: [{ id: 'X2', privateData: 'do-not-return' }], invalidIssueCounts: [{ field: 'g:price', count: 1 }],
   items: [{ stock_number: 'X1', condition: 'new', price: 100, kms: 22, make: 'MG', privateData: 'do-not-return' }] }
 const send = vi.fn()
-beforeEach(() => { lookup.mockReset().mockImplementation(async (sql: string) => sql.includes('integration_configs') ? { settings: { baseUrl: 'https://socials.driveagent.io' } } : { id: 'link' }); send.mockReset().mockResolvedValue(Response.json(result)); vi.stubGlobal('fetch', send) })
+beforeEach(() => {
+  lookup.mockReset().mockImplementation(async (sql: string) => sql.includes('integration_configs')
+    ? { settings: { baseUrl: 'https://socials.driveagent.io' } }
+    : { external_org_id: grant.orgId, seller_refs: [grant.seller], default_feed_ids: [] })
+  send.mockReset().mockResolvedValue(Response.json(result))
+  vi.stubGlobal('fetch', send)
+})
 afterEach(() => vi.unstubAllGlobals())
 it('uses only the approved client and route and returns a credential-free native Google preview', async () => {
   const reply = await readRooftopPreview(ctx, clientId)
