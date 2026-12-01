@@ -961,9 +961,9 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <span class="print-kpi-note">Google Ads call reporting across campaigns</span>
           </div>
           <div class="print-kpi-card">
-            <span class="print-kpi-label">Vehicle-to-enquiry journeys</span>
+            <span class="print-kpi-label">Vehicle view followed by form submit</span>
             <strong class="print-kpi-value">{{ pack.dealerContext?.journeys != null ? fmtInt(pack.dealerContext.journeys) : 'Not available' }}</strong>
-            <span class="print-kpi-note">Website sessions with a vehicle view before enquiry</span>
+            <span class="print-kpi-note">Website sessions with a vehicle view before a form submission. Enquiry receipt is measured separately.</span>
           </div>
         </div>
         <p class="print-footnote">

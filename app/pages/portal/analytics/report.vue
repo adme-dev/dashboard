@@ -306,14 +306,15 @@ function csvUrl(section: 'summary' | 'conversionActions' | 'glossary') {
 
 const quickChannelLinks = computed(() => {
   const qs = `startDate=${encodeURIComponent(startDate.value)}&endDate=${encodeURIComponent(endDate.value)}`
+  const available = new Set(data.value?.channelSummaries.filter(ch => ch.available).map(ch => ch.key))
   return [
-    { label: 'Google Ads', to: data.value?.links.googleAds || `/portal/analytics/google_ads?${qs}`, icon: 'i-lucide-chrome' },
-    { label: 'Meta Ads', to: data.value?.links.metaAds || `/portal/analytics/meta?${qs}`, icon: 'i-lucide-facebook' },
-    { label: 'GA4', to: data.value?.links.ga4 || `/portal/analytics/website?${qs}`, icon: 'i-lucide-globe' },
-    { label: 'Paid Search GA4', to: data.value?.links.paidSearchGa4 || `/portal/analytics/website?${qs}&scope=paid_search`, icon: 'i-lucide-search' },
-    { label: 'Google Business Profile', to: data.value?.links.googleBusinessProfile || `/portal/analytics/google-business-profile?${qs}`, icon: 'i-lucide-map-pin' },
-    { label: 'TikTok Ads', to: data.value?.links.tiktok || `/portal/analytics/tiktok?${qs}`, icon: 'i-lucide-music' }
-  ]
+    { available: available.has('google_pmax') || available.has('google_search'), label: 'Google Ads', to: data.value?.links.googleAds || `/portal/analytics/google_ads?${qs}`, icon: 'i-lucide-chrome' },
+    { available: available.has('meta'), label: 'Meta Ads', to: data.value?.links.metaAds || `/portal/analytics/meta?${qs}`, icon: 'i-lucide-facebook' },
+    { available: available.has('ga4'), label: 'GA4', to: data.value?.links.ga4 || `/portal/analytics/website?${qs}`, icon: 'i-lucide-globe' },
+    { available: available.has('ga4'), label: 'Paid Search GA4', to: data.value?.links.paidSearchGa4 || `/portal/analytics/website?${qs}&scope=paid_search`, icon: 'i-lucide-search' },
+    { available: available.has('gbp'), label: 'Google Business Profile', to: data.value?.links.googleBusinessProfile || `/portal/analytics/google-business-profile?${qs}`, icon: 'i-lucide-map-pin' },
+    { available: available.has('tiktok'), label: 'TikTok Ads', to: data.value?.links.tiktok || `/portal/analytics/tiktok?${qs}`, icon: 'i-lucide-music' }
+  ].filter(link => link.available)
 })
 
 const fullPrintUrl = computed(() => buildClientReportPrintUrl({
