@@ -19,8 +19,7 @@ const effects = computed(() => effectStyleFromLayer(props.layer as unknown as Re
     :style="{
       background: displayFillColor,
       borderRadius: layer.rectShape === 'ellipse' ? '50%' : bannerCornerRadii(layer.cornerRadii) ?? `${layer.borderRadius ?? 0}px`,
-      filter: effects.visualFilter,
-      opacity: layer.opacity
+      filter: effects.visualFilter
     }"
   />
 </template>

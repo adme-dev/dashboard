@@ -94,6 +94,34 @@ it('applies video filtering without multiplying animated opacity twice', () => {
   expect(frame.style.opacity).toBe('')
   expect(frame.style.filter).toBe('brightness(1.12)')
 })
+it('reveals a text layer with zero resting opacity when scrubbing its authored keyframes', () => {
+  Object.assign(layer(), {
+    opacity: 0,
+    startTime: 0,
+    endTime: 15,
+    keyframes: { opacity: [{ time: 0, value: 0 }, { time: 6, value: 0 }, { time: 7, value: 1 }, { time: 10, value: 1 }, { time: 11, value: 0 }] }
+  })
+  studio.state.sets.mrec.playback = { duration: 15, loopCount: 1 }
+  mount(Artboard, { formatKey: 'mrec', isActive: true })
+  const frame = host.querySelector<HTMLElement>('#lyr-1')!
+  const content = frame.querySelector<HTMLElement>('[data-banner-text-body]')!.parentElement!.parentElement!
+  const apparentOpacity = () => Number(frame.style.opacity || 1) * Number(content.style.opacity || 1)
+  const timeline = createTimelineController()
+  try {
+    expect(apparentOpacity()).toBe(0)
+    timeline.buildTimeline(host, [layer()])
+    timeline.seekTo(8)
+    expect(apparentOpacity()).toBe(1)
+    timeline.seekTo(5)
+    expect(apparentOpacity()).toBe(0)
+    timeline.seekTo(8)
+    expect(apparentOpacity()).toBe(1)
+    timeline.stopTimeline()
+    expect(apparentOpacity()).toBe(0)
+  } finally {
+    timeline.destroyTimeline()
+  }
+})
 it('updates animated image opacity on the canvas and export, including after zero and undo', () => {
   const image = { id: 1, type: 'image', name: 'Artwork', src: '/art.png', x: 0, y: 0, w: 100, h: 100,
     zIndex: 1, opacity: 1, startTime: 0, endTime: 2,

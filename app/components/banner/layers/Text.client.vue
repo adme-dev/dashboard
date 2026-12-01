@@ -85,7 +85,6 @@ function onKeydown(e: KeyboardEvent) {
   <div
     class="w-full h-full select-none"
     :style="{
-      opacity: layer.opacity,
       backgroundColor: layer.bgColor || 'transparent',
       padding: layer.bgColor ? `${layer.paddingV ?? 4}px ${layer.paddingH ?? 10}px` : undefined
     }"
