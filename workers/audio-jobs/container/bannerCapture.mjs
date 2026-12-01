@@ -2,17 +2,33 @@
 // Chromium captures GSAP frames of a banner HTML page at WxH; ffmpeg encodes to MP4.
 // Ported from the former server/api/agency/banner-studio/export-video.post.ts loop.
 // Uses Puppeteer Core to drive the Chromium binary installed in the container.
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import { createPageDiagnostics, resolveFrameRuntime, seekFrameRuntime, waitForBannerAssets } from './frameRuntime.mjs'
 
-import { readBannerAudioManifest, buildBannerAudioMixArgs } from './bannerAudioRender.mjs'
+import { readBannerAudioManifest, buildBannerAudioMixArgs, MAX_AUDIO_BYTES, MAX_VIDEO_AUDIO_BYTES } from './bannerAudioRender.mjs'
 import { downloadBannerAudio } from './bannerAudioDownload.mjs'
 
 const MAX_FRAMES = 1800
+const execFileAsync = promisify(execFile)
+
+export async function probeVideoSoundtrack(path) {
+  const { stdout } = await execFileAsync('ffprobe', [
+    '-v', 'error', '-max_alloc', '67108864',
+    '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
+    '-select_streams', 'a:0', '-show_entries', 'stream=index:format=duration',
+    '-of', 'json', path
+  ], { timeout: 10000, maxBuffer: 65536 })
+  const info = JSON.parse(stdout)
+  if (!info.streams?.length) return null
+  const duration = Number(info.format?.duration)
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 86400) throw new Error('Could not determine video soundtrack duration')
+  return duration
+}
 
 export async function captureBannerMp4({ html, width, height, fps, crf, quality }) {
   const audioTracks = readBannerAudioManifest(html)
@@ -61,21 +77,33 @@ export async function captureBannerMp4({ html, width, height, fps, crf, quality 
     }
 
     const renderedDuration = totalFrames / fps
-    const tracks = audioTracks.filter(t => t.volume > 0 && t.start < renderedDuration)
+    const tracks = []
     const paths = []
     const downloaded = new Map()
     let audioBytes = 0
-    for (const track of tracks) {
-      let path = downloaded.get(track.src)
-      if (!path) {
-        const bytes = await downloadBannerAudio(track.src)
+    const candidates = audioTracks.filter(t => t.volume > 0 && t.start < renderedDuration)
+    const byteLimit = candidates.some(track => track.videoSource) ? 120 * 1024 * 1024 : 80 * 1024 * 1024
+    for (const track of candidates) {
+      const key = `${track.videoSource ? 'video' : 'audio'}:${track.src}`
+      let source = downloaded.get(key)
+      if (!source) {
+        const bytes = await downloadBannerAudio(track.src, 0, track.videoSource ? MAX_VIDEO_AUDIO_BYTES : MAX_AUDIO_BYTES)
         audioBytes += bytes.length
-        if (audioBytes > 80 * 1024 * 1024) throw new Error('Banner soundtrack exceeds 80 MB')
-        path = join(tmp, `audio_${downloaded.size}`)
+        if (audioBytes > byteLimit) throw new Error('Banner soundtrack sources exceed the total size limit')
+        const path = join(tmp, `audio_${downloaded.size}`)
         writeFileSync(path, bytes)
-        downloaded.set(track.src, path)
+        source = { path, duration: track.videoSource ? await probeVideoSoundtrack(path) : undefined }
+        downloaded.set(key, source)
       }
-      paths.push(path)
+      if (source.duration === null) continue
+      if (track.videoSource && source.duration !== undefined) {
+        const mediaEnd = Math.min(track.mediaEnd ?? source.duration, source.duration)
+        if (mediaEnd <= (track.mediaStart ?? 0)) continue
+        tracks.push({ ...track, mediaEnd })
+      } else {
+        tracks.push(track)
+      }
+      paths.push(source.path)
     }
     const mix = buildBannerAudioMixArgs(tracks, paths, renderedDuration)
     const out = join(tmp, 'out.mp4')

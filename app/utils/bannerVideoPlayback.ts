@@ -1,9 +1,9 @@
 import type { Layer } from '~/types/banner-studio'
 
-export type BannerVideoPlaybackClock = Pick<Layer, 'startTime' | 'endTime' | 'mediaStart' | 'mediaEnd' | 'mediaLoop' | 'hidden'>
+export type BannerVideoPlaybackClock = Pick<Layer, 'startTime' | 'endTime' | 'mediaStart' | 'mediaEnd' | 'mediaLoop' | 'hidden' | 'videoVolume'>
 
 /** Shared interactive transport for artboards and linked Video Studio artwork. */
-export function createBannerVideoTransport() {
+export function createBannerVideoTransport(audible = false) {
   const ownerKey = Symbol.for('xeroflow.banner-video.transport')
   type OwnedVideo = HTMLVideoElement & { [key: symbol]: unknown }
   const tracks = new Map<HTMLVideoElement, { clock: BannerVideoPlaybackClock, time: number, playing: boolean, wanted: boolean, positionPending: boolean, pending: boolean, failed: boolean, correctedAt: number, disposed: boolean, release: () => void }>()
@@ -13,7 +13,6 @@ export function createBannerVideoTransport() {
       track = { clock, time, playing, wanted: false, positionPending: false, pending: false, failed: false, correctedAt: -Infinity, disposed: false, release: () => {} }
       tracks.set(video, track)
       ;(video as OwnedVideo)[ownerKey] = track
-      video.muted = true
       video.loop = false
       const repaint = () => {
         if (!track!.disposed) sync(video, track!.time, track!.playing, track!.clock)
@@ -39,6 +38,9 @@ export function createBannerVideoTransport() {
     const active = !clock.hidden && time >= (clock.startTime || 0) && time < clock.endTime
       && (clock.mediaLoop || !(length > 0) || elapsed < length)
     const wanted = active && playing
+    const volume = audible && Number.isFinite(clock.videoVolume) ? Math.max(0, Math.min(1, clock.videoVolume!)) : 0
+    video.muted = !wanted || !volume
+    video.volume = volume
     const previousElapsed = Math.max(0, previousTime - (clock.startTime || 0))
     const boundary = time < previousTime || (clock.mediaLoop && length > 0 && Math.floor(elapsed / length) !== Math.floor(previousElapsed / length))
     const positionNow = !wanted || !wasWanted || boundary || track.positionPending

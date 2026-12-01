@@ -202,13 +202,28 @@ function fillCanvas() {
     />
     <UFormField
       label="Clip playback"
-      help="Video plays silently with the banner timeline. Trim and loop settings apply to this layout."
+      help="Trim and loop settings apply to this layout."
     >
       <UCheckbox
         label="Loop selected clip"
         :model-value="selectedLayer.mediaLoop ?? false"
         :disabled="disabled"
         @update:model-value="(value) => set({ mediaLoop: value === true })"
+      />
+    </UFormField>
+    <UFormField label="Clip volume (%)" help="0% is muted. Adjusts the sound recorded in this video." size="xs">
+      <UInput
+        class="w-full"
+        type="number"
+        min="0"
+        max="100"
+        size="xs"
+        :disabled="disabled || !selectedLayer.src"
+        :model-value="Math.round((selectedLayer.videoVolume ?? 0) * 100)"
+        @change="event => {
+          const value = (event.target as HTMLInputElement).valueAsNumber
+          if (Number.isFinite(value)) set({ videoVolume: Math.max(0, Math.min(100, value)) / 100 })
+        }"
       />
     </UFormField>
     <UFormField label="Video fit">

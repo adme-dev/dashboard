@@ -6,7 +6,7 @@ const owners = new WeakMap<gsap.core.Timeline, { transport: ReturnType<typeof cr
 export function registerTimelineVideo(timeline: gsap.core.Timeline, video: HTMLVideoElement, clock: BannerVideoPlaybackClock) {
   let owner = owners.get(timeline)
   if (!owner) {
-    owner = { transport: createBannerVideoTransport(), videos: [] }
+    owner = { transport: createBannerVideoTransport(true), videos: [] }
     owners.set(timeline, owner)
     const previous = timeline.eventCallback('onUpdate')
     timeline.eventCallback('onUpdate', () => {

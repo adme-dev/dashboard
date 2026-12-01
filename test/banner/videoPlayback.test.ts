@@ -37,6 +37,21 @@ afterEach(() => {
 })
 
 describe('continuous editable video playback', () => {
+  it('only plays opted-in clip sound on the audible layout during playback', () => {
+    const active = media(), overview = media(), legacy = media()
+    const audible = createBannerVideoTransport(true), silent = createBannerVideoTransport()
+    cleanup.push(audible.dispose, silent.dispose)
+    const clip = { ...clock, videoVolume: 0.45 }
+    audible.sync(active.video, 0, true, clip)
+    silent.sync(overview.video, 0, true, clip)
+    audible.sync(legacy.video, 0, true, clock)
+    expect(active.video.muted).toBe(false)
+    expect(active.video.volume).toBeCloseTo(0.45)
+    expect(overview.video.muted).toBe(true)
+    expect(legacy.video.muted).toBe(true)
+    audible.sync(active.video, 1, false, clip)
+    expect(active.video.muted).toBe(true)
+  })
   it('lets 120 decoded frames advance without any per-frame seek', async () => {
     const m = media(), transport = createBannerVideoTransport()
     cleanup.push(transport.dispose)
