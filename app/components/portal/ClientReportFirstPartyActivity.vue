@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FirstPartyViewModel } from '~/utils/clientReportFirstParty'
+import { FIRST_PARTY_DEFINITIONS, type FirstPartyViewModel } from '~/utils/clientReportFirstParty'
 
 const props = withDefaults(defineProps<{
   model: FirstPartyViewModel
@@ -53,12 +53,19 @@ function barWidth(share: number | null): string {
     <template v-if="model.status !== 'unavailable'">
       <dl class="fpa-tiles">
         <div v-for="tile in model.tiles" :key="tile.key" class="fpa-tile">
-          <dt>{{ tile.label }}</dt>
+          <dt>
+            <UTooltip v-if="variant === 'portal'" :text="FIRST_PARTY_DEFINITIONS[tile.key as keyof typeof FIRST_PARTY_DEFINITIONS]">
+              <span tabindex="0">{{ tile.label }} ⓘ</span>
+            </UTooltip><template v-else>
+              {{ tile.label }}
+            </template>
+          </dt>
           <dd class="fpa-tile-value">
             {{ tile.value }}
           </dd>
           <dd class="fpa-tile-detail">
             {{ tile.detail }}
+            <span v-if="variant === 'print'">{{ FIRST_PARTY_DEFINITIONS[tile.key as keyof typeof FIRST_PARTY_DEFINITIONS] }}</span>
           </dd>
         </div>
       </dl>
@@ -93,6 +100,22 @@ function barWidth(share: number | null): string {
           <p class="fpa-note">
             Visits by the first page of each visit. Ad clicks without UTM tags are shown by click ID.
           </p>
+        </div>
+      </div>
+
+      <div v-if="model.behaviour.length" class="fpa-block">
+        <h3>Website behaviour by first-touch channel</h3>
+        <div class="fpa-table-wrap">
+          <table class="fpa-table">
+            <thead><tr><th>First recorded source</th><th>Visits</th><th>Vehicle views</th><th>Engaged visits</th><th>Phone taps</th><th>Form submits</th></tr></thead>
+            <tbody>
+              <tr v-for="row in model.behaviour" :key="row.channel">
+                <th scope="row">
+                  {{ row.channel }}
+                </th><td>{{ row.visits }}</td><td>{{ row.vehicleViews }}</td><td>{{ row.engagedVisits }}</td><td>{{ row.phoneTaps }}</td><td>{{ row.formSubmits }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -140,7 +163,11 @@ function barWidth(share: number | null): string {
 
     <div class="fpa-block">
       <h3>From form submit to received enquiry</h3>
-      <div class="fpa-table-wrap">
+      <p v-if="model.compactFunnel" class="fpa-note">
+        <span v-for="row in model.funnel.filter(r => r.source === 'Website tag')" :key="row.key">{{ row.label }}: {{ row.value }} · </span>
+        Confirmed intake unavailable. A multi-step form can submit each step separately. Only steps containing an entered email or phone qualify as contact submits.
+      </p>
+      <div v-else class="fpa-table-wrap">
         <table class="fpa-table fpa-funnel">
           <thead>
             <tr>
@@ -182,7 +209,7 @@ function barWidth(share: number | null): string {
       </p>
     </div>
 
-    <div class="fpa-block">
+    <div v-if="model.customer360.enabled" class="fpa-block">
       <div class="fpa-block-head">
         <h3>Customer 360</h3>
         <UButton

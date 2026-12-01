@@ -267,6 +267,13 @@ const firstPartyModel = computed(() => {
   return buildFirstPartyViewModel(report)
 })
 
+const metaActions = computed(() => data.value?.channelSummaries.some(ch => ch.key === 'meta' && ch.available)
+  ? '/api/portal/analytics/meta-campaign-detail'
+  : null)
+const { data: metaDetail } = useAsyncData('client-report-meta-actions', async () => metaActions.value
+  ? $fetch<{ startDate: string, endDate: string, leadSplit: { onsite: number, website: number } | null }>(metaActions.value, { query: { ...query.value, detail: 'actions' } })
+  : null, { server: false, watch: [metaActions, query] })
+
 const firstPage = computed(() => {
   if (!data.value) return null
   const d = data.value
@@ -275,6 +282,8 @@ const firstPage = computed(() => {
     timezone: d.cover.reportingTimezone,
     period: d.cover.period,
     expectedDays: d.cover.expectedDays,
+    shopper: firstPartyModel.value ? firstPartyActivity.value?.shopper : null,
+    metaLeadSplit: metaDetail.value?.startDate === startDate.value && metaDetail.value?.endDate === endDate.value ? metaDetail.value.leadSplit : null,
     provisional: d.cover.provisional,
     crmEnquiries: d.cover.crmLeadsSelected,
     ga4MappedProperties: d.cover.ga4MappedProperties,
@@ -444,8 +453,8 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
 
       <PortalClientReportCover
         :cover="data.cover"
-        :channel-summaries="data.channelSummaries"
-        :template-pages="data.templatePages"
+        :channel-summaries="data.channelSummaries.filter(ch => ch.available)"
+        :template-pages="data.templatePages.filter(item => item.pageNumber === 1 || item.pageNumber >= 8 || (item.status === 'ready') || (item.pageNumber === 5 && searchDelivered))"
         :overview-route="data.links.overview"
         :summary-csv-url="csvUrl('summary')"
       />
@@ -476,6 +485,7 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
       <USkeleton v-else class="h-72 w-full rounded-lg" />
 
       <PortalClientReportAuctionInsights
+        v-if="searchDelivered"
         :data="data.auctionInsights"
         :google-ads-route="data.links.googleAds"
         :start-date="startDate"

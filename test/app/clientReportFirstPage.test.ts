@@ -80,7 +80,7 @@ describe('buildClientReportFirstPage', () => {
     expect(m.conversions.metaTotalLabel).toBe('95')
     expect(m.sources.join(' ')).toContain('not added together')
     expect(m.sources.join(' ')).toContain('No CRM enquiries were recorded in XeroFlow')
-    expect(m.sources.join(' ')).toContain('Website analytics (GA4) is not connected')
+    expect(m.sources.join(' ')).not.toContain('Website analytics (GA4) is not connected')
   })
 
   it('scopes delivery notes to each channel and never claims account-wide zero delivery', () => {
@@ -147,9 +147,17 @@ describe('buildClientReportFirstPage', () => {
     expect(m.conversions.byCampaignType.every(b => !b.costPerConversionLabel?.includes('$'))).toBe(true)
   })
 
+  it('requires every paid channel to have a post-close sync in dealer time', () => {
+    const input = dealer()
+    input.channels = input.channels.map(ch => ({ ...ch, oldestSyncedAt: '2026-02-28T13:10:00Z' }))
+    expect(buildClientReportFirstPage(input).paidFreshnessNote).toBeNull()
+    input.channels[0]!.oldestSyncedAt = '2026-02-28T12:59:59Z'
+    expect(buildClientReportFirstPage(input).paidFreshnessNote).toContain('Provisional')
+  })
+
   it('labels a live action split that disagrees with stored totals, and hides it when not live', () => {
     const restated = buildClientReportFirstPage(dealer({ conversionDefinitions: { liveStatus: 'live', actions: [{ actionName: 'Get directions', conversions: 20 }] } }))
-    expect(restated.conversions.byActionNote).toContain('read live from Google Ads (20 in total)')
+    expect(restated.conversions.byActionNote).toContain('read live from mapped Google campaigns (20 in total)')
     const partial = buildClientReportFirstPage(dealer({ conversionDefinitions: { liveStatus: 'partial', actions: [{ actionName: 'Get directions', conversions: 12 }] } }))
     expect(partial.conversions.byAction).toEqual([])
     expect(partial.conversions.byActionNote).toContain('could not be read')
@@ -168,7 +176,7 @@ describe('ClientReportFirstPage component', () => {
   it('renders dealer, period, KPIs, charts and takeaway', async () => {
     const model = buildClientReportFirstPage(dealer())
     const html = await renderToString(createSSRApp({ render: () => h(FirstPage, { model, websites: ['example.com.au'], variant: 'print' }) }))
-    for (const text of ['Example Motors', 'February 2026', '$6,869.79', 'Where the budget went', 'What Google Ads counted as conversions', 'Meta’s 95 are counted separately', 'By action (all 17)', 'Retail takeaway', 'example.com.au']) {
+    for (const text of ['Example Motors', 'February 2026', '$6,869.79', 'Where the budget went', 'What Google Ads counted as conversions', 'Meta’s 95 are counted separately', 'By primary action (17)', 'Retail takeaway', 'example.com.au']) {
       expect(html).toContain(text)
     }
   })

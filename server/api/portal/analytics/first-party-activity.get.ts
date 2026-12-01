@@ -13,7 +13,7 @@ import { kvGet, kvPut } from '~~/server/utils/kv'
 import { getFirstPartyActivityReport, type FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 
-const CACHE_VERSION = 'v2'
+const CACHE_VERSION = 'v3'
 const OPEN_PERIOD_TTL_SECONDS = 10 * 60
 const CLOSED_PERIOD_TTL_SECONDS = 60 * 60
 

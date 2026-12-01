@@ -367,8 +367,8 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(text).toContain('GWM Tank 300 Lead Gen')
 
     // Unmapped sources excluded cleanly with dealer-friendly reasons
-    expect(text).toContain('Sections without data in this period')
-    expect(text).toContain('No Google Analytics 4 property is linked for this dealership.')
+    expect(text).not.toContain('Sections without data in this period')
+    expect(text).not.toContain('No Google Analytics 4 property is linked for this dealership.')
 
     // Truthful material uncertainty with zero internal/staff rollout jargon
     expect(text).toContain('Competitor Auction Insights not available via API')
