@@ -9,14 +9,19 @@ const defaults: Record<string, Partial<Layer>> = {
 }
 
 export function useBannerInsert() {
-  const { state, activeFormat, addLayer, toggleMask } = useBannerStudio()
+  const { state, activeFormat, addLayer, addTextToLayouts, toggleMask } = useBannerStudio()
   const { kit } = useBannerProjectBrand()
   function insertElement(type: string) {
     const item = defaults[type], format = activeFormat.value
     if (!item || !format) return
     const font = kit.value && type === 'text' ? brandFont(kit.value, 'heading') : undefined
     const brandStyle = kit.value && type === 'button' ? brandButtonStyle(kit.value) : {}
-    const layer = addLayer({ ...item, ...(font ? brandFontSelection(font) : {}), ...brandStyle, x: Math.max(0, (format.w - item.w!) / 2), y: Math.max(0, (format.h - item.h!) / 2) })
+    const style = { ...item, ...(font ? brandFontSelection(font) : {}), ...brandStyle }
+    if (type === 'text' && state.layoutView === 'all' && state.setKeys.length > 1) {
+      addTextToLayouts(style)
+      return
+    }
+    const layer = addLayer({ ...style, x: Math.max(0, (format.w - item.w!) / 2), y: Math.max(0, (format.h - item.h!) / 2) })
     if (type === 'mask') toggleMask(layer.id)
     state.activeTool = 'select'
   }
