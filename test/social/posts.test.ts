@@ -127,7 +127,7 @@ describe('publishing posts CRUD', () => {
       platform: 'facebook',
       is_active: true,
       last_error: 'webhook subscribe failed: timeout',
-      token_expires_at: '2026-12-01T00:00:00.000Z',
+      token_expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       has_refresh_token: false,
       metadata: { webhook_subscribed: false }
     }])
