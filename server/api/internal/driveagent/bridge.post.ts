@@ -1,7 +1,7 @@
 import { createError, defineEventHandler, getHeader, setResponseHeader } from 'h3'
 import { authenticateBridge, messageSchema } from '~~/server/utils/driveagent/contract'
 import { BridgeIdentityConflict, ingestBridge } from '~~/server/utils/driveagent/ingest'
-import { readBoundedEmailInternalJson } from '~~/server/utils/leads/emailInternalBody'
+import { readBoundedInternalBytes } from '~~/server/utils/leads/emailInternalBody'
 import { transactionWithoutRetry } from '~~/server/utils/db'
 
 export default defineEventHandler(async (event) => {
@@ -10,14 +10,14 @@ export default defineEventHandler(async (event) => {
   const secret = env.DRIVEAGENT_BRIDGE_HMAC_SECRET
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32)
     throw createError({ statusCode: 503, statusMessage: 'Bridge unavailable' })
-  const raw = await readBoundedEmailInternalJson(event, 16384, 'Invalid bridge body')
+  const raw = await readBoundedInternalBytes(event, 16384, 'Invalid bridge body')
   if (!authenticateBridge(secret, getHeader(event, 'x-driveagent-timestamp') ?? '',
     getHeader(event, 'x-driveagent-signature') ?? '', Buffer.from(raw))) {
     throw createError({ statusCode: 401, statusMessage: 'Authentication failed' })
   }
   let payload: unknown
   try {
-    payload = JSON.parse(raw)
+    payload = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw))
   } catch {
     throw createError({ statusCode: 422, statusMessage: 'Invalid bridge message' })
   }

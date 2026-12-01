@@ -404,14 +404,16 @@ export async function connectLeadSignalContext(
   let subjectHash = await hashPersonaSubject(input.clientId, 'lead', input.leadId)
 
   if (input.browserEventId) {
-    const tracked = input.bridgeSubjects ? { rows: [input.bridgeSubjects] } : await db.query(
-      `SELECT anon_id, session_id
+    const tracked = input.bridgeSubjects
+      ? { rows: [input.bridgeSubjects] }
+      : await db.query(
+          `SELECT anon_id, session_id
          FROM tracking_events
         WHERE client_id = $1 AND event_id = $2
         ORDER BY occurred_at DESC, id DESC
         LIMIT 1`,
-      [input.clientId, input.browserEventId]
-    )
+          [input.clientId, input.browserEventId]
+        )
     const source = tracked.rows?.[0] as { anon_id?: string, session_id?: string | null } | undefined
     if (source?.anon_id) {
       const anonHash = await hashPersonaSubject(input.clientId, 'anon', source.anon_id)

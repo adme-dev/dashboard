@@ -24,11 +24,11 @@ function bytesOf(chunk: unknown): Uint8Array | null {
  * hard streaming cap. Content-Length is only an early rejection hint; the
  * observed byte count remains authoritative for chunked requests.
  */
-export async function readBoundedEmailInternalJson(
+export async function readBoundedInternalBytes(
   event: H3Event,
   maxBytes: number,
   statusMessage: string
-): Promise<string> {
+): Promise<Uint8Array> {
   const declaredLength = getHeader(event, 'content-length')
   if (
     declaredLength
@@ -66,6 +66,15 @@ export async function readBoundedEmailInternalJson(
     body.set(chunk, offset)
     offset += chunk.byteLength
   }
+  return body
+}
+
+export async function readBoundedEmailInternalJson(
+  event: H3Event,
+  maxBytes: number,
+  statusMessage: string
+): Promise<string> {
+  const body = await readBoundedInternalBytes(event, maxBytes, statusMessage)
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(body)
   } catch {
