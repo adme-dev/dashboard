@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { resolveSlides } from '~/utils/banner-slides'
-import { FORMATS, BANNER_SETS, PLATFORM_META } from '~/utils/banner-constants'
+import { FORMATS, BANNER_SETS, PLATFORM_META, presetBannerFormatKeys, resolveBannerFormat } from '~/utils/banner-constants'
 import type { Layer } from '~/types/banner-studio'
 
 const props = defineProps<{ open: boolean }>()
@@ -11,6 +11,32 @@ const toast = useToast()
 const apiFetch = $fetch as <T = unknown>(request: string, options?: { method?: string; body?: unknown }) => Promise<T>
 
 const selected = ref<Set<string>>(new Set())
+const customWidth = ref<string | number>('')
+const customHeight = ref<string | number>('')
+const hasCustomInput = computed(() => customWidth.value !== '' || customHeight.value !== '')
+const customKey = computed(() => {
+  const width = Number(customWidth.value)
+  const height = Number(customHeight.value)
+  if (![width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 9999)) return ''
+  // Reuse an existing layout or selected preset with exactly these dimensions.
+  return [...state.setKeys, ...selected.value, ...presetBannerFormatKeys].find(key => {
+    const format = FORMATS[key]
+    return format?.w === width && format.h === height
+  }) ?? `custom_${width}x${height}`
+})
+const customError = computed(() => {
+  if (!hasCustomInput.value) return undefined
+  if (!customKey.value) return 'Enter a whole number from 1 to 9999 for each dimension.'
+  if (state.sets[customKey.value]) return 'This project already has a layout at this size.'
+  return undefined
+})
+watch(() => props.open, open => {
+  if (!open) {
+    customWidth.value = ''
+    customHeight.value = ''
+    selected.value.clear()
+  }
+})
 const useSmartResize = ref(true)
 const hasSlides = computed(() => resolveSlides(state.sets[state.activeKey]).length > 1)
 const isResizing = ref(false)
@@ -19,7 +45,9 @@ const resizeProgress = ref(0)
 // Group formats by platform
 const platformGroups = computed(() => {
   const groups: Record<string, { key: string; format: typeof FORMATS[string] }[]> = {}
-  for (const [key, fmt] of Object.entries(FORMATS)) {
+  for (const key of new Set([...presetBannerFormatKeys, ...state.setKeys])) {
+    const fmt = resolveBannerFormat(key)
+    if (!fmt) continue
     if (!groups[fmt.platform]) groups[fmt.platform] = []
     groups[fmt.platform].push({ key, format: fmt })
   }
@@ -28,7 +56,7 @@ const platformGroups = computed(() => {
 
 // Only new sizes (not already in set)
 const newSizes = computed(() =>
-  [...selected.value].filter(k => !state.sets[k])
+  [...new Set([...selected.value, customKey.value])].filter(k => k && !state.sets[k])
 )
 
 function toggle(key: string) {
@@ -41,13 +69,14 @@ function quickSelect(set: typeof BANNER_SETS[number]) {
 }
 
 async function apply() {
+  if (isResizing.value || customError.value) return
   if (newSizes.value.length === 0) {
     emit('update:open', false)
     selected.value.clear()
     return
   }
 
-  if (useSmartResize.value && !hasSlides.value && newSizes.value.length > 0) {
+  if (useSmartResize.value && !hasSlides.value && state.sets[state.activeKey]?.layers?.length) {
     await applySmartResize()
   } else {
     newSizes.value.forEach(key => addSizeToSet(key))
@@ -65,11 +94,12 @@ async function applySmartResize() {
 
   isResizing.value = true
   resizeProgress.value = 0
+  const project = state.project
   const sizesToResize = newSizes.value
   let completed = 0
 
   for (const key of sizesToResize) {
-    const tgtFmt = FORMATS[key]
+    const tgtFmt = resolveBannerFormat(key)
     if (!tgtFmt) continue
 
     try {
@@ -84,12 +114,14 @@ async function applySmartResize() {
         },
       })
 
+      if (state.project !== project) break
       if (result.layers?.length) {
         addSizeWithLayers(key, result.layers)
       } else {
         addSizeToSet(key)
       }
     } catch {
+      if (state.project !== project) break
       // Fallback to proportional
       addSizeToSet(key)
     }
@@ -100,6 +132,7 @@ async function applySmartResize() {
 
   isResizing.value = false
   resizeProgress.value = 0
+  if (state.project !== project) return
 
   toast.add({
     title: 'Smart Resize Complete',
@@ -124,6 +157,19 @@ function cancel() {
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-lg font-semibold">Add Banner Sizes</h3>
           <UButton icon="i-lucide-x" variant="ghost" size="xs" @click="cancel" />
+        </div>
+
+        <div class="@container mb-4 space-y-2">
+          <h4 class="text-sm font-semibold">Custom size</h4>
+          <div class="grid grid-cols-1 gap-2 @xs:grid-cols-2">
+            <UFormField label="Width (px)">
+              <UInput v-model="customWidth" type="number" :min="1" :max="9999" :step="1" :disabled="isResizing" class="w-full" />
+            </UFormField>
+            <UFormField label="Height (px)">
+              <UInput v-model="customHeight" type="number" :min="1" :max="9999" :step="1" :disabled="isResizing" class="w-full" />
+            </UFormField>
+          </div>
+          <p v-if="customError" role="status" class="text-xs text-muted">{{ customError }}</p>
         </div>
 
         <!-- Quick select sets -->
@@ -217,9 +263,9 @@ function cancel() {
         <div class="flex justify-end gap-2 mt-4 pt-3 border-t border-(--ui-border)">
           <UButton label="Cancel" variant="outline" size="sm" @click="cancel" :disabled="isResizing" />
           <UButton
-            :label="isResizing ? 'Resizing...' : `Add ${selected.size} size${selected.size === 1 ? '' : 's'}`"
+            :label="isResizing ? 'Resizing...' : `Add ${newSizes.length} size${newSizes.length === 1 ? '' : 's'}`"
             size="sm"
-            :disabled="selected.size === 0 || isResizing"
+            :disabled="newSizes.length === 0 || !!customError || isResizing"
             :loading="isResizing"
             @click="apply"
           />
