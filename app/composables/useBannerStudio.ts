@@ -5,7 +5,7 @@ import { editSlides, layerSlideId, resolveSlides, slideAtTime, slideRanges, type
 import { layerRotationChange } from '~/utils/banner-transform'
 import type { Layer, ArtboardState, BannerProject, BannerAsset, BrandKitLogo, UndoAction, BannerBrandKit, AnimInType, AnimOutType, MotionPathPoint, MotionPathTween } from '~/types/banner-studio'
 import { toRaw } from 'vue'
-import { FORMATS, TEMPLATES, migrateLayer, DEFAULT_BG, resolveBannerFormat } from '~/utils/banner-constants'
+import { FORMATS, TEMPLATES, migrateLayer, DEFAULT_BG, loadProjectFormats, resolveBannerFormat } from '~/utils/banner-constants'
 import { brandButtonStyle, brandColor, brandFont, brandFontSelection, isLogoLayer, isDarkColor } from '~/utils/banner-brand-kit'
 import { buildBrandTemplateLayers, type BrandTemplateVariant } from '~/utils/banner-brand-templates'
 import { bannerAssetLayer } from '~/utils/banner-media'
@@ -799,6 +799,9 @@ export function useBannerStudio() {
       setActiveArtboard(key)
       return
     }
+    const format = resolveBannerFormat(key)
+    if (!format) return
+    FORMATS[key] = format
     const migrated = layers.map(l => migrateLayer({ ...l, id: nextId() }))
     state.sets[key] = { layers: migrated }
     state.setKeys.push(key)
@@ -1138,10 +1141,7 @@ export function useBannerStudio() {
     state.layoutView = 'all'
     state.sets = JSON.parse(JSON.stringify(project.canvasData || {}))
     state.setKeys = Object.keys(state.sets)
-    for (const key of state.setKeys) {
-      const format = resolveBannerFormat(key)
-      if (format) FORMATS[key] = format
-    }
+    loadProjectFormats(state.setKeys)
     state.activeKey = state.setKeys[0] || ''
     state.wsScale = 1
     zoomToFitFormat(state.activeKey)
@@ -1180,10 +1180,7 @@ export function useBannerStudio() {
   function restoreCanvasData(canvasData: Record<string, ArtboardState>) {
     state.sets = JSON.parse(JSON.stringify(canvasData || {}))
     state.setKeys = Object.keys(state.sets)
-    for (const key of state.setKeys) {
-      const format = resolveBannerFormat(key)
-      if (format) FORMATS[key] = format
-    }
+    loadProjectFormats(state.setKeys)
     state.activeKey = state.setKeys[0] || ''
     state.selectedGroupId = null
     setPrimaryLayer(null)

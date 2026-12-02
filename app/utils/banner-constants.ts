@@ -45,6 +45,19 @@ export const FORMATS: Record<string, BannerFormat> = {
   li_carousel: { key: 'li_carousel', w: 1080, h: 1080, name: 'Carousel Card', label: '1080×1080 · LI Carousel', platform: 'LinkedIn', icon: 'in' },
 }
 
+// Custom formats are cached for direct lookup by editor components. Only the
+// current project's custom formats belong alongside the built-in presets.
+export const presetBannerFormatKeys = Object.keys(FORMATS)
+export function loadProjectFormats(keys: string[]) {
+  for (const key of Object.keys(FORMATS)) {
+    if (!presetBannerFormatKeys.includes(key)) delete FORMATS[key]
+  }
+  for (const key of keys) {
+    const format = resolveBannerFormat(key)
+    if (format) FORMATS[key] = format
+  }
+}
+
 // ══════════════════════════════════════
 // PLATFORM METADATA
 // ══════════════════════════════════════
