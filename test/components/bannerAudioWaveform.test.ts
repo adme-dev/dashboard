@@ -106,14 +106,15 @@ it('redraws at device resolution after resizing and changing clip duration witho
   expect(disconnect).toHaveBeenCalledOnce()
 })
 
-it('keeps the waveform visible beneath transparent audio controls in the actual timeline', async () => {
+it('keeps clips readable and the waveform visible in aligned timeline rows', async () => {
   for (const [name, value] of Object.entries(Vue)) vi.stubGlobal(name, value)
   const { useBannerStudio } = await import('~/composables/useBannerStudio')
   const studio = useBannerStudio()
-  studio.loadProject({ id: 'waveform-timeline', canvasData: { mrec: { layers: [{
-    id: 1, name: 'Music', type: 'audio', src: '/timeline.wav', startTime: 0, endTime: 4,
-    x: 0, y: 0, w: 0, h: 0, opacity: 1, zIndex: 1, loopAudio: true
-  }] } } } as unknown as Parameters<typeof studio.loadProject>[0])
+  studio.loadProject({ id: 'waveform-timeline', canvasData: { mrec: { layers: [
+    { id: 1, name: 'Music', type: 'audio', src: '/timeline.wav', startTime: 0, endTime: 4, x: 0, y: 0, w: 0, h: 0, opacity: 1, zIndex: 1, loopAudio: true },
+    { id: 2, name: 'Photo', type: 'image', src: '/image.png', startTime: 0, endTime: 4, x: 0, y: 0, w: 100, h: 100, opacity: 1, zIndex: 2, animIn: 'fadeIn', animInDur: 0.5 },
+    { id: 3, name: 'Video', type: 'video', src: '/clip.mp4', startTime: 0, endTime: 4, x: 0, y: 0, w: 100, h: 100, opacity: 1, zIndex: 3, animIn: 'fadeIn', animInDur: 0.5 }
+  ] } } } as unknown as Parameters<typeof studio.loadProject>[0])
   vi.stubGlobal('useBannerStudio', () => studio)
   vi.stubGlobal('useBannerRealtime', () => ({ remoteLocks: new Map(), isLayerLockedByOther: () => false }))
   vi.stubGlobal('useBannerInspector', () => ({ inspectorTab: Vue.ref('properties') }))
@@ -133,6 +134,15 @@ it('keeps the waveform visible beneath transparent audio controls in the actual 
   app.component('BannerTimelineAnimationPicker', { setup: () => () => h('button', 'Sound') })
   app.mount(host)
   await nextTick()
+  for (const [id, rowHeight, clipHeight] of [[1, 44, 32], [2, 44, 32], [3, 56, 44]]) {
+    const row = host.querySelector<HTMLElement>(`[data-layer-lane="${id}"]`)!
+    const label = host.querySelector<HTMLElement>(`[data-layer-label="${id}"]`)!
+    expect(label.style.height).toBe(`${rowHeight}px`)
+    expect(row.style.height).toBe(label.style.height)
+    expect(row.querySelector<HTMLElement>('.presence-bar-group')!.style.height).toBe(`${clipHeight}px`)
+  }
+  expect(host.querySelector<HTMLElement>('[data-layer-lane="3"] [data-animation-phase="entry"]')?.style.height).toBe('28px')
+
   const audio = host.querySelector<HTMLElement>('[data-animation-phase="audio"]')!
   expect(audio.style.backgroundColor).toBe('transparent')
   expect(audio.textContent).toContain('Sound')
