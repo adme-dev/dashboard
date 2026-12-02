@@ -36,8 +36,8 @@ const jpegSlides = computed(() => {
 })
 const jpegSelection = ref(new Set(jpegSlides.value.map((_, index) => index)))
 const chooseJpegTime = ref(false)
-const jpegTimestamp = ref(String(Number(state.currentTime.toFixed(3))))
-const jpegTimeValid = computed(() => /^\d{1,3}(?:\.\d{1,3})?$/.test(jpegTimestamp.value) && Number(jpegTimestamp.value) <= 300)
+const jpegTimestamp = ref<string | number>(Number(state.currentTime.toFixed(3)))
+const jpegTimeValid = computed(() => /^\d{1,3}(?:\.\d{1,3})?$/.test(String(jpegTimestamp.value)) && Number(jpegTimestamp.value) <= 300)
 function plannedJpegs(keys: string[]) {
   if (!chooseJpegTime.value) return planSlideDownloads(state.sets, keys, jpegSelection.value)
   if (!jpegTimeValid.value) return []
@@ -63,7 +63,7 @@ const currentVideoBlocked = computed(() => videoJobsUnavailable.value || videoPe
 watch(() => props.open, (open) => {
   if (open) {
     chooseJpegTime.value = false
-    jpegTimestamp.value = String(Number(state.currentTime.toFixed(3)))
+    jpegTimestamp.value = Number(state.currentTime.toFixed(3))
     selected.value = new Set(state.setKeys)
     jpegSelection.value = new Set(jpegSlides.value.map((_, index) => index))
     imageSlideIndex.value = String(Math.max(0, activeSlides.value.findIndex(slide => slide.id === slideAtTime(state.sets[state.activeKey], state.currentTime)?.id)))
@@ -566,8 +566,7 @@ const exportButtonLabel = computed(() => {
             <UCheckbox v-model="chooseJpegTime" label="Export at a specific timestamp" />
             <UFormField v-if="chooseJpegTime" label="Timeline time (seconds)"
               description="Exports one frame per size at this point in the animation.">
-              <input v-model="jpegTimestamp" type="number" min="0" max="300" step="0.001" aria-label="Timeline time (seconds)"
-                class="w-full rounded-md border border-default bg-default px-3 py-2 text-sm" />
+              <UInput v-model="jpegTimestamp" type="number" :min="0" :max="300" :step="0.001" class="w-full" />
               <p v-if="!jpegTimeValid || (selected.size && !jpegFiles.length)" class="mt-1 text-xs text-error">
                 Enter a time within the duration of each size you want to download.
               </p>
