@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { resolveBannerFormat } from '~/utils/banner-constants'
 import type { ArtboardState } from '~/types/banner-studio'
-import { withoutFrameSoundtrack } from '~/utils/banner-preview-audio'
+import { afterBannerSoundtrackStarts, withoutFrameSoundtrack, type BannerPreviewSoundtrack } from '~/utils/banner-preview-audio'
 import { readBannerPreviewPlayback, withBannerPreviewPlayback, type BannerPreviewPlayback } from '~/utils/banner-preview-playback'
 
 const props = defineProps<{ documents: Record<string, string>, canvas: Record<string, ArtboardState> }>()
@@ -17,7 +17,7 @@ const sizes = computed(() => Object.entries(props.documents).flatMap(([key, html
 const audioSize = computed(() => sizes.value.find(size => props.canvas[size.key]?.layers.some(layer =>
   layer.type === 'audio' && layer.src && !layer.muted && !layer.hidden && (layer.volume ?? 1) > 0))?.id)
 const muted = defineModel<boolean>('muted', { default: false })
-const soundtrack = ref<{ sync(time: number, playing: boolean, gesture?: boolean): void }>()
+const soundtrack = ref<BannerPreviewSoundtrack>()
 const soundLayers = computed(() => {
   const size = sizes.value.find(size => size.id === audioSize.value)
   return size ? props.canvas[size.key]?.layers || [] : []
@@ -32,18 +32,24 @@ function frames() {
   return Array.from(gallery.value?.querySelectorAll('iframe') ?? [])
 }
 function toggleSound() {
-  muted.value = !muted.value
+  const nextMuted = !muted.value
+  muted.value = nextMuted
   audioError.value = ''
+  soundtrack.value?.sync(soundTime, states[audioSize.value ?? -1] === 'playing', { gesture: !nextMuted, muted: nextMuted })
 }
 function control(action: 'play' | 'pause' | 'replay') {
-  sequence++
+  const commandId = ++sequence
   audioError.value = ''
-  if (action === 'replay' || states[audioSize.value ?? -1] === 'ended') soundTime = 0
-  soundtrack.value?.sync(soundTime, action !== 'pause', true)
-  frames().forEach((frame, i) => {
-    if (!frame.contentWindow) return
-    const id = sizes.value[i]!.id
-    frame.contentWindow.postMessage({ type: 'banner-preview-control', frameId: id, commandId: sequence, action }, '*')
+  const restart = action === 'replay' || states[audioSize.value ?? -1] === 'ended'
+  if (restart) soundTime = 0
+  const startup = soundtrack.value?.sync(soundTime, action !== 'pause', { gesture: action !== 'pause', seek: restart })
+  afterBannerSoundtrackStarts(startup, () => {
+    if (commandId !== sequence) return
+    frames().forEach((frame, i) => {
+      if (!frame.contentWindow) return
+      const id = sizes.value[i]!.id
+      frame.contentWindow.postMessage({ type: 'banner-preview-control', frameId: id, commandId, action }, '*')
+    })
   })
 }
 function receive(event: MessageEvent) {

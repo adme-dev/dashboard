@@ -131,7 +131,7 @@ it('reveals a text layer with zero resting opacity when scrubbing its authored k
   mount(Artboard, { formatKey: 'mrec', isActive: true })
   const frame = host.querySelector<HTMLElement>('#lyr-1')!
   const content = frame.querySelector<HTMLElement>('[data-banner-text-body]')!.parentElement!.parentElement!
-  const apparentOpacity = () => Number(frame.style.opacity || 1) * Number(content.style.opacity || 1)
+  const apparentOpacity = () => Number(frame.style.opacity || frame.style.getPropertyValue('--banner-layer-opacity') || 1) * Number(content.style.opacity || 1)
   const timeline = createTimelineController()
   try {
     expect(apparentOpacity()).toBe(0)
@@ -144,6 +144,38 @@ it('reveals a text layer with zero resting opacity when scrubbing its authored k
     expect(apparentOpacity()).toBe(1)
     timeline.stopTimeline()
     expect(apparentOpacity()).toBe(0)
+  } finally {
+    timeline.destroyTimeline()
+  }
+})
+it('keeps a delayed image visible when selected and edited at its current keyframe', async () => {
+  const image = {
+    id: 1, type: 'image', name: 'Truck', src: '/truck.png', x: 20, y: 20, w: 100, h: 80,
+    zIndex: 1, opacity: 0, startTime: 6, endTime: 11.7,
+    keyframes: { opacity: [{ time: 0, value: 0 }, { time: 5.999, value: 0 }, { time: 6, value: 1 }, { time: 11.699, value: 1 }, { time: 11.7, value: 0 }] }
+  } as Layer
+  studio.state.sets.mrec = { layers: [image], playback: { duration: 17.8, loopCount: 0 } }
+  studio.selectLayer(null)
+  mount(Artboard, { formatKey: 'mrec', isActive: true })
+  const element = host.querySelector<HTMLElement>('#lyr-1')!
+  const timeline = createTimelineController()
+  try {
+    timeline.buildTimeline(host, studio.activeLayers.value)
+    timeline.seekTo(8.5)
+    expect(element.style.opacity).toBe('1')
+    element.click()
+    await Vue.nextTick()
+    expect(studio.state.selectedLayerId).toBe(1)
+    expect(element.style.opacity).toBe('1')
+
+    studio.updateLayer(1, { fit: 'contain' })
+    await Vue.nextTick()
+    expect(element.querySelector('img')?.style.objectFit).toBe('contain')
+    expect(element.style.opacity).toBe('1')
+    expect(layer().opacity).toBe(0)
+
+    timeline.seekTo(12)
+    expect(element.style.opacity).toBe('0')
   } finally {
     timeline.destroyTimeline()
   }

@@ -33,7 +33,7 @@ export const WORKSPACE_PADDING = 32
 export function timelineDockSize(editorHeight: number, preferredHeight = 0) {
   const available = editorHeight > 0 ? editorHeight : 900
   const max = Math.max(0, Math.min(640, Math.floor(available * 0.64), Math.floor(available - 112)))
-  const min = Math.min(max, 248, Math.round(available * 0.4))
+  const min = Math.min(max, 360, Math.round(available * 0.4))
   const preferred = Number.isFinite(preferredHeight) && preferredHeight > 0 ? preferredHeight : available * 0.42
   return { min, max, height: Math.round(Math.min(max, Math.max(min, preferred))) }
 }

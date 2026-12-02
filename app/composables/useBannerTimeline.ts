@@ -690,8 +690,8 @@ export function useBannerTimeline() {
         // reapply unchanged rotation bindings after an imperative style reset.
         gsap.set(el, { clearProps: 'transform' })
         gsap.set(el, { x: 0, y: 0, scaleX: 1, scaleY: 1, ...layerFrameTransform(layer) })
-        // The layer element owns both resting and animated opacity.
-        el.style.opacity = String(layer.opacity ?? 1)
+        // Remove only the timeline override. Vue owns the resting CSS value.
+        el.style.removeProperty('opacity')
         if (layer.clipToPresence) el.style.visibility = layer.hidden || state.currentTime < layer.startTime || (state.currentTime >= layer.endTime && layer.endTime !== state.sets[state.activeKey]?.playback?.duration) ? 'hidden' : 'visible'
         else el.style.removeProperty('visibility')
         el.style.removeProperty('clip-path')

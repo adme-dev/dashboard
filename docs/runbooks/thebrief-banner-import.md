@@ -82,7 +82,11 @@ Use the project menuâ€™s **Move to folder** action to change an existing designâ
 
 Review/comment links and view-only client links use separate token formats. The public client endpoint returns current artwork and only the fonts needed to render it; it does not return comments or reviewer identities.
 
-Client proofs use a compiled native video with embedded audio. Prepare every required size before delivery, then verify playback, seeking and sound without an agency login. The player uses a saved-artwork still for the selected size before Play and while the video prepares. It chooses a settled frame from the saved timeline by default, respects any designer override, caches by canvas/font/size/selector revision, and still checks live link authorization before serving cached bytes. A failed poster must leave video controls and retry status usable. Client links expire or can be revoked; creating one does not email it to a client. Browser/mobile layout evidence is separate from an actual Safari/iPhone playback check.
+Eligible multi-size and Performance Max links play saved HTML artwork and start the soundtrack from the page's Play control. The picture waits up to 1.5 seconds for audible tracks to start. Safari can interrupt MP3 decoding when each animation update seeks the audio. Let audio advance continuously after startup, with repositioning for scrubs, replays and loop boundaries. The earlier decoder fix is recorded in [PR #875](https://github.com/adme-dev/dashboard/pull/875) and [PR #876](https://github.com/adme-dev/dashboard/pull/876).
+
+Other client proofs use a compiled H.264/AAC video with embedded audio. The player uses a saved-artwork still before Play and while the video prepares. It chooses a settled frame from the saved timeline by default, respects any designer override, caches by canvas/font/size/selector revision, and checks live link authorization before serving cached bytes. A failed poster must leave video controls and retry status usable.
+
+Before delivery, open the client link without an agency login and verify playback, seeking and sound in each required size. Include a Safari or iPhone playback check.
 
 ## Reusing an imported design
 

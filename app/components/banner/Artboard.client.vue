@@ -495,7 +495,7 @@ defineExpose({ artboardEl })
           :id="`lyr-${layer.id}`"
           :key="layer.id"
           :data-slide-transition="layer.slideTransitionFor || undefined"
-          class="absolute"
+          class="banner-layer absolute"
           :style="{
             touchAction: layer.timelineGroup ? 'none' : undefined,
             translate: groupPreview && layer.timelineGroup?.id === groupPreview.id ? `${groupPreview.dx}px ${groupPreview.dy}px` : undefined,
@@ -504,7 +504,7 @@ defineExpose({ artboardEl })
             width: layer.type === 'audio' ? '0px' : (layer.type === 'bg' ? '100%' : `${layer.w}px`),
             height: layer.type === 'audio' ? '0px' : (layer.type === 'bg' ? '100%' : `${layer.h}px`),
             zIndex: layer.slideTransitionFor ? transitionZIndex : layer.zIndex,
-            opacity: layer.opacity,
+            '--banner-layer-opacity': layer.opacity,
             mixBlendMode: layer.mixBlendMode || 'normal',
             pointerEvents: isActive && !layer.locked && layer.type !== 'bg' && layer.type !== 'audio' ? 'auto' : 'none',
             display: layer.hidden && layer.type !== 'audio' ? 'none' : undefined,
@@ -674,3 +674,9 @@ defineExpose({ artboardEl })
     </template>
   </div>
 </template>
+
+<style scoped>
+.banner-layer {
+  opacity: var(--banner-layer-opacity, 1);
+}
+</style>

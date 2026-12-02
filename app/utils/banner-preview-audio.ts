@@ -1,3 +1,24 @@
+export interface BannerPreviewSoundtrack {
+  sync(time: number, playing: boolean, options?: { gesture?: boolean, seek?: boolean, muted?: boolean }): Promise<unknown> | undefined
+}
+
+// Start picture and sound together on a cold load. Slow or broken audio must
+// still leave the visual preview playable.
+export function afterBannerSoundtrackStarts(startup: Promise<unknown> | undefined, play: () => void) {
+  if (!startup) {
+    play()
+    return
+  }
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>((resolve) => {
+    timeout = setTimeout(resolve, 1500)
+  })
+  void Promise.race([startup, deadline]).then(() => {
+    clearTimeout(timeout)
+    play()
+  })
+}
+
 /** Audio controls for sandboxed saved previews. Exported artwork is unchanged. */
 export function withBannerPreviewAudio(html: string): string {
   return html.replace('</body>', `<script>
