@@ -1,3 +1,4 @@
+import { bannerBlendModes } from '../types/banner-studio'
 import { isBannerImageBackground } from '../../shared/bannerImageBackground.mjs'
 import { z } from 'zod'
 import { isBannerInlineTextColor, isBannerInlineTextGradient } from '../../shared/bannerTextColor.mjs'
@@ -31,7 +32,7 @@ const layer = z.object({
   borderWidth: number.nonnegative().max(100).optional(), borderColor: css.optional(), textColor: css.optional(),
   textTilt: z.object({ perspective: number.min(1), width: number.positive().max(4096), height: number.positive().max(4096) }).strict().optional(),
   rotation: number.optional(), contentRotation: number.min(-360).max(360).optional(), imageFlipPerspective: number.min(1).optional(), flipX: z.boolean().optional(), flipY: z.boolean().optional(), borderRadius: number.nonnegative().optional(), cornerRadii: z.tuple([number.nonnegative(), number.nonnegative(), number.nonnegative(), number.nonnegative()]).optional(), transformOrigin: z.object({ x: number, y: number }).optional(),
-  mixBlendMode: z.enum(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity']).optional(),
+  mixBlendMode: z.enum(bannerBlendModes).optional(),
   text: z.string().max(10000).optional(), textTransform: z.enum(['uppercase', 'lowercase', 'capitalize', 'none']).optional(), fontFamily: z.string().max(150).regex(/^[\w ,.-]+$/).optional(),
   textSweep: z.object({ wholeRow: z.literal(true).optional(), gradient: z.string().refine(isBannerInlineTextGradient), at: number.min(0).max(300), duration: number.positive().max(30), iterations: number.positive().max(50) }).strict().optional(),
   textTracking: z.object({ from: number.min(0).max(100), to: number.min(-100).max(100), width: number.positive().max(8192), glyphScale: number.positive().max(10), at: number.min(0).max(300), duration: number.positive().max(30), ease: z.string().regex(/^cubic-bezier\([\d.,\s-]+\)$/) }).strict().optional(),

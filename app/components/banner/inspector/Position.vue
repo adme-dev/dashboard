@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { bannerBlendModes, type BannerBlendMode } from '~/types/banner-studio'
+
+const blendOptions = bannerBlendModes.map(value => ({
+  value,
+  label: value.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
+}))
 const { selectedLayer, updateLayer } = useBannerStudio()
 const { isLayerLockedByOther } = useBannerRealtime()
 const locked = computed(() => !!selectedLayer.value?.locked || isLayerLockedByOther(selectedLayer.value?.id ?? -1))
@@ -12,6 +18,11 @@ function set(key: string, value: string | number) {
   const number = Number(value)
   if (!Number.isFinite(number) || (['w', 'h'].includes(key) && number <= 0)) return
   updateLayer(selectedLayer.value.id, { [key]: number })
+}
+function setBlendMode(value: BannerBlendMode) {
+  const layer = selectedLayer.value
+  if (!layer || locked.value || value === (layer.mixBlendMode ?? 'normal')) return
+  updateLayer(layer.id, { mixBlendMode: value })
 }
 function flip(key: 'flipX' | 'flipY') {
   if (!selectedLayer.value || locked.value) return
@@ -61,6 +72,16 @@ function flip(key: 'flipX' | 'flipY') {
             @click="flip('flipY')"
           />
         </div>
+      </UFormField>
+      <UFormField v-if="!selectedLayer.isMask && (selectedLayer.type === 'image' || selectedLayer.type === 'video')" label="Blend mode">
+        <USelect
+          :model-value="selectedLayer.mixBlendMode ?? 'normal'"
+          :items="blendOptions"
+          :disabled="locked"
+          size="xs"
+          class="w-full"
+          @update:model-value="setBlendMode"
+        />
       </UFormField>
       <UFormField :label="`Opacity · ${Math.round(selectedLayer.opacity * 100)}%`">
         <USlider
