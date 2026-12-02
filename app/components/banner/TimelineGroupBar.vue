@@ -49,11 +49,11 @@ onBeforeUnmount(cancel)
 </script>
 
 <template>
-  <div class="relative h-9 border-b border-default bg-elevated/50">
+  <div class="relative h-11 border-b border-default bg-elevated/50">
     <Button
       variant="secondary"
       size="xs"
-      class="absolute top-1 h-7 cursor-grab overflow-hidden border border-default bg-accented text-muted active:cursor-grabbing"
+      class="absolute top-1.5 h-8 cursor-grab overflow-hidden border border-default bg-accented text-muted active:cursor-grabbing"
       :style="{ left: `${start * scale}px`, width: `${Math.max(24, (end - start) * scale)}px`, transform: `translateX(${delta}px)` }"
       :aria-label="`Move ${name} on timeline`"
       :title="`${name} · Drag to move all members together`"

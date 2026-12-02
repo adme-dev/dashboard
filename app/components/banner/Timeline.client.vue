@@ -216,9 +216,9 @@ function clearLoopRange() {
 const stretchLabel = ref<{ x: number, y: number, text: string } | null>(null)
 
 // ── Constants ─────────────────────────
-const LANE_H = 36
-const laneHeight = (layer: Layer) => layer.type === 'video' ? 48 : LANE_H
-const KF_TRACK_H = 20
+const LANE_H = 44
+const laneHeight = (layer: Layer) => layer.type === 'video' ? 56 : LANE_H
+const KF_TRACK_H = 24
 const RULER_H = 32
 
 /** Get height for a layer lane (main + expanded keyframe tracks) */
@@ -1036,7 +1036,7 @@ onUnmounted(() => {
             </div>
             <div
               v-else-if="row.kind === 'group'"
-              class="flex h-9 cursor-pointer items-center gap-1 border-b border-default px-2"
+              class="flex h-11 cursor-pointer items-center gap-1 border-b border-default px-2"
               :class="state.selectedGroupId === row.id ? 'bg-primary/10' : 'bg-elevated/70'"
               @click="chooseGroup(row.id)"
             >
@@ -1270,18 +1270,16 @@ onUnmounted(() => {
               >
                 <!-- Presence bar group (draggable) -->
                 <div
-                  class="presence-bar-group group/presence absolute"
-                  :class="layer.type === 'image' ? 'top-2' : 'top-1'"
+                  class="presence-bar-group group/presence absolute top-1.5"
                   :style="{
                     left: `${(layer.startTime || 0) * pxPerSec}px`,
                     width: `${((layer.endTime || 3) - (layer.startTime || 0)) * pxPerSec}px`,
-                    height: `${laneHeight(layer) - (layer.type === 'image' ? 16 : 8)}px`
+                    height: `${laneHeight(layer) - 12}px`
                   }"
                 >
                   <!-- Full presence bar -->
                   <div
-                    class="absolute inset-x-0 rounded-sm cursor-grab active:cursor-grabbing"
-                    :class="['audio', 'video', 'image'].includes(layer.type) ? 'inset-y-0' : 'inset-y-1'"
+                    class="absolute inset-0 rounded-sm cursor-grab active:cursor-grabbing"
                     :title="`Drag to move ${layer.name}`"
                     :style="{
                       backgroundColor: getLayerColor(layer),
@@ -1317,7 +1315,7 @@ onUnmounted(() => {
                     :style="{
                       left: `${(phase.start - (layer.startTime ?? 0)) * pxPerSec}px`,
                       width: `${(phase.end - phase.start) * pxPerSec}px`,
-                      height: layer.type === 'video' && phase.kind !== 'hold' ? '18px' : '100%',
+                      height: layer.type === 'video' && phase.kind !== 'hold' ? '28px' : '100%',
                       backgroundColor: (phase.kind === 'hold' && phase.label === 'Hold') || phase.kind === 'audio' ? 'transparent' : getLayerColor(layer),
                       filter: phase.kind === 'exit' ? 'brightness(0.85)' : undefined
                     }"

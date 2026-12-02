@@ -13,7 +13,10 @@ Selecting or editing a layer preserves the opacity evaluated at the paused
 playhead. Saved layer opacity remains the starting value, and saved keyframes
 still determine when artwork fades in or out. The timeline dock keeps its
 browser-local height preference and clamps it to a larger minimum on taller
-screens. These fixes require no data migration or project resave.
+screens. Standard timeline rows are 44 px tall and their clip bars are 32 px
+tall. The layer labels and tracks use the same heights. Video rows leave space
+for thumbnails, and expanded keyframe rows have more vertical room. These
+fixes require no data migration or project resave.
 
 The Brighton RAM test copy completed the 17.8-second soundtrack and loop in
 WebKit and Chrome. Scrub, mute, replay and all-sizes playback passed. The editor
