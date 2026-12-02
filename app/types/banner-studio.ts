@@ -14,6 +14,14 @@ export interface BannerFormat {
 
 export type LayerType = 'bg' | 'image' | 'video' | 'text' | 'button' | 'rect' | 'audio'
 
+export const bannerBlendModes = [
+  'normal', 'darken', 'multiply', 'color-burn', 'lighten', 'screen', 'color-dodge',
+  'overlay', 'soft-light', 'hard-light', 'difference', 'exclusion', 'hue',
+  'saturation', 'color', 'luminosity',
+] as const
+
+export type BannerBlendMode = typeof bannerBlendModes[number]
+
 export type AnimInType =
   | 'none' | 'fadeIn' | 'slideL' | 'slideR' | 'slideU' | 'slideD'
   | 'zoomIn' | 'zoomOut' | 'spinIn' | 'bounceIn' | 'elastic' | 'kenBurns'
@@ -99,7 +107,7 @@ export interface Layer {
   flipY?: boolean
   /** Local pixel pivot; may lie outside a split text row. Defaults to CSS centre. */
   transformOrigin?: { x: number, y: number }
-  mixBlendMode?: 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'color-dodge' | 'color-burn' | 'hard-light' | 'soft-light' | 'difference' | 'exclusion' | 'hue' | 'saturation' | 'color' | 'luminosity'
+  mixBlendMode?: BannerBlendMode
   // Visibility
   locked?: boolean
   hidden?: boolean

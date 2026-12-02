@@ -26,6 +26,11 @@ const UInput = Vue.defineComponent({ props: ['modelValue'], emits: ['update:mode
 const UFormField = Vue.defineComponent({ props: ['label'], setup(props, { slots }) {
   return () => Vue.h('label', {}, [props.label, slots.default?.()])
 } })
+const USelect = Vue.defineComponent({
+  props: ['modelValue', 'items'],
+  emits: ['update:modelValue'],
+  template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)"><option v-for="item in items" :value="item.value">{{ item.label }}</option></select>`,
+})
 const USlider = Vue.defineComponent({ props: ['modelValue'], emits: ['update:modelValue', 'change'], setup(props, { emit }) {
   return () => Vue.h('input', { type: 'range', value: props.modelValue, onInput: (e: Event) => emit('update:modelValue', Number((e.target as HTMLInputElement).value)), onChange: () => emit('change'), onKeydown: () => {
     emit('change')
@@ -40,7 +45,7 @@ function mount(component: Vue.Component, props = {}) {
     useKeyboard({ showExportModal: Vue.ref(false) })
     return () => Vue.h(component, props)
   } }))
-  for (const [name, impl] of Object.entries({ UButton, UInput, UFormField, USlider, UDropdownMenu: blank, BannerLayersText: TextLayer, BannerLayersRect: blank, BannerLayersImage: ImageLayer, BannerLayersBg: BgLayer, BannerLayersAudio: blank, BannerLayersVideo: VideoLayer, BannerLayersButton: blank }))
+  for (const [name, impl] of Object.entries({ UButton, UInput, UFormField, USlider, USelect, UDropdownMenu: blank, BannerLayersText: TextLayer, BannerLayersRect: blank, BannerLayersImage: ImageLayer, BannerLayersBg: BgLayer, BannerLayersAudio: blank, BannerLayersVideo: VideoLayer, BannerLayersButton: blank }))
     app.component(name, impl)
   app.mount(host)
 }
@@ -85,6 +90,27 @@ afterEach(() => {
   app?.unmount()
   app = undefined
   host.remove()
+})
+
+it.each(['image', 'video'] as const)('edits the %s blend mode and exports the selected value', async (type) => {
+  Object.assign(layer(), { type, src: '/media', startTime: 0, endTime: 2 })
+  mount(Position)
+  const picker = host.querySelector('select')!
+  expect(picker.value).toBe('normal')
+  expect(picker.options).toHaveLength(16)
+  for (const mode of ['multiply', 'screen', 'darken']) {
+    picker.value = mode
+    picker.dispatchEvent(new Event('change'))
+    await Vue.nextTick()
+    expect(layer().mixBlendMode).toBe(mode)
+    expect(buildBannerHTML('mrec', [layer()])).toContain(`mix-blend-mode:${mode};`)
+  }
+  studio.undo()
+  await Vue.nextTick()
+  expect(picker.value).toBe('screen')
+  locked.value = true
+  await Vue.nextTick()
+  expect(picker.disabled).toBe(true)
 })
 
 it('applies video filtering without multiplying animated opacity twice', () => {
