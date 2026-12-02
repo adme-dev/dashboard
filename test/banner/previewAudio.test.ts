@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withBannerPreviewAudio } from '~/utils/banner-preview-audio'
+import { afterBannerSoundtrackStarts, withBannerPreviewAudio } from '~/utils/banner-preview-audio'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -8,6 +8,26 @@ afterEach(() => {
 })
 
 describe('sandboxed preview sound control', () => {
+  it('starts the visual preview once if audio startup stalls', async () => {
+    vi.useFakeTimers()
+    try {
+      let finishAudio!: () => void
+      const startup = new Promise<void>((resolve) => {
+        finishAudio = resolve
+      })
+      const play = vi.fn()
+      afterBannerSoundtrackStarts(startup, play)
+      expect(play).not.toHaveBeenCalled()
+      await vi.runAllTimersAsync()
+      expect(play).toHaveBeenCalledOnce()
+      finishAudio()
+      await Promise.resolve()
+      expect(play).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('accepts mute changes only from its host and reports blocked audio without silencing other tracks', async () => {
     document.body.innerHTML = '<audio></audio><audio></audio>'
     const [blocked, healthy] = [...document.querySelectorAll('audio')]

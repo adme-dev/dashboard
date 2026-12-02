@@ -5,7 +5,7 @@ import type { ArtboardState } from '~/types/banner-studio'
 import { buildBannerHTML, type ExportCustomFont } from '~/utils/banner-html-builder'
 import { preferredBannerPreviewKey } from '~/utils/banner-library'
 import { resolveBannerFormat } from '~/utils/banner-constants'
-import { withBannerPreviewAudio, withoutFrameSoundtrack } from '~/utils/banner-preview-audio'
+import { afterBannerSoundtrackStarts, withBannerPreviewAudio, withoutFrameSoundtrack, type BannerPreviewSoundtrack } from '~/utils/banner-preview-audio'
 import { withBannerPreviewPlayback, readBannerPreviewPlayback, type BannerPreviewPlayback } from '~/utils/banner-preview-playback'
 
 const props = defineProps<{
@@ -44,7 +44,7 @@ async function toggleScreen() {
 }
 const selectedKey = ref(props.initialSize ?? '')
 const muted = defineModel<boolean>('muted', { default: false })
-const soundtrack = ref<{ sync(time: number, playing: boolean, gesture?: boolean): void }>()
+const soundtrack = ref<BannerPreviewSoundtrack>()
 const audioError = ref('')
 const playback = ref<BannerPreviewPlayback>({ state: 'loading', current: 0, duration: 0, iteration: 1, repeat: 0 })
 const playing = computed(() => playback.value.state === 'playing')
@@ -77,8 +77,10 @@ function receivePlaybackStatus(event: MessageEvent) {
   }
 }
 function toggleSound() {
-  muted.value = !muted.value
+  const nextMuted = !muted.value
+  muted.value = nextMuted
   audioError.value = ''
+  soundtrack.value?.sync(playback.value.current, playing.value, { gesture: !nextMuted, muted: nextMuted })
   sendSoundPreference()
 }
 onMounted(() => window.addEventListener('message', receiveAudioStatus))
@@ -135,12 +137,19 @@ function sendPlaybackCommand(action: 'seek' | 'play' | 'pause' | 'replay', time?
   if (!canControl.value) return
   audioError.value = ''
   const position = action === 'replay' ? 0 : time ?? playback.value.current
-  soundtrack.value?.sync(position, action === 'play' || action === 'replay', true)
+  const frameId = previewDocument.value.frameId
+  const commandId = ++commandSequence
+  const startup = soundtrack.value?.sync(position, action === 'play' || action === 'replay', {
+    gesture: action === 'play' || action === 'replay',
+    seek: action === 'seek' || action === 'replay'
+  })
   sendSoundPreference()
-  root.value?.querySelector('iframe')?.contentWindow?.postMessage({
-    type: 'banner-preview-control', frameId: previewDocument.value.frameId,
-    commandId: ++commandSequence, action, time
-  }, '*')
+  afterBannerSoundtrackStarts(startup, () => {
+    if (commandId !== commandSequence || frameId !== previewDocument.value.frameId) return
+    root.value?.querySelector('iframe')?.contentWindow?.postMessage({
+      type: 'banner-preview-control', frameId, commandId, action, time
+    }, '*')
+  })
 }
 function seekPlayback(value: number | number[] | undefined) {
   const time = Array.isArray(value) ? value[0] : value

@@ -1,5 +1,25 @@
 # Banner Studio change log
 
+## 2 December 2026 — Shared audio, image selection and timeline sizing
+
+The HTML client viewer starts the soundtrack from Play and gives audible tracks
+up to 1.5 seconds to start before advancing the picture. Once playing, the MP3
+decoder runs continuously. Scrubbing, replay and loop boundaries can still
+reposition the track. The compiled proof path uses Chromium capture and FFmpeg
+to produce H.264/AAC MP4s. See the [client proof runbook](../runbooks/thebrief-banner-import.md)
+and the [video renderer rollout](../superpowers/handoffs/2026-06-25-hyperframes-render-runtime-rollout.md).
+
+Selecting or editing a layer preserves the opacity evaluated at the paused
+playhead. Saved layer opacity remains the starting value, and saved keyframes
+still determine when artwork fades in or out. The timeline dock keeps its
+browser-local height preference and clamps it to a larger minimum on taller
+screens. These fixes require no data migration or project resave.
+
+The Brighton RAM test copy completed the 17.8-second soundtrack and loop in
+WebKit and Chrome. Scrub, mute, replay and all-sizes playback passed. The editor
+regression uses the truck's opacity keyframes at 8.5 seconds. The focused suite
+passed 1,147 tests with two skipped, including QR Codes and release guard checks.
+
 ## 25 November 2026 — Preserve TheBrief layer groups on import
 
 The HTML5 converter now carries exported artwork group membership into prepared packages. FI Pro’s four logo letters share **Group 13** in the square, both landscape and social layouts. The editor keeps each member’s original placement and animation independently editable.
