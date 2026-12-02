@@ -35,7 +35,18 @@ const jpegSlides = computed(() => {
   return layouts.reduce((longest, slides) => slides.length > longest.length ? slides : longest, activeSlides.value)
 })
 const jpegSelection = ref(new Set(jpegSlides.value.map((_, index) => index)))
-const jpegFiles = computed(() => planSlideDownloads(state.sets, [...selected.value], jpegSelection.value))
+const chooseJpegTime = ref(false)
+const jpegTimestamp = ref<string | number>(Number(state.currentTime.toFixed(3)))
+const jpegTimeValid = computed(() => /^\d{1,3}(?:\.\d{1,3})?$/.test(String(jpegTimestamp.value)) && Number(jpegTimestamp.value) <= 300)
+function plannedJpegs(keys: string[]) {
+  if (!chooseJpegTime.value) return planSlideDownloads(state.sets, keys, jpegSelection.value)
+  if (!jpegTimeValid.value) return []
+  const files = planSlideDownloads(state.sets, keys, Number(jpegTimestamp.value))
+  return files.length === keys.length ? files : []
+}
+const jpegFiles = computed(() => plannedJpegs([...selected.value]))
+const currentJpegs = computed(() => plannedJpegs([state.activeKey]))
+
 function selectJpegSlide(index: number, checked: boolean) {
   if (checked) jpegSelection.value.add(index)
   else jpegSelection.value.delete(index)
@@ -51,6 +62,8 @@ const currentVideoBlocked = computed(() => videoJobsUnavailable.value || videoPe
 
 watch(() => props.open, (open) => {
   if (open) {
+    chooseJpegTime.value = false
+    jpegTimestamp.value = Number(state.currentTime.toFixed(3))
     selected.value = new Set(state.setKeys)
     jpegSelection.value = new Set(jpegSlides.value.map((_, index) => index))
     imageSlideIndex.value = String(Math.max(0, activeSlides.value.findIndex(slide => slide.id === slideAtTime(state.sets[state.activeKey], state.currentTime)?.id)))
@@ -219,10 +232,12 @@ async function downloadJpegSlides(projectId: string) {
   const projectName = (state.project?.name || 'Banner').replace(/[^\p{L}\p{N} ._-]+/gu, '-')
   const scale = imageQuality.value
   const quality = jpgQuality.value
+  const timestamp = chooseJpegTime.value ? Number(jpegTimestamp.value) : undefined
   if (state.isDirty || state.isSaving) await saveProject()
   const archives = new Map<string, JSZip>()
   for (const [position, file] of files.entries()) {
     const query = new URLSearchParams({ formatKey: file.key, index: String(file.index), scale: String(scale), quality: String(quality) })
+    if (timestamp !== undefined) query.set('time', String(timestamp))
     const label = `${file.folder} slide ${file.index + 1}`
     const blob = await $fetch<Blob>(`/api/agency/banner-studio/projects/${projectId}/slide-image?${query}`, {
       responseType: 'blob',
@@ -547,7 +562,17 @@ const exportButtonLabel = computed(() => {
 
         <!-- Image export options -->
         <div v-if="isImageExport" class="space-y-3 mb-4 p-3 bg-(--ui-bg) rounded-lg">
-          <UFormField v-if="exportType === 'jpg' && jpegSlides.length > 1" label="Slides">
+          <template v-if="exportType === 'jpg'">
+            <UCheckbox v-model="chooseJpegTime" label="Export at a specific timestamp" />
+            <UFormField v-if="chooseJpegTime" label="Timeline time (seconds)"
+              description="Exports one frame per size at this point in the animation.">
+              <UInput v-model="jpegTimestamp" type="number" :min="0" :max="300" :step="0.001" class="w-full" />
+              <p v-if="!jpegTimeValid || (selected.size && !jpegFiles.length)" class="mt-1 text-xs text-error">
+                Enter a time within the duration of each size you want to download.
+              </p>
+            </UFormField>
+          </template>
+          <UFormField v-if="exportType === 'jpg' && !chooseJpegTime && jpegSlides.length > 1" label="Slides">
             <UCheckbox label="All slides" :model-value="jpegSelection.size === jpegSlides.length ? true : jpegSelection.size ? 'indeterminate' : false"
               @update:model-value="jpegSelection = new Set($event === true ? jpegSlides.map((_, index) => index) : [])" />
             <div class="mt-2 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto">
@@ -766,7 +791,7 @@ const exportButtonLabel = computed(() => {
             :icon="isVideoExport ? 'i-lucide-video' : isGifExport ? 'i-lucide-film' : isImageExport ? 'i-lucide-image' : 'i-lucide-file-code'"
             variant="outline"
             size="sm"
-            :disabled="isExporting || (exportType === 'jpg' && !jpegSelection.size) || (isVideoExport && currentVideoBlocked)"
+            :disabled="isExporting || (exportType === 'jpg' && !currentJpegs.length) || (isVideoExport && currentVideoBlocked)"
             @click="exportCurrent"
           />
           <UButton

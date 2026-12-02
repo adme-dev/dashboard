@@ -13,7 +13,7 @@ import { enforceRateLimit } from '~~/server/utils/rateLimit'
 import { loadPublicBannerShare } from '~~/server/utils/banner/publicShare'
 
 /** Recheck the live link before reading even a previously cached artwork image. */
-export async function bannerShareImage(event: H3Event, load = () => loadPublicBannerShare(event), gallery = false, slideExport?: { index: number, scale: number, quality: number }): Promise<Response> {
+export async function bannerShareImage(event: H3Event, load = () => loadPublicBannerShare(event), gallery = false, slideExport?: { index: number, scale: number, quality: number, time?: number }): Promise<Response> {
   const { project, fonts } = await load()
   const canvas: Record<string, ArtboardState> = typeof project.canvasData === 'string'
     ? JSON.parse(project.canvasData)
@@ -32,6 +32,10 @@ export async function bannerShareImage(event: H3Event, load = () => loadPublicBa
   const galleryFirstSlide = gallery && (board.slides?.length || slides.length > 1)
   const slide = slideExport ? slideRanges(slides)[slideExport.index] : galleryFirstSlide ? slideRanges(slides)[0] : undefined
   if (slideExport && !slide) throw createError({ statusCode: 400, statusMessage: 'Slide unavailable in the selected size' })
+  const timestamp = slideExport?.time
+  if (timestamp !== undefined && (!slide || !Number.isFinite(timestamp) || timestamp < slide.start || timestamp > slide.end)) {
+    throw createError({ statusCode: 400, statusMessage: 'Timestamp is outside the selected slide' })
+  }
   const env = event.context.cloudflare?.env
   const bucket = env?.MEDIA_BUCKET
   if (!bucket?.get || !bucket.put) throw createError({ statusCode: 503, statusMessage: 'Artwork preview storage unavailable' })
@@ -50,7 +54,9 @@ export async function bannerShareImage(event: H3Event, load = () => loadPublicBa
     weight: Number(font.tags.find(tag => tag.startsWith('weight:'))?.slice(7) || 400),
     format: font.tags.find(tag => tag.startsWith('format:'))?.slice(7) || 'woff2'
   }))
-  const time = slide ? (slide.start + slide.end) / 2 : bannerPosterTime(board.playback?.duration || estimateBannerDuration(board.layers), board.posterTime, board.layers)
+  const time = slide
+    ? timestamp === undefined ? (slide.start + slide.end) / 2 : Math.min(timestamp, slide.end - 0.001)
+    : bannerPosterTime(board.playback?.duration || estimateBannerDuration(board.layers), board.posterTime, board.layers)
   const scale = slideExport?.scale ?? Math.min(1, (gallery ? 480 : 1200) / Math.max(format.w, format.h))
   const width = Math.max(1, Math.round(format.w * scale)), height = Math.max(1, Math.round(format.h * scale))
   const html = buildBannerHTML(key, board.layers.filter(layer => layer.type !== 'audio'), {
