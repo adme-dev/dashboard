@@ -9,14 +9,26 @@ export async function renderBanner(
 ): Promise<Uint8Array> {
   const instance = getContainer(env.RENDER, `ban:${args.jobId}`)
   ;(instance as any).renewActivityTimeout?.()
+  // The saved HTML normally plays immediately. Its GSAP video tween then seeks
+  // on every tick while Chromium is still buffering the first decodable frame.
+  // Pause the capture copy before DOMContentLoaded, including on retries of
+  // older saved jobs. The container advances the timeline for each output frame.
+  const html = prepareBannerCaptureHtml(args.html)
   const res = await instance.fetch('http://render.local/render-banner', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(args),
+    body: JSON.stringify({ ...args, html }),
     signal: AbortSignal.timeout(600_000),
   })
   if (!res.ok) throw new Error(`banner container ${res.status}: ${await res.text().catch(() => '')}`)
   return new Uint8Array(await res.arrayBuffer())
+}
+
+export function prepareBannerCaptureHtml(html: string): string {
+  if (!/<video\b/i.test(html)) return html
+  const stopPlayback = '<script>window.__engagrFrame?.seek(0);</script>'
+  const end = html.toLowerCase().lastIndexOf('</body>')
+  return end < 0 ? html + stopPlayback : html.slice(0, end) + stopPlayback + html.slice(end)
 }
 
 export async function getSourceHtml(env: { AUDIO_BUCKET: R2Bucket }, key: string): Promise<string> {

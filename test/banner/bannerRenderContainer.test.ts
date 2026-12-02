@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { uploadBannerMp4 } from '~~/workers/audio-jobs/src/bannerRenderContainer'
+import { prepareBannerCaptureHtml, uploadBannerMp4 } from '~~/workers/audio-jobs/src/bannerRenderContainer'
 
 describe('uploadBannerMp4', () => {
   it('returns the private same-origin job download route after storing the MP4', async () => {
@@ -41,5 +41,18 @@ describe('uploadBannerMp4', () => {
     )
 
     expect(result.r2Key).toBe('banner-videos/22222222-2222-4222-8222-222222222222/11111111-1111-4111-8111-111111111111.mp4')
+  })
+})
+
+describe('video frame capture startup', () => {
+  it('parks the generated timeline after initialization and before the renderer waits for video', () => {
+    const input = '<body><video src="/clip.mp4"></video><script>window.__engagrFrame = runtime</script></body>'
+    const result = prepareBannerCaptureHtml(input)
+    expect(result).toContain('= runtime</script><script>window.__engagrFrame?.seek(0);</script></body>')
+  })
+
+  it('preserves the original render input for banners without video', () => {
+    const input = '<body><img src="/offer.png"></body>'
+    expect(prepareBannerCaptureHtml(input)).toBe(input)
   })
 })
