@@ -205,3 +205,28 @@ it('plans separately named JPEGs for selected slides in all three PMax sizes', a
   expect(new Set(files.map(file => file.folder + '/' + file.name)).size).toBe(18)
   expect(planSlideDownloads(boards, sizes.slice(-1), new Set([4]))).toEqual([{ key: sizes[2], index: 4, folder: '1200x1500', name: 'Slide-5.jpg' }])
 })
+
+it('exports the chosen JPEG timestamp and caches it separately from the slide midpoint', async () => {
+  const project = { id: 'project', canvasData: { custom_1200x1200: {
+    layers: [], slides: [{ id: 'opening', duration: 2 }, { id: 'offer', duration: 4 }], playback: { duration: 6 }
+  } } }
+  mocks.load.mockResolvedValue({ project, fonts: [] })
+  const args = { index: 1, quality: 90, scale: 1 }
+  for (const time of [undefined, 5.375, 6]) {
+    await bannerShareImage(event as never, mocks.load, false, { ...args, time })
+  }
+  expect(mocks.screenshot.mock.calls.map(([, options]) => options.html.match(/window\.__engagrFrame\.seek\(([\d.]+)\)/)?.[1])).toEqual(['4', '5.375', '5.999'])
+  expect(new Set(mocks.put.mock.calls.map(([key]) => key)).size).toBe(3)
+  await expect(bannerShareImage(event as never, mocks.load, false, { ...args, time: 6.1 })).rejects.toMatchObject({ statusCode: 400 })
+})
+
+it('maps a timeline timestamp to the right slide in each size, including a cut and the final frame', async () => {
+  const { planSlideDownloads } = await import('../../app/utils/banner-slide-downloads')
+  const board = (first: number) => ({ layers: [], slides: [{ id: 'a', name: 'A', duration: first }, { id: 'b', name: 'B', duration: 4 - first }] })
+  const boards = { mrec: board(2.5), custom_1200x1200: board(1) }
+  const keys = Object.keys(boards)
+  expect(planSlideDownloads(boards, keys, 1).map(file => [file.index, file.name])).toEqual([[0, 'Frame-1s.jpg'], [1, 'Frame-1s.jpg']])
+  expect(planSlideDownloads(boards, keys, 0).map(file => file.index)).toEqual([0, 0])
+  expect(planSlideDownloads(boards, keys, 4).map(file => file.index)).toEqual([1, 1])
+  expect(planSlideDownloads(boards, keys, 4.1)).toEqual([])
+})
