@@ -10,14 +10,13 @@
 
 import { getQuery, setCookie, getRequestURL, sendRedirect } from 'h3'
 import { verifyMagicLink, createJwt } from '../../../utils/auth'
+import { safeInternalRedirect } from '~~/shared/safeInternalRedirect'
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event)
   const token = query.token as string
-  const redirect = (query.redirect as string) || '/agency'
-
-  // Only allow internal redirects (prevent open redirect)
-  const safeRedirect = redirect.startsWith('/') ? redirect : '/agency'
+  // Only allow same-origin relative redirects (prevents open redirect incl. `//host`)
+  const safeRedirect = safeInternalRedirect(query.redirect, '/agency')
 
   if (!token) {
     console.error('[Magic Link Callback] No token in query string')

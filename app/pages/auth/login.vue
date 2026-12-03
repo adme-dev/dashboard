@@ -243,12 +243,16 @@
 </template>
 
 <script setup lang="ts">
+import { safeInternalRedirect } from '~~/shared/safeInternalRedirect'
+
 definePageMeta({
   layout: false,
   public: true
 })
 
 const route = useRoute()
+// Return target after sign-in (e.g. a per-client report deep link); same-origin paths only.
+const returnTo = computed(() => safeInternalRedirect(route.query.redirect, '/agency'))
 const email = ref('')
 const password = ref('')
 const passwordMode = ref(false)
@@ -287,7 +291,7 @@ async function requestMagicLink() {
   try {
     const response = await apiFetch<{ success: boolean; devLink?: string }>('/api/auth/magic-link/request', {
       method: 'POST',
-      body: { email: email.value }
+      body: { email: email.value, ...(returnTo.value !== '/agency' ? { redirect: returnTo.value } : {}) }
     })
 
     if (response.success) {
@@ -328,7 +332,7 @@ async function signInWithPassword() {
 
     if (response?.success) {
       // Hard navigation so the auth middleware re-runs with the freshly-set cookie
-      window.location.href = '/agency'
+      window.location.href = returnTo.value
     } else {
       errorMsg.value = 'Invalid email or password'
     }
@@ -344,7 +348,7 @@ async function devLogin() {
   devLoading.value = true
   try {
     await apiFetch('/api/auth/dev-login', { credentials: 'include' })
-    navigateTo('/agency')
+    navigateTo(returnTo.value)
   } catch (error: any) {
     console.error('Dev login failed:', error)
     devLoading.value = false

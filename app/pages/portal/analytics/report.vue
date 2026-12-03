@@ -8,6 +8,9 @@ definePageMeta({ layout: 'portal', middleware: 'portal-auth' })
 
 const route = useRoute()
 const router = useRouter()
+const { user: portalUser } = usePortalAuth()
+// Staff viewing through agency portal access can share a per-client link; clients cannot.
+const reportLinkClientId = computed(() => portalUser.value?.agencyAccess ? portalUser.value.clientId : null)
 
 const now = new Date()
 function formatDateISO(date: Date): string {
@@ -392,6 +395,11 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
             @click="setPreset(preset.value)"
           />
         </div>
+        <ClientsClientReportLinkButton
+          v-if="reportLinkClientId"
+          :client-id="reportLinkClientId"
+          :current-range="{ startDate, endDate }"
+        />
         <UButton
           :to="fullPrintUrl"
           label="Print / Save PDF"
