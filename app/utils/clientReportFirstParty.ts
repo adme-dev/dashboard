@@ -100,8 +100,14 @@ function day(iso: string): string {
 }
 
 /** Unexpanded ad-platform macros such as `{campaignname}` mean the tracking template is broken. */
+/**
+ * Ad-platform URL macros that reached the site unexpanded: Google ValueTrack
+ * ({campaignname}), Meta dynamic parameters ({{campaign.name}}) and TikTok
+ * macros (__CAMPAIGN_NAME__).
+ */
 export function isUnresolvedTemplate(value: string): boolean {
-  return /^\{[^{}]+\}$/.test(value.trim())
+  const v = value.trim()
+  return /^\{[^{}]+\}$/.test(v) || /^\{\{[^{}]+\}\}$/.test(v) || /^__[A-Z0-9_]+__$/.test(v)
 }
 
 // Internal, non-advertising sources (CRM / dealer email tooling) that tag links

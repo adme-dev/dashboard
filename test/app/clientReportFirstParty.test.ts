@@ -65,7 +65,8 @@ describe('first-party report view model', () => {
       { campaign: '{campaignname}', source: 'newsletter', medium: 'email', sessions: 3, pageViews: 4 },
       { campaign: 'PMax Knock Out Deals', source: 'google', medium: 'cpc', sessions: 2, pageViews: 2 },
       { campaign: 'crm_leads', source: 'pulsar', medium: 'email', sessions: 25, pageViews: 56 },
-      { campaign: 'Service reminder', source: 'Pulsar', medium: 'email', sessions: 7, pageViews: 7 }
+      { campaign: 'Service reminder', source: 'Pulsar', medium: 'email', sessions: 7, pageViews: 7 },
+      { campaign: '__CAMPAIGN_NAME__', source: 'tiktok', medium: 'paid', sessions: 9, pageViews: 58 }
     ])
     expect(rows).toEqual([
       { campaign: 'PMax Knock Out Deals', sourceMedium: 'google / cpc', sessions: '42', pageViews: '92' }
@@ -121,6 +122,10 @@ describe('first-party report view model', () => {
     expect(isUnresolvedTemplate('{campaignname}')).toBe(true)
     expect(isUnresolvedTemplate(' {lpurl} ')).toBe(true)
     expect(isUnresolvedTemplate('Black Friday {2026}')).toBe(false)
+    expect(isUnresolvedTemplate('__CAMPAIGN_NAME__')).toBe(true)
+    expect(isUnresolvedTemplate('{{campaign.name}}')).toBe(true)
+    expect(isUnresolvedTemplate('GWS_Kia_Meta_')).toBe(false)
+    expect(isUnresolvedTemplate('__init')).toBe(false)
   })
 
   it('prints definitions next to every enquiry measure and the portal variant links to Personas & audiences', async () => {
