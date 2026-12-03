@@ -291,6 +291,14 @@ function parseFinite(value: string | number | null | undefined): number | null {
   return Number.isFinite(num) ? num : null
 }
 
+function spendCents(value: string | number | null | undefined): number {
+  return Math.round((parseFinite(value) ?? 0) * 100)
+}
+
+/** Spend-sync field set. Rich fields (reach, inline_link_clicks, ThruPlay) are omitted because that shape returns empty from some egress paths. */
+const SYNC_CAMPAIGN_INSIGHT_FIELDS = 'campaign_id,campaign_name,account_id,account_currency,spend,impressions,clicks,actions,action_values'
+const SYNC_ACCOUNT_INSIGHT_FIELDS = 'account_id,account_name,account_currency,spend,impressions,reach,frequency,clicks,actions,action_values'
+
 export function extractActionValue(actions: MetaActionEntry[] | undefined, actionType: string): number {
   if (!Array.isArray(actions)) return 0
   const found = actions.find(a => a.action_type === actionType)
@@ -459,6 +467,10 @@ async function fetchPaginatedInsights(
  * - Verifies every returned row containing `campaign_id` belongs to `campaignIds`.
  * - Falls back to bounded `/{campaignId}/insights` reads if Meta returns an empty
  *   account-level collection under a restricted app access tier.
+ * - If that is also empty, retries once with the spend-sync query shape: an
+ *   unfiltered campaign insights read, then keeps only this dealer's campaigns.
+ *   Account-level reach is used only when that campaign set is exactly the
+ *   dealer's set and the account spend matches those campaigns.
  * - Omits `reach,frequency` cleanly when requesting placement breakdowns beyond
  *   Meta's 13-month historical breakdown reach limit.
  */
@@ -581,6 +593,82 @@ export async function fetchMetaReportInsights(params: {
     if (fallbackRows.length > 0) {
       rows = fallbackRows
       usedCampaignFallback = true
+    }
+  }
+
+  // Spend sync reads this same account with an unfiltered campaign query and no
+  // reach / inline_link_clicks / ThruPlay fields. Some accounts return HTTP 200
+  // with an empty body for the filtered report query and the rich campaign-node
+  // reads, then return rows for the sync shape. Keep only this dealer's campaigns.
+  // Account-wide reach is allowed only when that unfiltered campaign set is exactly
+  // the dealer's campaign set. Matching spend is not enough to prove the account
+  // has no other campaigns.
+  const syncShapeDetail = params.detail === 'account' || params.detail === 'campaign' || params.detail === 'actions'
+  let exclusiveCampaignCoverage = false
+  if (rows.length === 0 && params.campaignIds.length > 0 && syncShapeDetail) {
+    try {
+      const query: Record<string, string> = {
+        level: 'campaign',
+        fields: SYNC_CAMPAIGN_INSIGHT_FIELDS,
+        time_range: JSON.stringify({ since: params.since, until: params.until }),
+        limit: '500',
+        access_token: params.accessToken
+      }
+      if (params.detail === 'actions') {
+        query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
+      }
+      const unfiltered = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${params.actId}/insights`, query, fetcher)
+      const returnedIds = new Set(
+        unfiltered
+          .map(item => item.campaign_id == null ? '' : String(item.campaign_id))
+          .filter(id => id.length > 0)
+      )
+      exclusiveCampaignCoverage = returnedIds.size === allowedIds.size
+        && [...allowedIds].every(id => returnedIds.has(id))
+      const scoped = unfiltered.filter(item => item.campaign_id != null && allowedIds.has(String(item.campaign_id)))
+      if (scoped.length > 0) {
+        rows = scoped
+        usedCampaignFallback = true
+      }
+    } catch {
+      // A failed retry stays an empty live read, which the caller reports as a gap.
+    }
+  }
+
+  // Period reach is account-scoped. Use one unfiltered account row only when the
+  // unfiltered campaign list is exactly this dealer's campaigns, then check that
+  // the account spend matches those campaigns. Campaign reach is never summed.
+  if (params.detail === 'account' && usedCampaignFallback && exclusiveCampaignCoverage && rows.length > 0 && rows.every(row => parseFinite(row.reach) == null)) {
+    try {
+      const accountRows = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${params.actId}/insights`, {
+        level: 'account',
+        fields: SYNC_ACCOUNT_INSIGHT_FIELDS,
+        time_range: JSON.stringify({ since: params.since, until: params.until }),
+        limit: '500',
+        access_token: params.accessToken
+      }, fetcher)
+      const accountRow = accountRows.length === 1 ? accountRows[0] : null
+      const dealerCents = rows.reduce((sum, row) => sum + spendCents(row.spend), 0)
+      const accountReach = accountRow ? parseFinite(accountRow.reach) : null
+      const accountId = accountRow?.account_id
+      const accountMatches = accountId == null
+        || (String(accountId).startsWith('act_') ? String(accountId) : `act_${accountId}`) === params.actId
+      if (
+        accountRow
+        && accountMatches
+        && accountReach != null
+        && accountReach >= 0
+        && Array.isArray(accountRow.actions)
+        && parseFinite(accountRow.spend) != null
+        && parseFinite(accountRow.impressions) != null
+        && parseFinite(accountRow.clicks) != null
+        && Math.abs(spendCents(accountRow.spend) - dealerCents) <= 1
+      ) {
+        rows = [accountRow]
+        usedCampaignFallback = false
+      }
+    } catch {
+      // Campaign rows remain. The caller omits period reach instead of summing it.
     }
   }
 

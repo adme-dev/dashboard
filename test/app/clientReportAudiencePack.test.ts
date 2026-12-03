@@ -136,6 +136,22 @@ describe('client report audience pack', () => {
     expect(classifyPixelShowroom('onsite_conversion.lead_grouped')).toBeNull()
     expect(classifyPixelShowroom('call_to_action')).toBeNull()
     expect(classifyPixelShowroom('Click to call')).toBe('calls')
+    expect(classifyPixelShowroom('offsite_content_view_add_20_s_calls')).toBeNull()
+    expect(classifyPixelShowroom('offsite_lead_add_20_s_calls')).toBeNull()
+    expect(sumPixelActions({
+      columns: ['Action type', 'Default attribution'],
+      rows: [
+        ['view_content', 137],
+        ['omni_view_content', 137],
+        ['offsite_conversion.fb_pixel_view_content', 137],
+        ['offsite_content_view_add_20_s_calls', 137],
+        ['offsite_lead_add_20_s_calls', 1],
+        ['landing_page_view', 8205],
+        ['omni_landing_page_view', 8205],
+        ['link_click', 10040],
+        ['Click to call', 4]
+      ]
+    })).toEqual({ calls: 4, directions: 0, service: 0, sales: 0 })
     expect(classifyPixelShowroom('get_directions')).toBe('directions')
     expect(classifyPixelShowroom('Book service')).toBe('service')
     expect(classifyPixelShowroom('sales_lead')).toBe('sales')
