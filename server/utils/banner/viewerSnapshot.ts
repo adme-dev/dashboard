@@ -35,9 +35,8 @@ interface PreviewProject {
   posterRevision?: string
 }
 
-async function authorizedProject(event: H3Event, write: boolean, revisionOnly: boolean) {
+async function authorizedProject(event: H3Event, write: boolean, revisionOnly: boolean, id = getRouterParam(event, 'id')) {
   const user = write ? await requireWriteAccess(event) : await requireAuth(event)
-  const id = getRouterParam(event, 'id')
   if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw createError({ statusCode: 400, statusMessage: 'Invalid project ID' })
   // A row version changes even when an import preserves updated_at. Scoped font
   // versions also cover legacy faces resolved by family, including new or removed faces.
@@ -61,8 +60,8 @@ export async function authorizedPosterRevision(event: H3Event) {
   return { id: project.id, revision: project.posterRevision! }
 }
 
-export async function authorizedBannerSnapshot(event: H3Event, write = false) {
-  const project = await authorizedProject(event, write, false)
+export async function authorizedBannerSnapshot(event: H3Event, write = false, projectId?: string) {
+  const project = await authorizedProject(event, write, false, projectId)
   return bannerViewerSnapshot({ ...project, canvasData: project.canvasData })
 }
 

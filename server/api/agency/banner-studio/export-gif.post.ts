@@ -1,164 +1,60 @@
-import { queryOne } from '~~/server/utils/db'
+import { randomUUID } from 'node:crypto'
 import { requireAuth } from '~~/server/utils/auth'
+import { queryOne } from '~~/server/utils/db'
 import { uploadFile } from '~~/server/utils/storage'
-import { randomUUID } from 'crypto'
+import { enforceRateLimit } from '~~/server/utils/rateLimit'
+import { teamBannerPreviewAccess } from '~~/server/utils/banner/teamPreview'
+import { buildBannerHTML } from '~~/server/utils/banner/htmlBuilder'
+import { resolveBannerFormat } from '~~/app/utils/banner-constants'
+import type { ArtboardState } from '~~/app/types/banner-studio'
 
-const MAX_FORMATS = 25
-const MAX_DIMENSION = 2000
-const MAX_FRAMES = 100 // 10s at 10fps
-
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async event => {
   const user = await requireAuth(event)
-  const body = await readBody(event)
-
-  const { projectId, formats, fps = 10 } = body
-
-  if (!projectId) {
-    throw createError({ statusCode: 400, statusMessage: 'projectId is required' })
+  const { projectId, formats, fps = 10 } = await readBody(event) || {}
+  const download = getQuery(event).download === '1'
+  if (typeof projectId !== 'string' || !Array.isArray(formats) || !formats.length || formats.length > 25
+    || (download && formats.length !== 1) || !Number.isInteger(fps) || fps < 5 || fps > 15) {
+    throw createError({ statusCode: 400, statusMessage: 'Choose a saved project, banner size and frame rate between 5 and 15.' })
   }
-  if (!formats?.length) {
-    throw createError({ statusCode: 400, statusMessage: 'At least one format is required' })
-  }
-  if (formats.length > MAX_FORMATS) {
-    throw createError({ statusCode: 400, statusMessage: `Maximum ${MAX_FORMATS} formats per request` })
-  }
-  if (fps < 5 || fps > 15) {
-    throw createError({ statusCode: 400, statusMessage: 'fps must be between 5 and 15' })
-  }
-
-  // Verify project exists
-  const project = await queryOne('SELECT id FROM banner_projects WHERE id = $1', [projectId])
-  if (!project) {
-    throw createError({ statusCode: 404, statusMessage: 'Project not found' })
-  }
-
-  const browser = await getBrowser(event)
-  if (!browser) {
-    throw createError({
-      statusCode: 503,
-      statusMessage: 'Browser rendering not available. Configure Cloudflare Browser Rendering or install puppeteer.',
-    })
-  }
-
-  const results: Array<{ formatKey: string; url: string; fileSize: number }> = []
-
-  try {
-    // Dynamic imports for GIF encoding
-    const { GIFEncoder, quantize, applyPalette } = await import('gifenc' as string)
-    const { PNG } = await import('pngjs' as string)
-
-    for (const fmt of formats) {
-      const { key: formatKey, html, width, height } = fmt
-      if (!formatKey || !html || !width || !height) continue
-      if (width > MAX_DIMENSION || height > MAX_DIMENSION || width < 1 || height < 1) continue
-
-      const page = await browser.newPage()
-
-      try {
-        // JS enabled — GSAP needs it for timeline seeking
-        await page.setJavaScriptEnabled(true)
-        await page.setViewport({ width, height })
-        await page.setContent(html, { waitUntil: 'networkidle0', timeout: 15000 })
-
-        // Wait for GSAP + assets to load
-        await new Promise(r => setTimeout(r, 1000))
-
-        // Get animation duration from GSAP timeline
-        const duration = await page.evaluate(() => {
-          const g = (globalThis as any).gsap
-          if (!g) return 3
-          const timelines = g.globalTimeline.getChildren(false)
-          if (timelines.length === 0) return 3
-          return timelines[0].duration() || 3
-        })
-
-        const frameDelay = Math.round(1000 / fps)
-        const totalFrames = Math.min(MAX_FRAMES, Math.ceil(duration * fps))
-
-        // Create GIF encoder
-        const gif = GIFEncoder()
-
-        // Capture each frame
-        for (let i = 0; i < totalFrames; i++) {
-          const t = i / fps
-
-          // Seek GSAP timeline to frame time
-          await page.evaluate((seekTime: number) => {
-            const g = (globalThis as any).gsap
-            if (!g) return
-            const timelines = g.globalTimeline.getChildren(false)
-            if (timelines.length > 0) {
-              timelines[0].seek(seekTime)
-            }
-          }, t)
-
-          // Wait for render to settle
-          await new Promise(r => setTimeout(r, 50))
-
-          // Screenshot as PNG
-          const screenshotBuffer = await page.screenshot({
-            type: 'png',
-            clip: { x: 0, y: 0, width, height },
-          })
-
-          // Decode PNG to RGBA pixels
-          const png = PNG.sync.read(Buffer.from(screenshotBuffer))
-          const pixels = png.data // Uint8Array RGBA
-
-          // Quantize to 256 colors and apply palette
-          const palette = quantize(pixels, 256)
-          const index = applyPalette(pixels, palette)
-
-          gif.writeFrame(index, width, height, { palette, delay: frameDelay })
-        }
-
-        gif.finish()
-
-        const gifBuffer = Buffer.from(gif.bytes())
-
-        // Upload to R2
-        const r2Key = `banner-gifs/${projectId}/${formatKey}_${randomUUID().slice(0, 8)}.gif`
-        const { url, size } = await uploadFile(gifBuffer, r2Key, 'image/gif')
-
-        // Create export record
-        await queryOne(`
-          INSERT INTO banner_exports (project_id, format_key, r2_key, url, file_size, export_type, quality, exported_by)
-          VALUES ($1, $2, $3, $4, $5, 'gif', 1, $6)
-          RETURNING id
-        `, [projectId, formatKey, r2Key, url, size, user.id])
-
-        results.push({ formatKey, url, fileSize: size })
-      } finally {
-        await page.close().catch(() => {})
-      }
+  const { project, fonts } = await teamBannerPreviewAccess(event, projectId).load()
+  const canvas: Record<string, ArtboardState> = typeof project.canvasData === 'string' ? JSON.parse(project.canvasData) : project.canvasData
+  const layouts = formats.map((entry: { key?: string } | null) => {
+    const key = entry?.key
+    if (typeof key !== 'string') throw createError({ statusCode: 400, statusMessage: 'Choose a saved banner size.' })
+    const size = resolveBannerFormat(key)
+    if (!size || !Object.hasOwn(canvas, key) || size.w > 2000 || size.h > 2000) {
+      throw createError({ statusCode: 400, statusMessage: 'Select a saved layout up to 2000 pixels on each side.' })
     }
-  } finally {
-    await browser.close().catch(() => {})
+    return { key, size, board: canvas[key]! }
+  })
+  const env = event.context.cloudflare?.env
+  const renderer = env?.BANNER_SHARE_IMAGES as unknown as { fetch(request: Request): Promise<Response> } | undefined
+  if (!renderer?.fetch) throw createError({ statusCode: 503, statusMessage: 'GIF rendering is unavailable.' })
+  const customFonts = fonts.map(font => ({
+    id: font.id, family: font.name, url: font.url,
+    weight: Number(font.tags.find(tag => tag.startsWith('weight:'))?.slice(7) || 400),
+    format: font.tags.find(tag => tag.startsWith('format:'))?.slice(7) || 'woff2'
+  }))
+  const results = []
+  for (const { key, size, board } of layouts) {
+    await enforceRateLimit(event, { key: 'banner-gif:' + user.id, limit: 30, windowSeconds: 60, failureMode: 'closed' })
+    const html = buildBannerHTML(key, board.layers.filter(layer => layer.type !== 'audio'), {
+      pausedAt: 0, playback: board.playback, bgColor: board.bgColor, customFonts, baseUrl: 'https://app.xeroflow.io'
+    })
+    const response = await renderer.fetch(new Request('https://banner-share-images/export-gif', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html, width: size.w, height: size.h, fps })
+    }))
+    if (!response.ok || response.headers.get('Content-Type') !== 'image/gif') {
+      throw createError({ statusCode: 502, statusMessage: 'Could not render the GIF. Check the artwork assets and try again.' })
+    }
+    if (download) return new Response(response.body, { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'private, no-store' } })
+    // Existing API callers request stored export records. The editor downloads bytes directly.
+    const r2Key = `banner-gifs/${projectId}/${key}_${randomUUID()}.gif`
+    const file = await uploadFile(Buffer.from(await response.arrayBuffer()), r2Key, 'image/gif', undefined, env?.MEDIA_BUCKET)
+    await queryOne(`INSERT INTO banner_exports (project_id, format_key, r2_key, url, file_size, export_type, quality, exported_by)
+      VALUES ($1, $2, $3, $4, $5, 'gif', 1, $6) RETURNING id`, [projectId, key, r2Key, file.url, file.size, user.id])
+    results.push({ formatKey: key, url: file.url, fileSize: file.size })
   }
-
   return results
 })
-
-async function getBrowser(event: any): Promise<any> {
-  // Try Cloudflare Browser Rendering binding
-  try {
-    const cfBrowser = (event.context as any).cloudflare?.env?.BROWSER
-    if (cfBrowser) {
-      const puppeteer = await import('@cloudflare/puppeteer' as string)
-      return puppeteer.default.launch(cfBrowser)
-    }
-  } catch {
-    // CF Browser Rendering not available
-  }
-
-  // Fallback: try puppeteer (for local dev)
-  try {
-    const puppeteer = await import('puppeteer' as string)
-    return puppeteer.default.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-    })
-  } catch {
-    return null
-  }
-}

@@ -96,7 +96,7 @@ const exportTypeOptions = [
 const isImageExport = computed(() => exportType.value === 'png' || exportType.value === 'jpg')
 const isGifExport = computed(() => exportType.value === 'gif')
 const isVideoExport = computed(() => exportType.value === 'mp4')
-const estimatedGifFrames = computed(() => Math.ceil(state.duration * gifFps.value))
+const estimatedGifFrames = computed(() => Math.min(100, Math.ceil(state.duration * gifFps.value)))
 const estimatedVideoFrames = computed(() => Math.ceil(state.duration * videoFps.value))
 
 // Group by platform
@@ -368,59 +368,25 @@ async function exportGifs() {
   exportProgress.value = 0
 
   try {
-    // Build HTML for each selected format (WITH animations for GSAP)
-    const formats = keys.map((key) => {
+    const projectId = state.project.id
+    const name = (state.project.name || 'Banner').replace(/[^\p{L}\p{N} ._-]+/gu, '-')
+    const fps = gifFps.value
+    if (state.isDirty || state.isSaving) await saveProject()
+    const archive = new JSZip()
+    for (const [index, key] of keys.entries()) {
       const fmt = resolveBannerFormat(key)
-      if (!fmt) throw new Error(`Unknown canvas size: ${key}. Add a supported size before exporting.`)
-      const layers = getScaledLayers(key)
-      const html = buildBannerHTML(key, layers, {
-        playback: state.sets[key]?.playback || state.sets[state.activeKey]?.playback,
-        includeAnimations: true,
-        bgColor: state.sets[key]?.bgColor || state.bgColor || '#0a0a10',
-        customFonts: getExportCustomFonts(layers)
+      if (!fmt) throw new Error(`Unknown canvas size: ${key}`)
+      const blob = await $fetch<Blob>('/api/agency/banner-studio/export-gif?download=1', {
+        method: 'POST', body: { projectId, formats: [{ key }], fps }, responseType: 'blob', retry: 0
       })
-      return { key, html, width: fmt.w, height: fmt.h }
-    }).filter(Boolean)
-
-    exportProgress.value = 10
-
-    const results = await apiFetch<ImageExportResult[]>('/api/agency/banner-studio/export-gif', {
-      method: 'POST',
-      body: {
-        projectId: state.project.id,
-        formats,
-        fps: gifFps.value
-      }
-    })
-
-    exportProgress.value = 80
-
-    if (results.length === 1) {
-      window.open(results[0].url, '_blank')
-    } else if (results.length > 1) {
-      const zip = new JSZip()
-      const projectName = state.project?.name || 'banners'
-
-      for (const result of results) {
-        const fmt = FORMATS[result.formatKey]
-        const filename = `${projectName}_${fmt?.w || 0}x${fmt?.h || 0}.gif`
-        const response = await fetch(result.url)
-        const blob = await response.blob()
-        zip.file(filename, blob)
-      }
-
-      exportProgress.value = 95
-
-      const blob = await zip.generateAsync({ type: 'blob' })
-      downloadBlob(blob, `${projectName}_gifs.zip`)
+      if (blob.type !== 'image/gif' || await blob.slice(0, 6).text() !== 'GIF89a') throw new Error('The renderer returned an invalid GIF.')
+      const filename = `${name}_${fmt.w}x${fmt.h}`
+      if (keys.length === 1) downloadBlob(blob, filename + '.gif')
+      else archive.file((archive.file(filename + '.gif') ? filename + '_' + key : filename) + '.gif', await blob.arrayBuffer())
+      exportProgress.value = Math.round(95 * (index + 1) / keys.length)
     }
-
-    exportProgress.value = 100
-    toast.add({
-      title: 'Export complete',
-      description: `${results.length} GIF${results.length > 1 ? 's' : ''} exported at ${gifFps.value}fps`,
-      color: 'success'
-    })
+    if (keys.length > 1) downloadBlob(await archive.generateAsync({ type: 'blob' }), name + '_gifs.zip')
+    toast.add({ title: 'Download ready', description: `${keys.length} GIF${keys.length === 1 ? '' : 's'}`, color: 'success' })
     emit('update:open', false)
   } catch (err: unknown) {
     const message = apiErrorDescription(err, 'GIF export failed')
