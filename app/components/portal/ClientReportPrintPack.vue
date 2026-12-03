@@ -369,6 +369,8 @@ export interface ClientReportPrintPackData {
 
 const props = defineProps<{
   pack: ClientReportPrintPackData
+  /** Graphical chapter. The standard report leaves this off. */
+  visual?: boolean
 }>()
 
 const intFmt = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 0 })
@@ -989,7 +991,7 @@ const audienceModel = computed(() => {
     />
 
     <ClientReportAudiencePack
-      v-if="audienceModel"
+      v-if="visual && audienceModel"
       :model="audienceModel"
       class="print-chapter print-page-break"
     />

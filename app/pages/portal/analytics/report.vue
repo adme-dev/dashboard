@@ -324,6 +324,11 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
   startDate: startDate.value,
   endDate: endDate.value
 }))
+const visualPrintUrl = computed(() => buildClientReportPrintUrl({
+  startDate: startDate.value,
+  endDate: endDate.value,
+  view: 'visual'
+}))
 </script>
 
 <template>
@@ -404,6 +409,15 @@ const fullPrintUrl = computed(() => buildClientReportPrintUrl({
           :to="fullPrintUrl"
           label="Print / Save PDF"
           icon="i-lucide-printer"
+          variant="outline"
+          color="neutral"
+          size="sm"
+          :disabled="status !== 'success' || !data"
+        />
+        <UButton
+          :to="visualPrintUrl"
+          label="Visual report"
+          icon="i-lucide-chart-column"
           variant="outline"
           color="neutral"
           size="sm"

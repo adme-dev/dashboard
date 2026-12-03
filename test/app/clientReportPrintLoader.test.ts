@@ -35,7 +35,7 @@ function harness() {
   return { fetcher, calls, pending, settle }
 }
 
-const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity', 'google-call-metrics', 'client-report-audience']
+const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity', 'google-call-metrics']
 
 describe('client report print loader', () => {
   it('starts channel reports with the core report and detail as soon as core needs it', async () => {
@@ -137,7 +137,7 @@ describe('client report print loader', () => {
       }
       return {}
     })
-    const sources = await loadClientReportPrintSources(fetcher, dates, dates)
+    const sources = await loadClientReportPrintSources(fetcher, dates, dates, () => true, { visual: true })
     const urls = (suffix: string, detail?: string) => calls
       .filter(call => call.url.endsWith(suffix) && (detail == null || call.query.detail === detail))
       .map(call => call.query.startDate)
@@ -150,5 +150,30 @@ describe('client report print loader', () => {
     expect(sources?.previousFirstParty.status).toBe('fulfilled')
     expect(sources?.metaAccount.status).toBe('fulfilled')
     expect(sources?.previousMetaActions.status).toBe('fulfilled')
+  })
+
+  it('leaves the standard report on today\'s sources, including Meta actions and not the audience endpoint', async () => {
+    const calls: Array<{ url: string, query: Record<string, unknown> }> = []
+    const fetcher = vi.fn(async (url: string, query: Record<string, unknown>) => {
+      calls.push({ url, query })
+      if (url.endsWith('client-report')) {
+        return {
+          channelSummaries: [{ key: 'meta', observedDays: 30 }],
+          cover: { ga4MappedProperties: 0, period: { prevStart: '2026-01-01', prevEnd: '2026-01-31' } }
+        }
+      }
+      return {}
+    })
+    const sources = await loadClientReportPrintSources(fetcher, dates, dates)
+    const matched = (suffix: string, detail?: string) => calls
+      .filter(call => call.url.endsWith(suffix) && (detail == null || call.query.detail === detail))
+      .map(call => call.query.startDate)
+    expect(matched('client-report-audience')).toEqual([])
+    expect(matched('first-party-activity')).toEqual(['2026-02-01'])
+    expect(matched('meta-campaign-detail', 'actions')).toEqual(['2026-02-01'])
+    expect(matched('meta-campaign-detail', 'account')).toEqual([])
+    expect(sources?.metaActions.status).toBe('fulfilled')
+    expect(sources?.audience).toEqual({ status: 'fulfilled', value: null })
+    expect(sources?.metaAccount).toEqual({ status: 'fulfilled', value: null })
   })
 })
