@@ -64,8 +64,10 @@ describe('client report print loader', () => {
     const sources = await done
     expect(sources?.googleSearchKeywords).toEqual({ status: 'fulfilled', value: { k: 'google-campaign-detail:SEARCH:keywords' } })
     expect(sources?.ga4Events).toEqual({ status: 'fulfilled', value: { k: 'ga4-events:all' } })
-    // No duplicate detail requests.
+    // No duplicate detail requests, and no previous-period or Meta detail without a signal.
     expect(h.calls.filter(c => c.startsWith('google-campaign-detail')).length).toBe(2)
+    expect(h.calls.some(c => c.startsWith('meta-campaign-detail'))).toBe(false)
+    expect(h.calls.filter(c => c === 'first-party-activity').length).toBe(1)
   })
 
   it('keeps the channel-report gates: early detail is discarded when channels show no rows', async () => {
@@ -121,5 +123,57 @@ describe('client report print loader', () => {
     await expect(loadClientReportPrintSources(failing, dates, dates)).rejects.toThrow('core down')
     const ok = vi.fn(async () => ({}))
     await expect(loadClientReportPrintSources(ok, dates, dates, () => false)).resolves.toBeNull()
+  })
+
+  it('loads audience with the channels, and previous Meta detail only when the core names a previous period and Meta delivery', async () => {
+    const calls: Array<{ url: string, query: Record<string, unknown> }> = []
+    const fetcher = vi.fn(async (url: string, query: Record<string, unknown>) => {
+      calls.push({ url, query })
+      if (url.endsWith('client-report')) {
+        return {
+          channelSummaries: [{ key: 'meta', observedDays: 30 }],
+          cover: { ga4MappedProperties: 0, period: { prevStart: '2026-01-01', prevEnd: '2026-01-31' } }
+        }
+      }
+      return {}
+    })
+    const sources = await loadClientReportPrintSources(fetcher, dates, dates, () => true, { visual: true })
+    const urls = (suffix: string, detail?: string) => calls
+      .filter(call => call.url.endsWith(suffix) && (detail == null || call.query.detail === detail))
+      .map(call => call.query.startDate)
+      .sort()
+    expect(urls('client-report-audience')).toEqual(['2026-02-01'])
+    expect(urls('first-party-activity')).toEqual(['2026-01-01', '2026-02-01'])
+    expect(urls('meta-campaign-detail', 'account')).toEqual(['2026-01-01', '2026-02-01'])
+    expect(urls('meta-campaign-detail', 'actions')).toEqual(['2026-01-01', '2026-02-01'])
+    expect(sources?.audience.status).toBe('fulfilled')
+    expect(sources?.previousFirstParty.status).toBe('fulfilled')
+    expect(sources?.metaAccount.status).toBe('fulfilled')
+    expect(sources?.previousMetaActions.status).toBe('fulfilled')
+  })
+
+  it('leaves the standard report on today\'s sources, including Meta actions and not the audience endpoint', async () => {
+    const calls: Array<{ url: string, query: Record<string, unknown> }> = []
+    const fetcher = vi.fn(async (url: string, query: Record<string, unknown>) => {
+      calls.push({ url, query })
+      if (url.endsWith('client-report')) {
+        return {
+          channelSummaries: [{ key: 'meta', observedDays: 30 }],
+          cover: { ga4MappedProperties: 0, period: { prevStart: '2026-01-01', prevEnd: '2026-01-31' } }
+        }
+      }
+      return {}
+    })
+    const sources = await loadClientReportPrintSources(fetcher, dates, dates)
+    const matched = (suffix: string, detail?: string) => calls
+      .filter(call => call.url.endsWith(suffix) && (detail == null || call.query.detail === detail))
+      .map(call => call.query.startDate)
+    expect(matched('client-report-audience')).toEqual([])
+    expect(matched('first-party-activity')).toEqual(['2026-02-01'])
+    expect(matched('meta-campaign-detail', 'actions')).toEqual(['2026-02-01'])
+    expect(matched('meta-campaign-detail', 'account')).toEqual([])
+    expect(sources?.metaActions.status).toBe('fulfilled')
+    expect(sources?.audience).toEqual({ status: 'fulfilled', value: null })
+    expect(sources?.metaAccount).toEqual({ status: 'fulfilled', value: null })
   })
 })

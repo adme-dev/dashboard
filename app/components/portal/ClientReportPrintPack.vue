@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import ClientReportFirstPage from './ClientReportFirstPage.vue'
+import ClientReportAudiencePack from './ClientReportAudiencePack.vue'
 import { buildClientReportFirstPage } from '~/utils/clientReportFirstPage'
+import {
+  buildClientReportAudiencePack,
+  type AudienceDemandPayload,
+  type CampaignCtrCandidate,
+  type MetaDetailTable,
+  type ResolvedChannelMoney
+} from '~/utils/clientReportAudiencePack'
 import ClientReportFirstPartyActivity from './ClientReportFirstPartyActivity.vue'
 import type { MetaEngagement, MetaEngagementFigures } from '~/utils/clientReportMetaEngagement'
 import { buildFirstPartyViewModel, hasClientFacingFirstPartyData, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
@@ -338,6 +346,12 @@ export interface ClientReportPrintPackData {
   metaLeadSplit?: { onsite: number, website: number } | null
   /** Live Meta reach / link clicks / landing-page views; figures are null when not fully reported. */
   metaEngagement?: MetaEngagement | null
+  /** Live Meta account totals (reach, link clicks, landing-page views). Omitted when the read did not resolve. */
+  metaAccount?: MetaDetailTable | null
+  /** Full Meta actions table. Showroom pixel rows are classified from this; generic leads stay in the Meta chapter. */
+  metaActionsTable?: MetaDetailTable | null
+  previousMetaAccount?: MetaDetailTable | null
+  previousMetaActions?: MetaDetailTable | null
   meta: MetaReportPayload | null
   ga4All: Ga4SummaryPayload | null
   ga4PaidSearch: Ga4SummaryPayload | null
@@ -347,11 +361,16 @@ export interface ClientReportPrintPackData {
   tiktok: TikTokReportPayload | null
   /** Optional so older callers and fixtures keep rendering without the section. */
   firstPartyActivity?: FirstPartyActivityReport | null
+  previousFirstPartyActivity?: FirstPartyActivityReport | null
+  /** Model demand, session attribution, devices and the six-month trend. */
+  audience?: AudienceDemandPayload | null
   sectionErrors: Record<string, string>
 }
 
 const props = defineProps<{
   pack: ClientReportPrintPackData
+  /** Graphical chapter. The standard report leaves this off. */
+  visual?: boolean
 }>()
 
 const intFmt = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 0 })
@@ -812,6 +831,152 @@ const firstPage = computed(() => buildClientReportFirstPage({
   ownImpressionShare: props.pack.core.auctionInsights.ownImpressionShare,
   searchKeywords: props.pack.googleSearchKeywords
 }))
+
+function finiteNumber(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+interface MoneyPart {
+  present: boolean
+  spend: number | null
+  currency: string | null
+  previousSpend: number | null
+  previousCurrency: string | null
+  clicks: number | null
+  previousClicks: number | null
+}
+
+function moneyPart(
+  present: boolean,
+  spend: number | null | undefined,
+  currency: string | null,
+  previousSpend: number | null | undefined,
+  previousCurrency: string | null,
+  clicks: number | null | undefined,
+  previousClicks: number | null | undefined
+): MoneyPart {
+  const moneyOk = present && Boolean(currency) && finiteNumber(spend)
+  const previousOk = moneyOk && previousCurrency === currency && finiteNumber(previousSpend)
+  return {
+    present,
+    spend: moneyOk ? spend : null,
+    currency: moneyOk ? currency : null,
+    previousSpend: previousOk ? previousSpend : null,
+    previousCurrency: previousOk ? previousCurrency : null,
+    clicks: present && finiteNumber(clicks) ? clicks : null,
+    previousClicks: present && finiteNumber(previousClicks) ? previousClicks : null
+  }
+}
+
+function combineMoney(parts: MoneyPart[]): ResolvedChannelMoney {
+  const active = parts.filter(part => part.present)
+  if (active.length === 0) {
+    return { present: false, spend: null, previousSpend: null, clicks: null, previousClicks: null, currency: null }
+  }
+  const currencies = [...new Set(active.map(part => part.currency).filter((code): code is string => Boolean(code)))]
+  const spendOk = currencies.length === 1 && active.every(part => part.currency === currencies[0] && finiteNumber(part.spend))
+  const clicksOk = active.every(part => finiteNumber(part.clicks))
+  const previousOk = spendOk && active.every(part => part.previousCurrency === currencies[0] && finiteNumber(part.previousSpend))
+  const previousClicksOk = active.every(part => finiteNumber(part.previousClicks))
+  const sum = (pick: (part: MoneyPart) => number | null) => Math.round(active.reduce((total, part) => total + (pick(part) ?? 0), 0) * 100) / 100
+  return {
+    present: true,
+    spend: spendOk ? sum(part => part.spend) : null,
+    previousSpend: previousOk ? sum(part => part.previousSpend) : null,
+    clicks: clicksOk ? sum(part => part.clicks) : null,
+    previousClicks: previousClicksOk ? sum(part => part.previousClicks) : null,
+    currency: spendOk ? currencies[0]! : null
+  }
+}
+
+function resolvedSessions(report: FirstPartyActivityReport | null | undefined): number | null {
+  if (report?.coverage.status !== 'available' || !report.shopper || !finiteNumber(report.shopper.sessions)) return null
+  return report.shopper.sessions
+}
+
+const audienceModel = computed(() => {
+  const google = combineMoney([
+    moneyPart(
+      pmaxHasData.value,
+      pmaxSelected.value?.spend,
+      pmaxSelectedCurrency.value,
+      pmaxPrevious.value?.spend,
+      pmaxPreviousCurrency.value,
+      pmaxSelected.value?.clicks,
+      pmaxPrevious.value?.clicks
+    ),
+    moneyPart(
+      searchHasData.value,
+      searchSelected.value?.spend,
+      searchSelectedCurrency.value,
+      searchPrevious.value?.spend,
+      searchPreviousCurrency.value,
+      searchSelected.value?.clicks,
+      searchPrevious.value?.clicks
+    )
+  ])
+  const metaMoney = combineMoney([
+    moneyPart(
+      metaHasData.value,
+      metaSelected.value?.spend,
+      metaSelectedCurrency.value,
+      metaPrevious.value?.spend,
+      metaPreviousCurrency.value,
+      metaSelected.value?.allClicks,
+      metaPrevious.value?.allClicks
+    )
+  ])
+  const tiktokMoney = combineMoney([
+    moneyPart(
+      tiktokHasData.value,
+      tiktokSelected.value?.spend,
+      tiktokCurrency.value,
+      null,
+      null,
+      tiktokSelected.value?.clicks,
+      null
+    )
+  ])
+  const coverageReady = props.pack.firstPartyActivity?.coverage.status === 'available'
+  const shopper = coverageReady ? props.pack.firstPartyActivity?.shopper : null
+  const googleCampaigns: CampaignCtrCandidate[] = [
+    ...(props.pack.googlePmax?.rows ?? []),
+    ...(props.pack.googleSearch?.rows ?? [])
+  ]
+    .filter(row => row.level === 'Campaign' && row.period === 'Selected' && row.campaign)
+    .map(row => ({
+      name: row.campaign!,
+      platform: 'Google Ads' as const,
+      impressions: row.impressions,
+      clicks: row.clicks,
+      ctr: row.ctr
+    }))
+  const metaCampaigns: CampaignCtrCandidate[] = (props.pack.meta?.rows ?? [])
+    .filter(row => row.level === 'Campaign' && row.period === 'Selected' && row.campaign)
+    .map(row => ({
+      name: row.campaign!,
+      platform: 'Meta' as const,
+      impressions: row.impressions,
+      clicks: row.allClicks,
+      ctr: row.allCtr
+    }))
+  return buildClientReportAudiencePack({
+    google,
+    meta: metaMoney,
+    tiktok: tiktokMoney,
+    metaLive: props.pack.metaAccount ?? null,
+    metaLivePrevious: props.pack.previousMetaAccount ?? null,
+    metaActions: props.pack.metaActionsTable ?? null,
+    metaActionsPrevious: props.pack.previousMetaActions ?? null,
+    sessions: shopper && finiteNumber(shopper.sessions)
+      ? { sessions: shopper.sessions, visitors: shopper.visitors, vehicleViews: shopper.vehicleViews }
+      : null,
+    previousSessions: resolvedSessions(props.pack.previousFirstPartyActivity),
+    demandReady: coverageReady,
+    demand: coverageReady ? (props.pack.audience ?? null) : null,
+    campaigns: [...googleCampaigns, ...metaCampaigns]
+  })
+})
 </script>
 
 <template>
@@ -823,6 +988,12 @@ const firstPage = computed(() => buildClientReportFirstPage({
       :websites="pack.core.cover.websites.map(w => w.url)"
       variant="print"
       class="print-chapter"
+    />
+
+    <ClientReportAudiencePack
+      v-if="visual && audienceModel"
+      :model="audienceModel"
+      class="print-chapter print-page-break"
     />
 
     <!-- 1. COVER, REPORTING PERIOD & DEALER OUTCOMES -->

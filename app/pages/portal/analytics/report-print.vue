@@ -14,9 +14,11 @@ import type {
   TikTokReportPayload
 } from '~/components/portal/ClientReportPrintPack.vue'
 import type { FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
+import type { AudienceDemandPayload, MetaDetailTable } from '~/utils/clientReportAudiencePack'
 import { loadClientReportPrintSources } from '~/utils/clientReportPrintLoader'
 import {
   buildClientReportBackUrl,
+  buildClientReportPrintUrl,
   buildCompleteCsvLinks,
   normalizeClientReportPrintQuery
 } from '~/utils/clientReportPrint'
@@ -31,6 +33,18 @@ const filters = computed(() =>
   normalizeClientReportPrintQuery(route.query as Record<string, string | string[] | null | undefined>)
 )
 
+const visual = computed(() => filters.value.view === 'visual')
+const standardPrintUrl = computed(() => buildClientReportPrintUrl({
+  startDate: filters.value.startDate,
+  endDate: filters.value.endDate,
+  ga4PropertyId: filters.value.ga4PropertyId
+}))
+const visualPrintUrl = computed(() => buildClientReportPrintUrl({
+  startDate: filters.value.startDate,
+  endDate: filters.value.endDate,
+  ga4PropertyId: filters.value.ga4PropertyId,
+  view: 'visual'
+}))
 const backUrl = computed(() => buildClientReportBackUrl(filters.value))
 const csvLinks = computed(() =>
   buildCompleteCsvLinks(filters.value.startDate, filters.value.endDate, filters.value.ga4PropertyId)
@@ -100,7 +114,8 @@ async function loadPrintPack() {
       (url, query) => apiFetch(url, { query }),
       dates,
       ga4Query,
-      () => reqId === loadSeq
+      () => reqId === loadSeq,
+      { visual: visual.value }
     )
     if (!sources || reqId !== loadSeq) return
     const core = sources.core
@@ -121,6 +136,7 @@ async function loadPrintPack() {
     const gbp = unwrap<GbpReportPayload>(sources.gbp, 'gbp', 'Google Business Profile report unavailable')
     const tiktok = unwrap<TikTokReportPayload>(sources.tiktok, 'tiktok', 'TikTok report unavailable')
     const firstPartyActivity = unwrap<FirstPartyActivityReport>(sources.firstPartyActivity, 'firstPartyActivity', 'Website activity and attribution unavailable')
+    const metaActionsPayload = unwrap<MetaDetailTable & { leadSplit?: { onsite: number, website: number } | null }>(sources.metaActions, 'metaActions', 'Meta actions unavailable')
     // Live Search detail is ad groups & keywords — deliberately NOT searchTerms (CSV-only).
     const googleSearchAdGroups = unwrap<GoogleDetailResponse>(sources.googleSearchAdGroups, 'googleSearchAdGroups', 'Live Search ad groups unavailable')
     const googleSearchKeywords = unwrap<GoogleDetailResponse>(sources.googleSearchKeywords, 'googleSearchKeywords', 'Live Search keywords unavailable')
@@ -140,8 +156,12 @@ async function loadPrintPack() {
       googleSearch,
       googleSearchAdGroups,
       googleSearchKeywords,
-      metaLeadSplit: unwrap<{ leadSplit: { onsite: number, website: number } | null }>(sources.metaActions, 'metaActions', 'Meta actions unavailable')?.leadSplit,
+      metaLeadSplit: metaActionsPayload?.leadSplit ?? null,
       metaEngagement: sources.metaEngagement,
+      metaAccount: unwrap<MetaDetailTable>(sources.metaAccount, 'metaAccount', 'Meta account detail unavailable'),
+      metaActionsTable: metaActionsPayload,
+      previousMetaAccount: unwrap<MetaDetailTable>(sources.previousMetaAccount, 'previousMetaAccount', 'Previous Meta account detail unavailable'),
+      previousMetaActions: unwrap<MetaDetailTable>(sources.previousMetaActions, 'previousMetaActions', 'Previous Meta actions unavailable'),
       meta,
       ga4All,
       ga4PaidSearch,
@@ -150,6 +170,8 @@ async function loadPrintPack() {
       gbp,
       tiktok,
       firstPartyActivity,
+      previousFirstPartyActivity: unwrap<FirstPartyActivityReport>(sources.previousFirstParty, 'previousFirstParty', 'Previous website activity unavailable'),
+      audience: unwrap<AudienceDemandPayload>(sources.audience, 'audience', 'Audience report unavailable'),
       sectionErrors
     }
     status.value = 'success'
@@ -231,7 +253,7 @@ onMounted(() => {
     <div class="client-report-print-toolbar print:hidden">
       <div>
         <p class="text-sm font-semibold text-default">
-          Complete Monthly Client Report · PDF preview
+          {{ visual ? 'Visual monthly client report' : 'Complete Monthly Client Report' }} · PDF preview
         </p>
         <p class="text-xs text-muted">
           A4 landscape · {{ filters.startDate }} to {{ filters.endDate }} · includes connected channel breakdowns; full unbounded tables via CSV
@@ -239,6 +261,22 @@ onMounted(() => {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1" role="tablist" aria-label="Report layout">
+          <UButton
+            :to="standardPrintUrl"
+            label="Standard report"
+            size="sm"
+            :variant="visual ? 'outline' : 'solid'"
+            :color="visual ? 'neutral' : 'primary'"
+          />
+          <UButton
+            :to="visualPrintUrl"
+            label="Visual report"
+            size="sm"
+            :variant="visual ? 'solid' : 'outline'"
+            :color="visual ? 'primary' : 'neutral'"
+          />
+        </div>
         <USelectMenu
           v-if="ga4PropertyOptions.length"
           v-model="selectedGa4Property"
@@ -309,6 +347,7 @@ onMounted(() => {
     <PortalClientReportPrintPack
       v-else-if="pack"
       :pack="pack"
+      :visual="visual"
     />
   </div>
 </template>

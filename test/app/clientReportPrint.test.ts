@@ -9,6 +9,7 @@ import {
   buildClientReportBackUrl,
   buildClientReportPrintUrl,
   buildCompleteCsvLinks,
+  isClientReportVisualView,
   clipReceiptRanges,
   computeGoogleDayCoverage,
   computeMissingDateRanges,
@@ -18,9 +19,9 @@ import {
 
 Object.assign(globalThis, { computed })
 
-async function renderPackHtml(pack: ClientReportPrintPackData): Promise<string> {
+async function renderPackHtml(pack: ClientReportPrintPackData, visual = false): Promise<string> {
   const app = createSSRApp({
-    render: () => h(ClientReportPrintPack, { pack })
+    render: () => h(ClientReportPrintPack, { pack, visual })
   })
   return renderToString(app)
 }
@@ -270,6 +271,15 @@ describe('clientReportPrint pure utilities', () => {
   it('builds complete date-preserving CSV URLs including Search Terms CSV and print navigation URLs', () => {
     expect(buildClientReportPrintUrl({ startDate: '2026-02-01', endDate: '2026-02-28', ga4PropertyId: '307946695' }))
       .toBe('/portal/analytics/report-print?startDate=2026-02-01&endDate=2026-02-28&ga4PropertyId=307946695')
+    expect(buildClientReportPrintUrl({ startDate: '2026-02-01', endDate: '2026-02-28', view: 'visual' }))
+      .toBe('/portal/analytics/report-print?startDate=2026-02-01&endDate=2026-02-28&view=visual')
+    expect(isClientReportVisualView({ view: 'visual' })).toBe(true)
+    expect(isClientReportVisualView({ view: 'standard' })).toBe(false)
+    expect(normalizeClientReportPrintQuery({
+      startDate: '2026-02-01',
+      endDate: '2026-02-28',
+      view: 'visual'
+    }).view).toBe('visual')
     expect(buildClientReportBackUrl({ startDate: '2026-02-01', endDate: '2026-02-28' }))
       .toBe('/portal/analytics/report?startDate=2026-02-01&endDate=2026-02-28')
 
@@ -347,6 +357,12 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
   it('renders dealer-facing monthly report with detailed channels, bounded tables, no internal names/Looker jargon, and clean excluded sections', async () => {
     const html = await renderPackHtml(buildSamplePack())
     const text = html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+
+    // The standard pack is the report as printed today. Charts stay on the visual view.
+    expect(text).not.toContain('Paid investment mix')
+    const visualText = (await renderPackHtml(buildSamplePack(), true)).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+    expect(visualText).toContain('Knox GWM Haval')
+    expect(visualText).toContain('Paid investment mix')
 
     // Cover & outcomes
     expect(text).toContain('Knox GWM Haval')
@@ -629,7 +645,7 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
       }
     })
 
-    const html = await renderPackHtml(currencyPack)
+    const html = await renderPackHtml(currencyPack, true)
     const text = html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
 
     // PMax has withheld/null currency -> money returns '—' (NEVER 380.84, $380.84, 299.11, or $299.11),
@@ -662,6 +678,9 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(text).toContain('Unverified Currency Campaign')
     expect(text).not.toContain('456.78')
     expect(text).toContain('900')
+    // A withheld Google channel blocks the combined paid-spend tile. Search and Meta keep their own chapters.
+    expect(text).not.toContain('Paid investment mix')
+    expect(text).not.toContain('6,488.95')
     expect(text).toContain('Spend is withheld (“—”) for campaigns whose linked Google Ads account currency metadata is missing or unverified.')
   })
 
@@ -810,9 +829,17 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
   it('wires report.vue to report-print.vue, explicitly hides print toolbar in @media print, and keeps searchTerms CSV-only', () => {
     expect(reportPage).toContain('buildClientReportPrintUrl')
     expect(reportPage).toContain(':to="fullPrintUrl"')
+    expect(reportPage).toContain(':to="visualPrintUrl"')
+    expect(reportPage).toContain('Visual report')
+    expect(reportPrintPage).toContain('Standard report')
+    expect(reportPrintPage).toContain('label="Visual report"')
+    expect(reportPrintPage).toContain('visual: visual.value')
     expect(reportPrintPage).toContain('definePageMeta({ layout: false, middleware: \'portal-auth\' })')
     expect(reportPrintPage).toContain('.client-report-print-toolbar,\n  .client-report-print-state {\n    display: none !important;\n  }')
     expect(reportPrintLoader).toContain('/api/portal/analytics/client-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/client-report-audience')
+    expect(reportPrintPage).toContain('metaAccount')
+    expect(reportPrintPage).toContain('audience')
     expect(reportPrintLoader).toContain('/api/portal/analytics/dealer-report-context')
     expect(reportPrintLoader).toContain('/api/portal/analytics/google-campaign-report')
     expect(reportPrintLoader).toContain('/api/portal/analytics/meta-campaign-report')

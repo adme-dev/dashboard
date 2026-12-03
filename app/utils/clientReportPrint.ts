@@ -78,6 +78,8 @@ export interface ClientReportPrintQuery {
   startDate: string
   endDate: string
   ga4PropertyId?: string
+  /** Graphical report. Absent on the standard print route. */
+  view?: 'visual'
 }
 
 export function normalizeClientReportPrintQuery(
@@ -94,8 +96,13 @@ export function normalizeClientReportPrintQuery(
 
   const rawPropertyId = firstQueryValue(query.ga4PropertyId)?.trim()
   const ga4PropertyId = rawPropertyId && /^\d+$/.test(rawPropertyId) ? rawPropertyId : undefined
+  const view = firstQueryValue(query.view) === 'visual' ? 'visual' as const : undefined
 
-  return { startDate, endDate, ga4PropertyId }
+  return { startDate, endDate, ga4PropertyId, ...(view ? { view } : {}) }
+}
+
+export function isClientReportVisualView(query: Record<string, QueryValue>): boolean {
+  return firstQueryValue(query.view) === 'visual'
 }
 
 export function buildClientReportPrintUrl(opts: ClientReportPrintQuery): string {
@@ -104,6 +111,7 @@ export function buildClientReportPrintUrl(opts: ClientReportPrintQuery): string 
     endDate: opts.endDate
   })
   if (opts.ga4PropertyId) params.set('ga4PropertyId', opts.ga4PropertyId)
+  if (opts.view === 'visual') params.set('view', 'visual')
   return `/portal/analytics/report-print?${params.toString()}`
 }
 
