@@ -247,7 +247,7 @@ export function useBannerStudio() {
   }
 
   function addLibraryShape(shape: import('~~/shared/bannerShapePreset').SavedBannerShape) {
-    return placeLayer(state.activeKey, state.layoutView === 'all', format => {
+    placeLayer(state.activeKey, state.layoutView === 'all', format => {
       const scale = Math.min(1, format.w / shape.style.w, format.h / shape.style.h)
       const w = Math.max(1, Math.round(shape.style.w * scale))
       const h = Math.max(1, Math.round(shape.style.h * scale))

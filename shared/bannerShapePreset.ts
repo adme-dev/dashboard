@@ -11,7 +11,7 @@ export const shapePresetSchema = z.object({
   w: z.number().positive().max(100000), h: z.number().positive().max(100000),
   rectShape: z.custom<BannerShape>(value => shapeOptions.some(option => option.value === value)).optional(),
   fillColor: z.string().max(1000).refine(value => isBannerInlineTextColor(value) || !!readBannerGradient(value)).optional(),
-  borderRadius: radius.optional(), cornerRadii: z.tuple([radius, radius, radius, radius]).optional(),
+  borderRadius: radius.optional(), cornerRadii: z.tuple([radius, radius, radius, radius]).transform(([tl, tr, br, bl]): [number, number, number, number] => [tl, tr, br, bl]).optional(),
   visualFilter: z.string().max(500).refine(isSafeBannerImageFilter).optional(),
   rotation: z.number().finite().optional(), flipX: z.boolean().optional(), flipY: z.boolean().optional(),
   opacity: z.number().min(0).max(1), mixBlendMode: z.enum(bannerBlendModes).optional()

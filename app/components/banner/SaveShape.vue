@@ -39,7 +39,7 @@ async function save() {
 </script>
 
 <template>
-  <UButton label="Save shape to library" icon="i-lucide-library" size="xs" variant="outline" color="neutral" @click="open = true" />
+  <UButton label="Save shape to library" icon="i-lucide-library" size="xs" variant="outline" color="neutral" @click="() => { open = true }" />
   <UModal v-model:open="open" title="Save shape to library" :dismissible="!busy">
     <template #body>
       <form class="space-y-4" @submit.prevent="save">
