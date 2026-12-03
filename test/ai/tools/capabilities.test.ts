@@ -85,8 +85,9 @@ describe('get_capabilities', () => {
 
     expect(result.ok).toBe(true)
     const tools = (result as any).data.tools as Array<{ name: string, mode: string }>
-    // The three DriveAgent bridge operations are available alongside the existing owner tools.
-    expect(tools).toHaveLength(198)
+    expect(tools).toHaveLength(200)
+    expect(tools).toContainEqual({ name: 'list_report_clients', mode: 'read' })
+    expect(tools).toContainEqual({ name: 'get_client_default_report', mode: 'read' })
     expect(tools).toContainEqual({ name: 'owner_preview_rooftop_inventory', mode: 'read' })
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining([
       'owner_diagnose_driveagent_bridge', 'owner_configure_driveagent_bridge', 'owner_verify_driveagent_bridge'
@@ -134,7 +135,7 @@ describe('get_capabilities', () => {
     expect((result as any).data.dataSync.adSpend).toHaveProperty('lastRunAt')
     expect((result as any).data.dataSync.adSpend).toHaveProperty('coverageBaselinePresent')
     expect((result as any).data.servedCatalog).toEqual({
-      release: '2026-11-23.1', previousRelease: '2026-09-03.1', toolCount: 198, projectionAuthority: 'shared_with_tools_list'
+      release: '2026-11-23.1', previousRelease: '2026-09-03.1', toolCount: tools.length, projectionAuthority: 'shared_with_tools_list'
     })
     expect((result as any).data.degraded).toBeUndefined()
   }, 15_000)
