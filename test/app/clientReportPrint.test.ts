@@ -662,6 +662,9 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(text).toContain('Unverified Currency Campaign')
     expect(text).not.toContain('456.78')
     expect(text).toContain('900')
+    // A withheld Google channel blocks the combined paid-spend tile. Search and Meta keep their own chapters.
+    expect(text).not.toContain('Paid investment mix')
+    expect(text).not.toContain('6,488.95')
     expect(text).toContain('Spend is withheld (“—”) for campaigns whose linked Google Ads account currency metadata is missing or unverified.')
   })
 
@@ -813,6 +816,9 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(reportPrintPage).toContain('definePageMeta({ layout: false, middleware: \'portal-auth\' })')
     expect(reportPrintPage).toContain('.client-report-print-toolbar,\n  .client-report-print-state {\n    display: none !important;\n  }')
     expect(reportPrintLoader).toContain('/api/portal/analytics/client-report')
+    expect(reportPrintLoader).toContain('/api/portal/analytics/client-report-audience')
+    expect(reportPrintPage).toContain('metaAccount')
+    expect(reportPrintPage).toContain('audience')
     expect(reportPrintLoader).toContain('/api/portal/analytics/dealer-report-context')
     expect(reportPrintLoader).toContain('/api/portal/analytics/google-campaign-report')
     expect(reportPrintLoader).toContain('/api/portal/analytics/meta-campaign-report')

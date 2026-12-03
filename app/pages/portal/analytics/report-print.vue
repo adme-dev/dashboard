@@ -14,6 +14,7 @@ import type {
   TikTokReportPayload
 } from '~/components/portal/ClientReportPrintPack.vue'
 import type { FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
+import type { AudienceDemandPayload, MetaDetailTable } from '~/utils/clientReportAudiencePack'
 import { loadClientReportPrintSources } from '~/utils/clientReportPrintLoader'
 import {
   buildClientReportBackUrl,
@@ -121,6 +122,7 @@ async function loadPrintPack() {
     const gbp = unwrap<GbpReportPayload>(sources.gbp, 'gbp', 'Google Business Profile report unavailable')
     const tiktok = unwrap<TikTokReportPayload>(sources.tiktok, 'tiktok', 'TikTok report unavailable')
     const firstPartyActivity = unwrap<FirstPartyActivityReport>(sources.firstPartyActivity, 'firstPartyActivity', 'Website activity and attribution unavailable')
+    const metaActionsPayload = unwrap<MetaDetailTable & { leadSplit?: { onsite: number, website: number } | null }>(sources.metaActions, 'metaActions', 'Meta actions unavailable')
     // Live Search detail is ad groups & keywords — deliberately NOT searchTerms (CSV-only).
     const googleSearchAdGroups = unwrap<GoogleDetailResponse>(sources.googleSearchAdGroups, 'googleSearchAdGroups', 'Live Search ad groups unavailable')
     const googleSearchKeywords = unwrap<GoogleDetailResponse>(sources.googleSearchKeywords, 'googleSearchKeywords', 'Live Search keywords unavailable')
@@ -140,8 +142,12 @@ async function loadPrintPack() {
       googleSearch,
       googleSearchAdGroups,
       googleSearchKeywords,
-      metaLeadSplit: unwrap<{ leadSplit: { onsite: number, website: number } | null }>(sources.metaActions, 'metaActions', 'Meta actions unavailable')?.leadSplit,
+      metaLeadSplit: metaActionsPayload?.leadSplit ?? null,
       metaEngagement: sources.metaEngagement,
+      metaAccount: unwrap<MetaDetailTable>(sources.metaAccount, 'metaAccount', 'Meta account detail unavailable'),
+      metaActionsTable: metaActionsPayload,
+      previousMetaAccount: unwrap<MetaDetailTable>(sources.previousMetaAccount, 'previousMetaAccount', 'Previous Meta account detail unavailable'),
+      previousMetaActions: unwrap<MetaDetailTable>(sources.previousMetaActions, 'previousMetaActions', 'Previous Meta actions unavailable'),
       meta,
       ga4All,
       ga4PaidSearch,
@@ -150,6 +156,8 @@ async function loadPrintPack() {
       gbp,
       tiktok,
       firstPartyActivity,
+      previousFirstPartyActivity: unwrap<FirstPartyActivityReport>(sources.previousFirstParty, 'previousFirstParty', 'Previous website activity unavailable'),
+      audience: unwrap<AudienceDemandPayload>(sources.audience, 'audience', 'Audience report unavailable'),
       sectionErrors
     }
     status.value = 'success'

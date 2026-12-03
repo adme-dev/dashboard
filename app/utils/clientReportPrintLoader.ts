@@ -14,7 +14,10 @@ export type PrintFetcher = (url: string, query: Record<string, unknown>) => Prom
 
 export interface PrintCoreSignals {
   channelSummaries?: Array<{ key: string, observedDays?: number }>
-  cover?: { ga4MappedProperties?: number }
+  cover?: {
+    ga4MappedProperties?: number
+    period?: { prevStart?: string | null, prevEnd?: string | null }
+  }
 }
 
 interface SearchRowsPayload {
@@ -29,11 +32,16 @@ export interface ClientReportPrintSources<TCore> {
   googleSearch: PromiseSettledResult<unknown>
   metaActions: PromiseSettledResult<unknown>
   metaEngagement: MetaEngagement | null
+  metaAccount: PromiseSettledResult<unknown>
   meta: PromiseSettledResult<unknown>
   ga4All: PromiseSettledResult<unknown>
   gbp: PromiseSettledResult<unknown>
   tiktok: PromiseSettledResult<unknown>
   firstPartyActivity: PromiseSettledResult<unknown>
+  previousFirstParty: PromiseSettledResult<unknown>
+  previousMetaAccount: PromiseSettledResult<unknown>
+  previousMetaActions: PromiseSettledResult<unknown>
+  audience: PromiseSettledResult<unknown>
   googleSearchAdGroups: PromiseSettledResult<unknown>
   googleSearchKeywords: PromiseSettledResult<unknown>
   ga4PaidSearch: PromiseSettledResult<unknown>
@@ -61,6 +69,17 @@ export function channelHasGa4(result: PromiseSettledResult<unknown>): boolean {
   return result.status === 'fulfilled' && Boolean((result.value as { mapped?: boolean } | null)?.mapped)
 }
 
+function metaObserved(core: PrintCoreSignals | null | undefined): boolean {
+  return Boolean(core?.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0))
+}
+
+function previousDates(core: PrintCoreSignals | null | undefined): { startDate: string, endDate: string } | null {
+  const prevStart = core?.cover?.period?.prevStart
+  const prevEnd = core?.cover?.period?.prevEnd
+  if (!prevStart || !prevEnd) return null
+  return { startDate: prevStart, endDate: prevEnd }
+}
+
 /**
  * Loads every source for the print pack. Returns null when `isCurrent()` turns
  * false (a newer load superseded this one). Throws only when the core report fails.
@@ -82,12 +101,31 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
   ])
   let earlySearch: Promise<PromiseSettledResult<unknown>[]> | null = null
   let earlyGa4: Promise<PromiseSettledResult<unknown>[]> | null = null
+  let earlyMeta: Promise<PromiseSettledResult<unknown>[]> | null = null
+  let earlyPrevious: Promise<PromiseSettledResult<unknown>[]> | null = null
+
+  const metaAccountAndActions = (query: { startDate: string, endDate: string }) => Promise.allSettled([
+    fetcher('/api/portal/analytics/meta-campaign-detail', { ...query, detail: 'account' }),
+    fetcher('/api/portal/analytics/meta-campaign-detail', { ...query, detail: 'actions' })
+  ])
 
   const corePromise = (fetcher('/api/portal/analytics/client-report', dates) as Promise<TCore>)
     .then((core) => {
       if (isCurrent()) {
         if (coreNeedsSearchDetail(core)) earlySearch = searchDetail()
         if (coreNeedsGa4Detail(core)) earlyGa4 = ga4Detail()
+        if (metaObserved(core)) earlyMeta = metaAccountAndActions(dates)
+        const prev = previousDates(core)
+        if (prev) {
+          const jobs = [fetcher('/api/portal/analytics/first-party-activity', prev)]
+          if (metaObserved(core)) {
+            jobs.push(
+              fetcher('/api/portal/analytics/meta-campaign-detail', { ...prev, detail: 'account' }),
+              fetcher('/api/portal/analytics/meta-campaign-detail', { ...prev, detail: 'actions' })
+            )
+          }
+          earlyPrevious = Promise.allSettled(jobs)
+        }
       }
       return core
     })
@@ -102,21 +140,22 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     fetcher('/api/portal/analytics/gbp-report', dates),
     fetcher('/api/portal/analytics/tiktok-campaign-report', dates),
     fetcher('/api/portal/analytics/first-party-activity', dates),
-    fetcher('/api/portal/analytics/google-call-metrics', dates)
+    fetcher('/api/portal/analytics/google-call-metrics', dates),
+    fetcher('/api/portal/analytics/client-report-audience', dates)
   ])
 
   const core = await corePromise
   if (!isCurrent()) return null
-  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls] = await channelPromise
+  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls, audience] = await channelPromise
   if (!isCurrent()) return null
 
   const metaActive = Boolean(core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0))
-  const metaDetail = (q: Record<string, unknown>) => fetcher('/api/portal/analytics/meta-campaign-detail', q)
-  const optionalMetaDetail = (q: Record<string, unknown>) => metaDetail(q).then(v => v as MetaDetailPayload, () => null)
+  const fetchMetaDetail = (q: Record<string, unknown>) => fetcher('/api/portal/analytics/meta-campaign-detail', q)
+  const optionalMetaDetail = (q: Record<string, unknown>) => fetchMetaDetail(q).then(v => v as MetaDetailPayload, () => null)
   const windows = metaReportWindows(meta!.status === 'fulfilled' ? meta!.value : null)
   const [metaActions, metaEngagement] = await Promise.all([
     metaActive
-      ? Promise.allSettled([metaDetail({ ...dates, detail: 'actions' })]).then(r => r[0]!)
+      ? Promise.allSettled([fetchMetaDetail({ ...dates, detail: 'actions' })]).then(r => r[0]!)
       : Promise.resolve(NOT_NEEDED),
     // Reach, link clicks and landing-page views come from the same live loader as the portal Meta Ads view.
     metaActive && windows.selected
@@ -130,7 +169,9 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
   ])
   const needSearch = channelHasSearchRows(googleSearch!)
   const needGa4 = channelHasGa4(ga4All!)
-  const [searchRes, ga4Res] = await Promise.all([
+  const [metaRes, previousRes, searchRes, ga4Res] = await Promise.all([
+    metaObserved(core) ? (earlyMeta ?? metaAccountAndActions(dates)) : Promise.resolve([NOT_NEEDED, NOT_NEEDED]),
+    earlyPrevious ?? Promise.resolve([NOT_NEEDED]),
     needSearch ? (earlySearch ?? searchDetail()) : Promise.resolve([NOT_NEEDED, NOT_NEEDED]),
     needGa4 ? (earlyGa4 ?? ga4Detail()) : Promise.resolve([NOT_NEEDED, NOT_NEEDED, NOT_NEEDED])
   ])
@@ -144,11 +185,16 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     googleSearch: googleSearch!,
     metaActions,
     metaEngagement,
+    metaAccount: metaRes[0] ?? NOT_NEEDED,
     meta: meta!,
     ga4All: ga4All!,
     gbp: gbp!,
     tiktok: tiktok!,
     firstPartyActivity: firstPartyActivity!,
+    previousFirstParty: previousRes[0] ?? NOT_NEEDED,
+    previousMetaAccount: previousRes[1] ?? NOT_NEEDED,
+    previousMetaActions: previousRes[2] ?? NOT_NEEDED,
+    audience: audience!,
     googleSearchAdGroups: searchRes[0]!,
     googleSearchKeywords: searchRes[1]!,
     ga4PaidSearch: ga4Res[0]!,
