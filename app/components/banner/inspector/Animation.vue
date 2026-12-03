@@ -5,10 +5,20 @@ import { parseCubicEase } from '~/utils/banner-ease'
 import type { AnimInType, AnimOutType, KeyframeProperty } from '~/types/banner-studio'
 import { hasKeyframes, presetToKeyframes } from '~/composables/useBannerTimeline'
 
-const { state, selectedLayer, updateLayer, copyAnimation, pasteAnimation, animClipboard } = useBannerStudio()
+const { state, selectedLayer, updateLayer, copyAnimation, pasteAnimation, copyAnimationToSizes, animClipboard } = useBannerStudio()
 const { previewAnimation, stopAnimationPreview, animationPreview } = useBannerTimeline()
 const isPreviewing = computed(() => !!selectedLayer.value && animationPreview.value?.layerId === selectedLayer.value.id)
 
+const toast = useToast()
+function copyToSizes() {
+  try {
+    const count = copyAnimationToSizes()
+    toast.add({ title: count ? `Animation copied to ${count} other ${count === 1 ? 'size' : 'sizes'}` : 'No matching layers in other sizes',
+      description: count ? 'Each layer keeps its own position and time window.' : 'Use Copy and Paste to choose a layer manually.', color: count ? 'success' : 'info' })
+  } catch (error) {
+    toast.add({ title: 'Could not copy animation', description: error instanceof Error ? error.message : 'Please try again.', color: 'error' })
+  }
+}
 function set(key: string, val: any) {
   if (!selectedLayer.value) return
   updateLayer(selectedLayer.value.id, { [key]: val, ...(key === 'animIn' ? { wordPop: undefined, reveal: undefined, animationClips: undefined, ease: ANIM_IN.find(preset => preset.id === val)?.ease || 'power2.out' } : {}) })
@@ -198,6 +208,8 @@ function deleteSelectedKeyframe() {
       <UButton size="xs" variant="soft" :icon="isPreviewing ? 'i-lucide-square' : 'i-lucide-play'" @click="previewLayer">{{ isPreviewing ? 'Stop preview' : 'Preview' }}</UButton>
     </div>
 
+    <UButton v-if="state.setKeys.length > 1 && selectedLayer.type !== 'audio'" label="Copy animation to other sizes" size="xs"
+      variant="outline" color="neutral" icon="i-lucide-copy" @click="copyToSizes" />
     <div v-if="selectedLayer.reveal" class="rounded-md border border-default p-3">
       <div class="mb-3 flex items-center justify-between gap-2">
         <p class="text-xs font-semibold">

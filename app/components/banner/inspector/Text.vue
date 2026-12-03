@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readTextShadow, writeTextShadow } from '~/utils/banner-text-shadow'
 import { FORMATS, TEXT_SHADOW_PRESETS, TEXT_STROKE_PRESETS } from '~/utils/banner-constants'
 import { brandFontSelection } from '~/utils/banner-brand-kit'
 import { bannerFontWeightOptions } from '~/utils/banner-font-weights'
@@ -193,6 +194,15 @@ const alignOptions = [
 // Text effect state — track when user explicitly picks "Custom"
 const forceCustomShadow = ref(false)
 const forceCustomStroke = ref(false)
+const shadow = computed(() => readTextShadow(selectedLayer.value?.textShadow || ''))
+function editShadow(change: Partial<NonNullable<typeof shadow.value>>) {
+  if (!shadow.value) return
+  set('textShadow', writeTextShadow({ ...shadow.value, ...change }))
+}
+const shadowFields = [
+  { key: 'x', label: 'Horizontal offset (px)' }, { key: 'y', label: 'Vertical offset (px)' },
+  { key: 'blur', label: 'Blur (px)' }, { key: 'opacity', label: 'Shadow opacity (%)' }
+] as const
 
 const shadowPresetValue = computed(() => {
   if (forceCustomShadow.value) return '__custom__'
@@ -211,6 +221,7 @@ const strokePresetValue = computed(() => {
 function setShadowPreset(v: string) {
   if (v === '__custom__') {
     forceCustomShadow.value = true
+    if (!selectedLayer.value?.textShadow || selectedLayer.value.textShadow === 'none') set('textShadow', TEXT_SHADOW_PRESETS[1]!.value)
   } else {
     forceCustomShadow.value = false
     set('textShadow', v === 'none' ? undefined : v)
@@ -557,6 +568,23 @@ function toggleGradient() {
         value-key="value"
         @update:model-value="setShadowPreset"
       />
+      <div v-if="shadow" class="mt-2 space-y-2">
+        <UFormField label="Shadow colour">
+          <UPopover>
+            <UButton aria-label="Choose shadow colour" variant="outline" color="neutral" size="xs">
+              <span class="size-4 rounded-sm ring ring-inset ring-default" :style="{ backgroundColor: shadow.color }" />{{ shadow.color }}
+            </UButton>
+            <template #content>
+              <UColorPicker :model-value="shadow.color" class="p-3" @update:model-value="color => editShadow({ color })" />
+            </template>
+          </UPopover>
+        </UFormField>
+        <UFormField v-for="field in shadowFields" :key="field.key" :label="field.label">
+          <UInput type="number" size="xs" class="w-full" :model-value="shadow[field.key]"
+            :min="field.key === 'blur' || field.key === 'opacity' ? 0 : undefined" :max="field.key === 'opacity' ? 100 : undefined"
+            @change="event => { const input = event.target as HTMLInputElement; if (input.validity.valid && Number.isFinite(input.valueAsNumber)) editShadow({ [field.key]: input.valueAsNumber }) }" />
+        </UFormField>
+      </div>
       <UInput
         v-if="shadowPresetValue === '__custom__'"
         size="xs"
