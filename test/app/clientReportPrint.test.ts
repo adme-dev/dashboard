@@ -415,6 +415,37 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     expect(noContext).not.toContain('Not available Google Ads call reporting')
   })
 
+  it('prints Meta reach, link clicks, landing-page views and cost per LPV only when Meta reported them', async () => {
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+    const base = buildSamplePack()
+    const withPrevious = buildSamplePack({
+      meta: { ...base.meta!, rows: [...base.meta!.rows, { ...base.meta!.rows[0]!, period: 'Previous period', start: '2026-01-01', end: '2026-01-31' }] },
+      metaEngagement: {
+        selected: { reach: 52000, linkClicks: 1800, landingPageViews: 1000, costPerLandingPageView: 4.1, currency: 'AUD' },
+        previous: { reach: 40000, linkClicks: 1500, landingPageViews: 800, costPerLandingPageView: 5, currency: 'AUD' },
+        campaigns: { 'GWM Tank 300 Lead Gen': { reach: 52000, linkClicks: 1800, landingPageViews: 1000, costPerLandingPageView: 4.1, currency: 'AUD' } }
+      }
+    })
+    const text = strip(await renderPackHtml(withPrevious))
+    expect(text).toContain('Reach & landing-page views Reporting period Reach Link clicks Landing-page views Cost / landing-page view')
+    expect(text).toContain('52,000 1,800 1,000 $4.10')
+    expect(text).toContain('40,000 1,500 800 $5.00')
+    expect(text).toContain('Meta campaign reach & landing-page views')
+    expect(text).toContain('GWM Tank 300 Lead Gen 52,000 1,800 1,000 $4.10')
+    expect(text).not.toContain('Not available')
+    expect(text).not.toContain('Period-unique reach, frequency, link clicks, landing-page views')
+
+    // Reach missing (multi-account) → column omitted, others kept; no engagement → original note, no section.
+    const noReach = strip(await renderPackHtml(buildSamplePack({
+      metaEngagement: { selected: { reach: null, linkClicks: 10, landingPageViews: 5, costPerLandingPageView: 2, currency: 'AUD' }, previous: null, campaigns: {} }
+    })))
+    expect(noReach).toContain('Reporting period Link clicks Landing-page views Cost / landing-page view')
+    expect(noReach).not.toContain('Meta campaign reach & landing-page views')
+    const none = strip(await renderPackHtml(base))
+    expect(none).not.toContain('Reach & landing-page views')
+    expect(none).toContain('Period-unique reach, frequency, link clicks, landing-page views')
+  })
+
   it('shows the call card from live Google Ads phone calls only when every mapped account was read', async () => {
     const base = buildSamplePack({ dealerContext: { ...buildSamplePack().dealerContext!, calls: null } })
     const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')

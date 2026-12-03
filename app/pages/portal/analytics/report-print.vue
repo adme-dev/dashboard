@@ -141,6 +141,7 @@ async function loadPrintPack() {
       googleSearchAdGroups,
       googleSearchKeywords,
       metaLeadSplit: unwrap<{ leadSplit: { onsite: number, website: number } | null }>(sources.metaActions, 'metaActions', 'Meta actions unavailable')?.leadSplit,
+      metaEngagement: sources.metaEngagement,
       meta,
       ga4All,
       ga4PaidSearch,
