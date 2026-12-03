@@ -5,12 +5,12 @@ import { resolveCanvasFonts, fontAssetMetadata } from './fontAssets'
 import { withBannerFontDelivery } from './fontDelivery'
 
 /** Reuse the existing render pipeline without creating a public capability link. */
-export function teamBannerPreviewAccess(event: H3Event) {
+export function teamBannerPreviewAccess(event: H3Event, projectId?: string) {
   return {
     basePath: `/api/agency/banner-studio/projects/${getRouterParam(event, 'id')}`,
     load: async (): Promise<Awaited<ReturnType<typeof loadPublicBannerShare>>> => {
       setHeader(event, 'Cache-Control', 'private, no-store')
-      const snapshot = await authorizedBannerSnapshot(event)
+      const snapshot = await authorizedBannerSnapshot(event, false, projectId)
       const project = { id: snapshot.document.projectId, name: snapshot.document.name,
         canvasData: snapshot.document.canvasData as Awaited<ReturnType<typeof loadPublicBannerShare>>['project']['canvasData'],
         clientId: snapshot.clientId, clientName: snapshot.clientName }
