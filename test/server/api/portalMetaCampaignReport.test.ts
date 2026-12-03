@@ -894,8 +894,7 @@ describe('metaClientReport pure helpers', () => {
     expect(res.usedCampaignFallback).toBe(true)
     expect(res.rows.map(row => row.campaign_id)).toEqual(['111'])
     const syncCall = mockFetcher.mock.calls.find(call => String(call[0]).endsWith('/act_12345/insights') && call[1]?.query?.level === 'campaign' && !call[1]?.query?.filtering)
-    expect(syncCall?.[1].query.fields).not.toContain('inline_link_clicks')
-    expect(syncCall?.[1].query.fields).not.toContain('reach')
+    expect(syncCall?.[1].query.fields).toBe('campaign_id,campaign_name,spend,impressions,clicks,actions,action_values')
   })
 
   it('uses one account row for period reach only when the campaign set is exactly the dealer set', async () => {
