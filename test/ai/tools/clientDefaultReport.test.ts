@@ -93,6 +93,206 @@ describe('getClientDefaultReport', () => {
     expect(data.sectionAvailability.metaActions).toBe(false)
   })
 
+  it('returns every ranked paid-search page for detail=full and keeps the selected dates', async () => {
+    const ranked = (start: number, count: number) => Array.from({ length: count }, (_, index) => ({
+      rank: start + index,
+      dimensionValue: `/p${start + index}`
+    }))
+    const page = (pageNumber: number, rows: Array<{ rank: number, dimensionValue: string }>, totalPages: number) => ({
+      mapped: true,
+      incomplete: false,
+      truncated: false,
+      totalRows: 101,
+      matchedRows: 101,
+      page: pageNumber,
+      pageSize: 100,
+      totalPages,
+      source: 'live_ga4',
+      rows
+    })
+    const dependencies = deps()
+    dependencies.loadSources = vi.fn().mockResolvedValue({
+      ...sources(),
+      ga4PaidSearchPages: {
+        status: 'fulfilled',
+        value: {
+          mapped: true,
+          incomplete: false,
+          truncated: false,
+          totalRows: 101,
+          matchedRows: 101,
+          page: 1,
+          pageSize: 20,
+          totalPages: 6,
+          rows: ranked(1, 20)
+        }
+      }
+    })
+    dependencies.fetch = vi.fn(async (_token: string, url: string, query: Record<string, unknown>) => {
+      if (!String(url).includes('ga4-dimensions')) return { ok: true }
+      if (query.page === 1) return page(1, ranked(1, 100), 2)
+      return page(2, ranked(101, 1), 2)
+    })
+    const result = await getClientDefaultReport(args, ctx, dependencies)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const data = result.data as {
+      sources: { ga4PaidSearchPages: { available: boolean, data: { rows: Array<{ rank: number, dimensionValue: string }>, totalPages: number, pageSize: number, incomplete: boolean, truncated: boolean, matchedRows: number } } }
+    }
+    expect(data.sources.ga4PaidSearchPages.available).toBe(true)
+    expect(data.sources.ga4PaidSearchPages.data).toMatchObject({
+      incomplete: false,
+      truncated: false,
+      matchedRows: 101,
+      totalPages: 1,
+      pageSize: 101
+    })
+    const paths = data.sources.ga4PaidSearchPages.data.rows.map(row => row.dimensionValue)
+    expect(paths).toHaveLength(101)
+    expect(new Set(paths).size).toBe(101)
+    expect(paths[0]).toBe('/p1')
+    expect(paths[100]).toBe('/p101')
+    expect(data.sources.ga4PaidSearchPages.data.rows.map(row => row.rank)).toEqual(ranked(1, 101).map(row => row.rank))
+    expect(dependencies.fetch).toHaveBeenCalledWith(
+      'internal-secret-session-token',
+      '/api/portal/analytics/ga4-dimensions',
+      {
+        startDate: args.startDate,
+        endDate: args.endDate,
+        scope: 'paid_search',
+        dimension: 'pagePath',
+        page: 1,
+        pageSize: 100
+      }
+    )
+    expect(JSON.stringify(result)).not.toContain('internal-secret-session-token')
+  })
+
+  it('keeps a failed later page incomplete and does not append a repeated or duplicate row', async () => {
+    const dependencies = deps()
+    dependencies.loadSources = vi.fn().mockResolvedValue({
+      ...sources(),
+      ga4PaidSearchPages: {
+        status: 'fulfilled',
+        value: {
+          mapped: true,
+          incomplete: false,
+          totalRows: 3,
+          matchedRows: 3,
+          page: 1,
+          pageSize: 20,
+          totalPages: 2,
+          rows: [{ rank: 1, dimensionValue: '/a' }]
+        }
+      }
+    })
+    dependencies.fetch = vi.fn(async (_token: string, url: string, query: Record<string, unknown>) => {
+      if (!String(url).includes('ga4-dimensions')) return { ok: true }
+      if (query.page === 1) {
+        return {
+          mapped: true,
+          incomplete: false,
+          totalRows: 3,
+          matchedRows: 3,
+          page: 1,
+          pageSize: 100,
+          totalPages: 2,
+          rows: [
+            { rank: 1, dimensionValue: '/a' },
+            { rank: 2, dimensionValue: '/b' }
+          ]
+        }
+      }
+      throw new Error('page down')
+    })
+    const failed = await getClientDefaultReport(args, ctx, dependencies)
+    expect(failed.ok).toBe(true)
+    if (!failed.ok) return
+    const failedData = failed.data as { sources: { ga4PaidSearchPages: { available: boolean, data: { incomplete: boolean, matchedRows: number, rows: Array<{ dimensionValue: string }> } } } }
+    expect(failedData.sources.ga4PaidSearchPages.available).toBe(true)
+    expect(failedData.sources.ga4PaidSearchPages.data.incomplete).toBe(true)
+    expect(failedData.sources.ga4PaidSearchPages.data.matchedRows).toBe(3)
+    expect(failedData.sources.ga4PaidSearchPages.data.rows.map(row => row.dimensionValue)).toEqual(['/a', '/b'])
+
+    dependencies.fetch = vi.fn(async (_token: string, url: string, query: Record<string, unknown>) => {
+      if (query.page === 1) {
+        return {
+          mapped: true,
+          incomplete: false,
+          totalRows: 3,
+          matchedRows: 3,
+          page: 1,
+          pageSize: 100,
+          totalPages: 2,
+          rows: [{ rank: 1, dimensionValue: '/a' }, { rank: 2, dimensionValue: '/b' }]
+        }
+      }
+      return {
+        mapped: true,
+        incomplete: false,
+        totalRows: 3,
+        matchedRows: 3,
+        page: 2,
+        pageSize: 100,
+        totalPages: 2,
+        rows: [{ rank: 2, dimensionValue: '/b' }]
+      }
+    })
+    const duplicate = await getClientDefaultReport(args, ctx, dependencies)
+    expect(duplicate.ok).toBe(true)
+    if (!duplicate.ok) return
+    const duplicateData = duplicate.data as { sources: { ga4PaidSearchPages: { data: { incomplete: boolean, rows: Array<{ dimensionValue: string }> } } } }
+    expect(duplicateData.sources.ga4PaidSearchPages.data.incomplete).toBe(true)
+    expect(duplicateData.sources.ga4PaidSearchPages.data.rows.map(row => row.dimensionValue)).toEqual(['/a', '/b'])
+  })
+
+  it('does not page paid-search rows for summary or for a section that is already complete', async () => {
+    const dependencies = deps()
+    dependencies.loadSources = vi.fn().mockResolvedValue({
+      ...sources(),
+      ga4PaidSearchPages: {
+        status: 'fulfilled',
+        value: {
+          mapped: true,
+          incomplete: false,
+          totalRows: 4,
+          matchedRows: 4,
+          page: 1,
+          pageSize: 20,
+          totalPages: 2,
+          rows: [{ rank: 1, dimensionValue: '/a' }]
+        }
+      }
+    })
+    await getClientDefaultReport({ ...args, detail: 'summary' }, ctx, dependencies)
+    expect(dependencies.fetch).not.toHaveBeenCalledWith(
+      expect.any(String),
+      '/api/portal/analytics/ga4-dimensions',
+      expect.anything()
+    )
+
+    const complete = deps()
+    const payload = {
+      mapped: true,
+      incomplete: false,
+      totalRows: 1,
+      matchedRows: 1,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+      rows: [{ rank: 1, dimensionValue: '/only' }]
+    }
+    complete.loadSources = vi.fn().mockResolvedValue({
+      ...sources(),
+      ga4PaidSearchPages: { status: 'fulfilled', value: payload }
+    })
+    const result = await getClientDefaultReport(args, ctx, complete)
+    expect(complete.fetch).not.toHaveBeenCalled()
+    if (!result.ok) return
+    const data = result.data as { sources: { ga4PaidSearchPages: { data: unknown } } }
+    expect(data.sources.ga4PaidSearchPages.data).toBe(payload)
+  })
+
   it('fails closed when agency portal access is rejected', async () => {
     const dependencies = deps()
     dependencies.createAccess = vi.fn().mockRejectedValue(new Error('forbidden'))

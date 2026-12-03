@@ -54,6 +54,15 @@ describe('client report print loader', () => {
       'ga4-dimensions:paid_search:pagePath',
       'ga4-events:all'
     ]))
+    const dimensionCall = h.fetcher.mock.calls.find(call => String(call[0]).includes('ga4-dimensions'))
+    expect(dimensionCall?.[1]).toMatchObject({
+      startDate: dates.startDate,
+      endDate: dates.endDate,
+      scope: 'paid_search',
+      dimension: 'pagePath',
+      page: 1,
+      pageSize: 20
+    })
 
     for (const k of CHANNELS) {
       await h.settle(k, k === 'google-campaign-report:SEARCH' ? searchRows : k === 'ga4-report:all' ? { mapped: true } : { k })
