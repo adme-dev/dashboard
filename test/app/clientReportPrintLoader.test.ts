@@ -35,7 +35,7 @@ function harness() {
   return { fetcher, calls, pending, settle }
 }
 
-const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity']
+const CHANNELS = ['dealer-report-context', 'google-campaign-report:PERFORMANCE_MAX', 'google-campaign-report:SEARCH', 'meta-campaign-report', 'ga4-report:all', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity', 'google-call-metrics']
 
 describe('client report print loader', () => {
   it('starts channel reports with the core report and detail as soon as core needs it', async () => {

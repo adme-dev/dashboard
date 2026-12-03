@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import ClientReportFirstPartyActivity from '~~/app/components/portal/ClientReportFirstPartyActivity.vue'
 import {
   NOT_AVAILABLE,
-  UNIDENTIFIED_GOOGLE_CAMPAIGN,
   buildCampaignRows,
   buildFirstPartyViewModel,
+  hasClientFacingFirstPartyData,
   isUnresolvedTemplate,
   type FirstPartyActivityReport
 } from '~~/app/utils/clientReportFirstParty'
@@ -36,8 +36,7 @@ describe('first-party report view model', () => {
     expect(2484 + 4354 - 2216).toBe(4622)
     expect(model.taggingNote).toContain('not added together')
     expect(model.sources[0]).toMatchObject({ label: 'Direct or unknown', value: '2,034' })
-    expect(model.campaigns.find(c => c.flagged)?.campaign).toBe(UNIDENTIFIED_GOOGLE_CAMPAIGN)
-    expect(model.campaignNote).toContain('did not pass a readable campaign name')
+    expect(model.campaigns.map(c => c.campaign)).toContain('Capture_Fixed_Meta_Traffic_Knox_GWM_Knock_Out_Demo_Deals')
   })
 
   it('never shows raw tracking templates or internal CRM sources in the client-facing campaigns table', async () => {
@@ -47,7 +46,9 @@ describe('first-party report view model', () => {
     expect(labels.some(l => l.includes('{') || l.includes('Unresolved'))).toBe(false)
     expect(labels).not.toContain('crm_leads')
     expect(model.campaigns.some(c => c.sourceMedium.startsWith('pulsar'))).toBe(false)
-    expect(model.campaigns.find(c => c.campaign === UNIDENTIFIED_GOOGLE_CAMPAIGN)).toMatchObject({ sourceMedium: 'google / cpc', sessions: '135', pageViews: '564' })
+    // The unresolved {campaignname} row (135 visits) carried no matching campaign ID, so it is omitted.
+    expect(model.campaigns).toHaveLength(6)
+    expect(model.campaigns.some(c => c.sourceMedium === 'google / cpc')).toBe(false)
     // Site-wide totals are untouched; only the campaigns table omits internal rows.
     expect(model.tiles.find(t => t.key === 'pageViews')?.value).toBe('12,825')
     const html = await render(report)
@@ -56,7 +57,7 @@ describe('first-party report view model', () => {
     expect(html).not.toContain('Unresolved tracking template')
   })
 
-  it('resolves templates to the synced name and folds unresolved templates into one row per source / medium', () => {
+  it('shows templates only when resolved to the synced campaign name and drops unresolved ones entirely', () => {
     const rows = buildCampaignRows([
       { campaign: '{campaignname}', resolvedName: 'PMax Knock Out Deals', source: 'google', medium: 'cpc', sessions: 40, pageViews: 90 },
       { campaign: '{campaignname}', resolvedName: null, source: 'google', medium: 'cpc', sessions: 30, pageViews: 60 },
@@ -67,9 +68,7 @@ describe('first-party report view model', () => {
       { campaign: 'Service reminder', source: 'Pulsar', medium: 'email', sessions: 7, pageViews: 7 }
     ])
     expect(rows).toEqual([
-      { campaign: 'PMax Knock Out Deals', sourceMedium: 'google / cpc', sessions: '42', pageViews: '92', flagged: false },
-      { campaign: UNIDENTIFIED_GOOGLE_CAMPAIGN, sourceMedium: 'google / cpc', sessions: '35', pageViews: '69', flagged: true },
-      { campaign: 'Campaign not identified', sourceMedium: 'newsletter / email', sessions: '3', pageViews: '4', flagged: true }
+      { campaign: 'PMax Knock Out Deals', sourceMedium: 'google / cpc', sessions: '42', pageViews: '92' }
     ])
   })
 
@@ -93,8 +92,13 @@ describe('first-party report view model', () => {
     expect(model.tagging).toEqual([])
     expect(model.coverageNote).toContain('31 July 2026')
     expect(model.funnel.filter(r => r.source === 'Website tag').every(r => r.value === NOT_AVAILABLE)).toBe(true)
-    const html = await render(report)
+    const html = await render(report, 'portal')
     expect(html).toContain('Before website tracking started')
+    // The client PDF shows nothing unresolved: no status badge, no Not available rows.
+    const print = await render(report, 'print')
+    expect(print).not.toContain('Before website tracking started')
+    expect(print).not.toContain(NOT_AVAILABLE)
+    expect(hasClientFacingFirstPartyData(model)).toBe(false)
     expect(html).not.toMatch(/fpa-tile-value[^>]*>\s*0\s*</)
     expect(html).not.toContain('12,825')
   })
@@ -121,9 +125,13 @@ describe('first-party report view model', () => {
 
   it('prints definitions next to every enquiry measure and the portal variant links to Personas & audiences', async () => {
     const html = await render(fixture('knox-2026-11'))
-    for (const label of ['Website form submits', 'Contact-form submits', 'Browser-reported successes', 'Confirmed intake unavailable', 'multi-step']) {
+    for (const label of ['Website form submits', 'Contact-form submits', 'Browser-reported successes', 'multi-step']) {
       expect(html).toContain(label)
     }
+    // Unconnected lead intake is not described as unavailable in the client PDF.
+    expect(html).not.toContain('Confirmed intake unavailable')
+    expect(html).not.toContain('unavailable rather than zero')
+    expect(await render(fixture('knox-2026-11'), 'portal')).toContain('Confirmed intake unavailable')
     expect(html).toContain('Australia/Melbourne')
     expect(html).not.toContain('Personas &amp; audiences')
   })

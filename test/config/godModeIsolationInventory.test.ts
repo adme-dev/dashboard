@@ -167,7 +167,8 @@ const API_INVENTORY = {
   // The thirteen dealer reporting GETs require portal analytics access. Mutation registrations are unchanged.
   // Website shoppers & attribution adds one dealer-scoped portal GET (analytics/first-party-activity.get.ts).
   // Signed DriveAgent receiver adds one machine-authenticated POST.
-  totalRouteFiles: 2432,
+  // Dealer report phone calls add one dealer-scoped portal GET (analytics/google-call-metrics.get.ts).
+  totalRouteFiles: 2433,
   mutationRouteFiles: 1321,
   // Banner asset metadata now also checks write access and the asset’s client or owner.
   explicitlyGuardedMutationFiles: 441,
@@ -224,7 +225,8 @@ describe('God mode route isolation inventory', () => {
       // Marketing alerts adds one cron-secret POST; no authority bypass.
       // Import image as layers adds a guarded POST and a GET and retires the unguarded decompose POST.
       // Website shoppers & attribution adds one dealer-scoped portal GET; no mutation.
-      totalRouteFiles: 2432,
+      // Dealer report phone calls add one dealer-scoped portal GET; no mutation.
+      totalRouteFiles: 2433,
       mutationRouteFiles: 1321,
       explicitlyGuardedMutationFiles: 441,
       guardedMutationFilesWithTransactionCall: 59

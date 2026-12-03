@@ -22,6 +22,7 @@ interface SearchRowsPayload {
 export interface ClientReportPrintSources<TCore> {
   core: TCore
   dealerContext: PromiseSettledResult<unknown>
+  googleCalls: PromiseSettledResult<unknown>
   googlePmax: PromiseSettledResult<unknown>
   googleSearch: PromiseSettledResult<unknown>
   metaActions: PromiseSettledResult<unknown>
@@ -97,12 +98,13 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     fetcher('/api/portal/analytics/ga4-report', { ...ga4Query, scope: 'all' }),
     fetcher('/api/portal/analytics/gbp-report', dates),
     fetcher('/api/portal/analytics/tiktok-campaign-report', dates),
-    fetcher('/api/portal/analytics/first-party-activity', dates)
+    fetcher('/api/portal/analytics/first-party-activity', dates),
+    fetcher('/api/portal/analytics/google-call-metrics', dates)
   ])
 
   const core = await corePromise
   if (!isCurrent()) return null
-  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity] = await channelPromise
+  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls] = await channelPromise
   if (!isCurrent()) return null
 
   const metaActions = core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0)
@@ -119,6 +121,7 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
   return {
     core,
     dealerContext: dealerContext!,
+    googleCalls: googleCalls!,
     googlePmax: googlePmax!,
     googleSearch: googleSearch!,
     metaActions,

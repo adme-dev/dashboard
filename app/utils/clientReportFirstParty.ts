@@ -39,7 +39,6 @@ export interface FirstPartyCampaignView {
   sourceMedium: string
   sessions: string
   pageViews: string
-  flagged: boolean
 }
 
 export interface Customer360Row {
@@ -63,7 +62,6 @@ export interface FirstPartyViewModel {
   taggingNote: string | null
   sources: FirstPartyShareRow[]
   campaigns: FirstPartyCampaignView[]
-  campaignNote: string | null
   funnel: FirstPartyFunnelRow[]
   funnelNote: string | null
   customer360: {
@@ -106,10 +104,6 @@ export function isUnresolvedTemplate(value: string): boolean {
   return /^\{[^{}]+\}$/.test(value.trim())
 }
 
-/** Client-facing label for visits whose tracking template never resolved. */
-export const UNIDENTIFIED_GOOGLE_CAMPAIGN = 'Google Ads – campaign not identified'
-export const UNIDENTIFIED_CAMPAIGN = 'Campaign not identified'
-
 // Internal, non-advertising sources (CRM / dealer email tooling) that tag links
 // with UTMs. They are not campaigns the client paid for, so the client-facing
 // campaigns table omits them. Visits still count in every site-wide total.
@@ -122,29 +116,27 @@ export function isInternalCampaignSource(row: { campaign: string, source?: strin
 }
 
 /**
- * Client-facing tagged-campaign rows: drops internal sources, swaps resolved
- * tracking templates for the synced campaign name, and folds templates that
- * could not be resolved into one clean row per source / medium.
+ * Client-facing tagged-campaign rows. Shows only what resolves: internal
+ * sources are dropped, tracking templates are shown under the synced campaign
+ * name when the click carried a matching campaign ID, and templates that never
+ * resolved are omitted entirely (no placeholder row). Site-wide totals are not
+ * affected — this only shapes the campaigns table.
  */
 export function buildCampaignRows(rows: FirstPartyCampaignRow[]): FirstPartyCampaignView[] {
-  const merged = new Map<string, { campaign: string, sourceMedium: string, sessions: number, pageViews: number, flagged: boolean }>()
+  const merged = new Map<string, { campaign: string, sourceMedium: string, sessions: number, pageViews: number }>()
   for (const row of rows) {
     if (isInternalCampaignSource(row)) continue
     const template = isUnresolvedTemplate(row.campaign)
-    const unresolved = template && !row.resolvedName
-    const isGoogle = (row.source ?? '').trim().toLowerCase() === 'google'
-    const campaign = template
-      ? (row.resolvedName || (isGoogle ? UNIDENTIFIED_GOOGLE_CAMPAIGN : UNIDENTIFIED_CAMPAIGN))
-      : row.campaign
+    if (template && !row.resolvedName) continue
+    const campaign = template ? row.resolvedName! : row.campaign
     const sourceMedium = [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged'
     const key = `${campaign}\u0000${sourceMedium}`
     const existing = merged.get(key)
     if (existing) {
       existing.sessions += row.sessions || 0
       existing.pageViews += row.pageViews || 0
-      existing.flagged ||= unresolved
     } else {
-      merged.set(key, { campaign, sourceMedium, sessions: row.sessions || 0, pageViews: row.pageViews || 0, flagged: unresolved })
+      merged.set(key, { campaign, sourceMedium, sessions: row.sessions || 0, pageViews: row.pageViews || 0 })
     }
   }
   return [...merged.values()]
@@ -234,10 +226,6 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
     : []
 
   const campaigns: FirstPartyCampaignView[] = t ? buildCampaignRows(t.topCampaigns) : []
-  const campaignNote = campaigns.some(c => c.flagged)
-    ? `Some ad links did not pass a readable campaign name, so those visits are grouped under "${UNIDENTIFIED_GOOGLE_CAMPAIGN}". Where the link carried a Google campaign ID from this dealer's account, the visits are shown under that campaign's name.`
-    : null
-
   const e = report.enquiries
   const leadValue = (value: number | null) => (e.leadIntake === 'connected' ? int(value) : NOT_AVAILABLE)
   const funnel: FirstPartyFunnelRow[] = [
@@ -285,10 +273,20 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
     taggingNote,
     sources,
     campaigns,
-    campaignNote,
     funnel,
     funnelNote: funnelNotes.length ? funnelNotes.join(' ') : null,
     customer360,
     footnotes
   }
+}
+
+/**
+ * True when the section has at least one figure a client should see. The
+ * client PDF omits the whole section otherwise (e.g. tag not installed and no
+ * lead source connected), instead of printing a page of "Not available".
+ */
+export function hasClientFacingFirstPartyData(model: FirstPartyViewModel): boolean {
+  return model.status !== 'unavailable'
+    || model.funnel.some(row => row.value !== NOT_AVAILABLE)
+    || model.customer360.enabled
 }

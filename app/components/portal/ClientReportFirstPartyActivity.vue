@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FIRST_PARTY_DEFINITIONS, type FirstPartyViewModel } from '~/utils/clientReportFirstParty'
+import { FIRST_PARTY_DEFINITIONS, NOT_AVAILABLE, type FirstPartyViewModel } from '~/utils/clientReportFirstParty'
 
 const props = withDefaults(defineProps<{
   model: FirstPartyViewModel
@@ -18,6 +18,15 @@ const audiencesRoute = computed(() => {
     : ''
   return `/portal/analytics/audiences${qs}`
 })
+
+// The client PDF shows only figures that resolved: unavailable rows, the
+// "not reporting" status and notes explaining missing data are left out.
+const isPrint = computed(() => props.variant === 'print')
+const showStatus = computed(() => !isPrint.value || props.model.status !== 'unavailable')
+const funnelRows = computed(() => isPrint.value ? props.model.funnel.filter(r => r.value !== NOT_AVAILABLE) : props.model.funnel)
+const websiteFunnelRows = computed(() => funnelRows.value.filter(r => r.source === 'Website tag'))
+const showFunnel = computed(() => funnelRows.value.length > 0)
+const funnelNote = computed(() => isPrint.value ? null : props.model.funnelNote)
 
 function barWidth(share: number | null): string {
   return share == null ? '0%' : `${Math.max(Math.min(share, 100), 0.5).toFixed(1)}%`
@@ -40,13 +49,13 @@ function barWidth(share: number | null): string {
           Website shoppers &amp; campaign attribution
         </h2>
       </div>
-      <div class="fpa-status">
+      <div v-if="showStatus" class="fpa-status">
         <span class="fpa-badge">{{ model.statusLabel }}</span>
         <span v-if="model.coveredRange" class="fpa-range">{{ model.coveredRange }}</span>
       </div>
     </header>
 
-    <p v-if="model.coverageNote" class="fpa-notice" role="note">
+    <p v-if="model.coverageNote && showStatus" class="fpa-notice" role="note">
       {{ model.coverageNote }}
     </p>
 
@@ -155,17 +164,16 @@ function barWidth(share: number | null): string {
             </tbody>
           </table>
         </div>
-        <p v-if="model.campaignNote" class="fpa-note">
-          {{ model.campaignNote }}
-        </p>
       </div>
     </template>
 
-    <div class="fpa-block">
+    <div v-if="showFunnel" class="fpa-block">
       <h3>From form submit to received enquiry</h3>
       <p v-if="model.compactFunnel" class="fpa-note">
-        <span v-for="row in model.funnel.filter(r => r.source === 'Website tag')" :key="row.key">{{ row.label }}: {{ row.value }} · </span>
-        Confirmed intake unavailable. A multi-step form can submit each step separately. Only steps containing an entered email or phone qualify as contact submits.
+        <span v-for="row in websiteFunnelRows" :key="row.key">{{ row.label }}: {{ row.value }} · </span>
+        <template v-if="!isPrint">
+          Confirmed intake unavailable.
+        </template>A multi-step form can submit each step separately. Only steps containing an entered email or phone qualify as contact submits.
       </p>
       <div v-else class="fpa-table-wrap">
         <table class="fpa-table fpa-funnel">
@@ -186,7 +194,7 @@ function barWidth(share: number | null): string {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in model.funnel" :key="row.key" :class="row.source === 'Lead intake' ? 'fpa-row-intake' : ''">
+            <tr v-for="row in funnelRows" :key="row.key" :class="row.source === 'Lead intake' ? 'fpa-row-intake' : ''">
               <th scope="row">
                 {{ row.label }}
                 <span class="fpa-def-inline">{{ row.source }} · {{ row.definition }}</span>
@@ -204,8 +212,8 @@ function barWidth(share: number | null): string {
           </tbody>
         </table>
       </div>
-      <p v-if="model.funnelNote" class="fpa-note">
-        {{ model.funnelNote }}
+      <p v-if="funnelNote" class="fpa-note">
+        {{ funnelNote }}
       </p>
     </div>
 
