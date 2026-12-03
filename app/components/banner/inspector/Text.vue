@@ -177,11 +177,12 @@ function setNum(key: string, val: string | number) {
 }
 
 const textTransformOptions = [
-  { label: 'None', value: 'none' },
-  { label: 'Uppercase', value: 'uppercase' },
-  { label: 'Lowercase', value: 'lowercase' },
-  { label: 'Capitalize', value: 'capitalize' },
-]
+  { label: 'As typed', value: 'none' },
+  { label: 'ALL CAPS', value: 'uppercase' },
+  { label: 'lowercase', value: 'lowercase' },
+  { label: 'Capitalize Each Word', value: 'capitalize' },
+] as const
+const contentCase = computed(() => textTransformOptions.find(option => option.value === selectedLayer.value?.textTransform)?.value ?? 'none')
 
 const alignOptions = [
   { icon: 'i-lucide-align-left', value: 'left' },
@@ -246,7 +247,7 @@ function toggleGradient() {
       <div class="pt-1.5 space-y-3">
     <div>
       <label class="text-[10px] text-(--ui-text-muted)">Content</label>
-      <UInput size="xs" :model-value="selectedLayer.text ?? ''" @update:model-value="v => set('text', v)" />
+      <UInput size="xs" aria-label="Content" :style="{ textTransform: contentCase }" :model-value="selectedLayer.text ?? ''" @update:model-value="v => set('text', v)" />
       <UPopover v-model:open="showAiSuggest">
         <UButton
           size="xs"
@@ -489,8 +490,9 @@ function toggleGradient() {
         <label class="text-[10px] text-(--ui-text-muted)">Transform</label>
         <USelectMenu
           size="xs"
-          :model-value="selectedLayer.textTransform ?? 'none'"
-          :items="textTransformOptions"
+          aria-label="Text case"
+          :model-value="contentCase"
+          :items="[...textTransformOptions]"
           value-key="value"
           @update:model-value="v => set('textTransform', v)"
         />
