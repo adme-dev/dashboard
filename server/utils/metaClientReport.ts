@@ -635,6 +635,50 @@ export async function fetchMetaReportInsights(params: {
     }
   }
 
+  // Account-level insights can stay an empty HTTP 200 from datacenter egress even
+  // with the spend-sync field set. Spend sync then reads each known campaign node
+  // with that narrower field set, and those reads are what filled the stored rows.
+  // This is not an exclusive account campaign set, so period reach stays omitted.
+  if (rows.length === 0 && params.campaignIds.length > 0 && syncShapeDetail) {
+    const targetIds = params.campaignIds.slice(0, META_CAMPAIGN_FALLBACK_MAX_IDS)
+    truncatedFallback = truncatedFallback || params.campaignIds.length > META_CAMPAIGN_FALLBACK_MAX_IDS
+    const fetchLeanCampaign = async (campaignId: string): Promise<MetaRawInsightRow[]> => {
+      const query: Record<string, string> = {
+        level: 'campaign',
+        fields: 'campaign_id,campaign_name,date_start,date_stop,spend,impressions,clicks,actions,action_values',
+        time_range: JSON.stringify({ since: params.since, until: params.until }),
+        limit: '500',
+        access_token: params.accessToken
+      }
+      if (params.detail === 'actions') {
+        query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
+      }
+      const batch = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${campaignId}/insights`, query, fetcher)
+      return batch.map(item => ({
+        ...item,
+        campaign_id: item.campaign_id || campaignId
+      }))
+    }
+    const perCampaign: MetaRawInsightRow[][] = new Array(targetIds.length)
+    let cursor = 0
+    const workers = Array.from({ length: Math.min(META_CAMPAIGN_FALLBACK_CONCURRENCY, targetIds.length) }, async () => {
+      while (cursor < targetIds.length) {
+        const index = cursor++
+        try {
+          perCampaign[index] = await fetchLeanCampaign(targetIds[index]!)
+        } catch {
+          perCampaign[index] = []
+        }
+      }
+    })
+    await Promise.all(workers)
+    const leanRows = perCampaign.flat()
+    if (leanRows.length > 0) {
+      rows = leanRows
+      usedCampaignFallback = true
+    }
+  }
+
   // Period reach is account-scoped. Use one unfiltered account row only when the
   // unfiltered campaign list is exactly this dealer's campaigns, then check that
   // the account spend matches those campaigns. Campaign reach is never summed.
