@@ -296,7 +296,7 @@ function spendCents(value: string | number | null | undefined): number {
 }
 
 /** Spend-sync field set. Rich fields (reach, inline_link_clicks, ThruPlay) are omitted because that shape returns empty from some egress paths. */
-const SYNC_CAMPAIGN_INSIGHT_FIELDS = 'campaign_id,campaign_name,account_id,account_currency,spend,impressions,clicks,actions,action_values'
+const SYNC_CAMPAIGN_INSIGHT_FIELDS = 'campaign_id,campaign_name,spend,impressions,clicks,actions,action_values'
 const SYNC_ACCOUNT_INSIGHT_FIELDS = 'account_id,account_name,account_currency,spend,impressions,reach,frequency,clicks,actions,action_values'
 
 export function extractActionValue(actions: MetaActionEntry[] | undefined, actionType: string): number {
