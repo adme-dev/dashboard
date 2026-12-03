@@ -538,8 +538,12 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     expect(res.incomplete).toBe(true)
     expect(res.liveDetailUnavailable).toBe(true)
     expect(res.coverageNotes.join(' ')).toMatch(/did not return live detail.*recorded Meta delivery exists/)
-    // 1 account-level read + 1 campaign-node read per campaign.
-    expect(mocks.ofetch).toHaveBeenCalledTimes(3)
+    // 1 filtered account read + 1 campaign-node read per campaign + 1 unfiltered sync-shaped read.
+    expect(mocks.ofetch).toHaveBeenCalledTimes(4)
+    const syncCall = mocks.ofetch.mock.calls[3]!
+    expect(syncCall[1].query.filtering).toBeUndefined()
+    expect(syncCall[1].query.level).toBe('campaign')
+    expect(syncCall[1].query.fields).not.toContain('inline_link_clicks')
     await expect(detail(makeEvent(range + '&detail=campaign&format=csv'))).rejects.toMatchObject({ statusCode: 409 })
   })
 
@@ -849,5 +853,130 @@ describe('metaClientReport pure helpers', () => {
     expect(res.rows).toHaveLength(1)
     expect(mockFetcher).toHaveBeenCalledTimes(2)
     expect(mockFetcher.mock.calls[1]![1].query.fields).not.toContain('reach')
+  })
+
+  it('keeps only dealer campaigns when the filtered read is empty and the sync-shaped read is not', async () => {
+    const mockFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      if (String(url).includes('/111/insights') || query.filtering) return { data: [] }
+      if (query.level === 'campaign' && !query.filtering) {
+        return {
+          data: [
+            {
+              campaign_id: '111',
+              campaign_name: 'Dealer',
+              spend: '10.00',
+              impressions: '100',
+              clicks: '4',
+              actions: [
+                { action_type: 'link_click', value: '3' },
+                { action_type: 'landing_page_view', value: '2' }
+              ]
+            },
+            { campaign_id: '999', campaign_name: 'Other dealer', spend: '50.00', impressions: '500', clicks: '9' }
+          ]
+        }
+      }
+      return { data: [] }
+    })
+
+    const res = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'campaign',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: mockFetcher as unknown as typeof import('ofetch').ofetch
+    })
+
+    expect(res.usedCampaignFallback).toBe(true)
+    expect(res.rows.map(row => row.campaign_id)).toEqual(['111'])
+    const syncCall = mockFetcher.mock.calls.find(call => String(call[0]).endsWith('/act_12345/insights') && call[1]?.query?.level === 'campaign' && !call[1]?.query?.filtering)
+    expect(syncCall?.[1].query.fields).not.toContain('inline_link_clicks')
+    expect(syncCall?.[1].query.fields).not.toContain('reach')
+  })
+
+  it('uses one account row for period reach only when its spend matches the dealer campaigns', async () => {
+    const accountRow = {
+      account_id: '12345',
+      account_name: 'Dedicated',
+      spend: '10.00',
+      impressions: '100',
+      reach: '80',
+      frequency: '1.25',
+      clicks: '4',
+      actions: [
+        { action_type: 'link_click', value: '3' },
+        { action_type: 'landing_page_view', value: '2' }
+      ]
+    }
+    const mockFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      if (String(url).includes('/111/insights') || query.filtering) return { data: [] }
+      if (query.level === 'campaign') {
+        return { data: [{ campaign_id: '111', spend: '10.00', impressions: '100', clicks: '4', actions: accountRow.actions }] }
+      }
+      if (query.level === 'account') return { data: [accountRow] }
+      return { data: [] }
+    })
+
+    const matched = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'account',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: mockFetcher as unknown as typeof import('ofetch').ofetch
+    })
+    expect(matched.usedCampaignFallback).toBe(false)
+    expect(matched.rows).toEqual([accountRow])
+
+    const sharedFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      if (String(url).includes('/111/insights') || query.filtering) return { data: [] }
+      if (query.level === 'campaign') {
+        return { data: [{ campaign_id: '111', spend: '10.00', impressions: '100', clicks: '4', actions: [] }] }
+      }
+      if (query.level === 'account') {
+        return { data: [{ ...accountRow, spend: '60.00', reach: '400' }] }
+      }
+      return { data: [] }
+    })
+    const shared = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'account',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: sharedFetcher as unknown as typeof import('ofetch').ofetch
+    })
+    expect(shared.usedCampaignFallback).toBe(true)
+    expect(shared.rows.map(row => row.campaign_id)).toEqual(['111'])
+    expect(shared.rows[0]?.reach).toBeUndefined()
+  })
+
+  it('stays empty when the sync-shaped retry fails', async () => {
+    const mockFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      if (!query.filtering && query.level === 'campaign' && !String(url).includes('/111/insights')) {
+        throw new Error('Meta detail exceeds pagination limit')
+      }
+      return { data: [] }
+    })
+
+    const res = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'account',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: mockFetcher as unknown as typeof import('ofetch').ofetch
+    })
+    expect(res.rows).toEqual([])
+    expect(res.usedCampaignFallback).toBe(false)
   })
 })
