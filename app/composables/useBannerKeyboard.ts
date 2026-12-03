@@ -1,4 +1,8 @@
 import { useBannerTimelineGroups } from './useBannerTimelineGroups'
+import { clipboardImage, preparePastedImage } from '~/utils/banner-clipboard-image'
+import { prepareBannerUploadRequest, nextBannerUploadKey } from '~/utils/bannerUpload'
+import { apiErrorDescription } from '~/utils/apiError'
+import type { BannerAsset } from '~/types/banner-studio'
 import { onKeyDown, useEventListener } from '@vueuse/core'
 
 export function useBannerKeyboard(opts: {
@@ -9,6 +13,8 @@ export function useBannerKeyboard(opts: {
     state,
     setLayoutView,
     activeLayers,
+    currentSlide,
+    addMediaToLayouts,
     selectedLayer,
     removeLayer,
     duplicateLayer,
@@ -45,10 +51,32 @@ export function useBannerKeyboard(opts: {
   }
   useEventListener('copy', copySelection)
   useEventListener('cut', copySelection)
-  useEventListener('paste', (event: ClipboardEvent) => {
+  useEventListener('paste', async (event: ClipboardEvent) => {
     if (editingText(event.target)) return
     const token = event.clipboardData?.getData('text/plain')
-    if (!token?.startsWith('xeroflow:banner-layers:')) return
+    if (!token?.startsWith('xeroflow:banner-layers:')) {
+      const file = event.clipboardData && clipboardImage(event.clipboardData)
+      const project = state.project
+      if (!file || !project) return
+      event.preventDefault()
+      const key = state.activeKey
+      const all = state.layoutView === 'all'
+      const slide = currentSlide.value?.id
+      try {
+        const image = await preparePastedImage(file)
+        const request = await prepareBannerUploadRequest(image, nextBannerUploadKey(), project.clientId)
+        const asset = await $fetch<BannerAsset>('/api/agency/banner-studio/assets/upload', { method: 'POST', ...request })
+        if (state.project?.id !== project.id || state.activeKey !== key || currentSlide.value?.id !== slide) {
+          toast.add({ title: 'Image saved to the media library', description: 'The active layout changed during upload.', color: 'info' })
+          return
+        }
+        addMediaToLayouts(asset, key, undefined, all)
+        toast.add({ title: 'Image pasted', color: 'success' })
+      } catch (error) {
+        toast.add({ title: 'Could not paste the image', description: apiErrorDescription(error, 'Try copying the image again.'), color: 'error' })
+      }
+      return
+    }
     event.preventDefault()
     if (!pasteLayer(opts.clipboardOwner?.() ?? null, token)) {
       toast.add({ title: 'Copy the layers again from the source design', color: 'warning' })
