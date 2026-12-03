@@ -641,6 +641,11 @@ async function saveKpiTargets() {
           </div>
         </template>
         <template #right>
+          <ClientsClientReportLinkButton
+            v-if="client && (canAccessClients || canAccessMediaBuying)"
+            :client-id="clientId"
+            class="mr-2"
+          />
           <div v-if="canWrite" class="flex gap-2">
             <UButton
               v-if="!marketingView"

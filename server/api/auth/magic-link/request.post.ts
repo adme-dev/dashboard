@@ -1,13 +1,14 @@
 /**
  * Request a magic link
  * POST /api/auth/magic-link/request
- * Body: { email: string }
+ * Body: { email: string, redirect?: string }  (redirect: same-origin path to return to)
  */
 
 import { readBody, createError } from 'h3'
 import { getUserByEmail, generateMagicLink } from '../../../utils/auth'
 import { getAppUrl } from '../../../utils/appUrl'
 import { sendMagicLinkEmail, isMagicLinkEmailConfigured } from '../../../utils/email'
+import { safeInternalRedirect } from '~~/shared/safeInternalRedirect'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -65,7 +66,9 @@ export default defineEventHandler(async (event) => {
     // in mail-app webviews or with a stale JS chunk it rendered nothing but
     // a blank dark background. The callback sets cookies on a 302 redirect
     // and works with zero JavaScript.
+    const returnTo = safeInternalRedirect(body.redirect, '')
     const magicLinkUrl = `${appUrl}/api/auth/magic-link/callback?token=${token}`
+      + (returnTo && returnTo !== '/agency' ? `&redirect=${encodeURIComponent(returnTo)}` : '')
 
     // Only accepted delivery succeeds internally; the public response stays generic.
     await sendMagicLinkEmail({
