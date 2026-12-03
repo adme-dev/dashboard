@@ -48,7 +48,13 @@ function onDoubleClick() {
 function onBlur() {
   if (!isEditing.value) return
   isEditing.value = false
-  const newText = textEl.value?.innerText || ''
+  const element = textEl.value
+  if (!element) return
+  // innerText includes rendered CSS casing. Read authored text, including line breaks.
+  const transform = element.style.textTransform
+  element.style.textTransform = 'none'
+  const newText = element.innerText
+  element.style.textTransform = transform
   if (newText !== props.layer.text) {
     // Preserve supported inline typography when users edit within an imported run.
     const textRuns: NonNullable<Layer['textRuns']> = []

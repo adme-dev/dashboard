@@ -124,3 +124,15 @@ it('does not substitute another font while a kit asset is unavailable', async ()
   await click('Brand Face · 700')
   expect(studio.selectedLayer.value!.fontAssetId).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
 })
+
+it('reflects text case in the Content input without changing the authored copy', async () => {
+  const { studio, host } = await mount()
+  studio.updateLayer(1, { text: 'Save $8K' })
+  const content = host.querySelector<HTMLInputElement>('input[aria-label="Content"]')!
+  for (const mode of ['capitalize', 'uppercase', 'lowercase', 'none']) {
+    studio.updateLayer(1, { textTransform: mode })
+    await Vue.nextTick()
+    expect(content.style.textTransform).toBe(mode)
+    expect(content.value).toBe('Save $8K')
+  }
+})
