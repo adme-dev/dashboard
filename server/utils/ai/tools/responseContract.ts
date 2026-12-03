@@ -191,6 +191,14 @@ export function evaluateHalt(
      * healthy one. Omit / `'all'` for portfolio reads, which gate on every platform and name the culprit.
      */
     platform?: string | null
+    /**
+     * ISO instant at which a CLOSED reporting range ended. The spend sync only re-writes the
+     * current month, so rows for a finished range stop being re-synced once the month rolls over.
+     * When the newest sync landed at or after this instant, the range's figures were captured
+     * after it closed and are final — the rolling `haltAfterHours` age check does not apply.
+     * A range whose newest sync predates its end (sync stopped mid-range) still halts.
+     */
+    rangeClosedAt?: string | null
   },
 ): HaltVerdict {
   const nowMs = (options.now ?? new Date()).getTime()
@@ -204,7 +212,9 @@ export function evaluateHalt(
     }
   }
   const lastMs = Date.parse(freshness.lastSyncedAt)
-  if (!Number.isFinite(lastMs) || nowMs - lastMs > haltAfterHours * 3_600_000) {
+  const closedMs = options.rangeClosedAt ? Date.parse(options.rangeClosedAt) : Number.NaN
+  const settledClosedRange = Number.isFinite(lastMs) && Number.isFinite(closedMs) && closedMs <= nowMs && lastMs >= closedMs
+  if (!Number.isFinite(lastMs) || (!settledClosedRange && nowMs - lastMs > haltAfterHours * 3_600_000)) {
     return {
       halted: true,
       haltReason: 'stale_sync',
@@ -304,11 +314,14 @@ export function evaluatePlatformScopedHalt<T>(
     now?: Date
     coverageDelta?: CoverageDeltaMap
     coverageDropHaltPct?: number
+    /** See evaluateHalt `rangeClosedAt`. */
+    rangeClosedAt?: string | null
   },
 ): PlatformScopedHalt<T> {
   const all = [...rows]
   const haltOptions = {
     haltAfterHours: options.haltAfterHours,
+    rangeClosedAt: options.rangeClosedAt ?? null,
     now: options.now,
     coverageDelta: options.coverageDelta ?? null,
     coverageDropHaltPct: options.coverageDropHaltPct,

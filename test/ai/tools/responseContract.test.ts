@@ -251,3 +251,20 @@ describe('evaluatePlatformScopedHalt', () => {
     expect(result.unavailablePlatforms.map(u => u.platform).sort()).toEqual(['meta', 'unattributed_platform'])
   })
 })
+
+describe('evaluateHalt rangeClosedAt', () => {
+  const now = new Date('2026-12-03T05:00:00Z')
+  const fresh = (lastSyncedAt: string) => ({ lastSyncedAt, oldestSyncedAt: lastSyncedAt, staleRowCount: 1, stalenessThresholdHours: 48, freshness: 'stale' as const })
+  it('does not age-halt a closed range synced after it closed', async () => {
+    const { evaluateHalt } = await import('~~/server/utils/ai/tools/responseContract')
+    expect(evaluateHalt(fresh('2026-12-01T19:18:00Z'), { haltAfterHours: 23.5, now, rangeClosedAt: '2026-11-30T14:00:00.000Z' })).toEqual({ halted: false })
+  })
+  it('age-halts when the sync predates the range close', async () => {
+    const { evaluateHalt } = await import('~~/server/utils/ai/tools/responseContract')
+    expect(evaluateHalt(fresh('2026-11-29T19:18:00Z'), { haltAfterHours: 23.5, now, rangeClosedAt: '2026-11-30T14:00:00.000Z' })).toMatchObject({ halted: true, haltReason: 'stale_sync' })
+  })
+  it('ignores a range close in the future (open range keeps the rolling gate)', async () => {
+    const { evaluateHalt } = await import('~~/server/utils/ai/tools/responseContract')
+    expect(evaluateHalt(fresh('2026-12-01T19:18:00Z'), { haltAfterHours: 23.5, now, rangeClosedAt: '2026-12-03T14:00:00.000Z' })).toMatchObject({ halted: true, haltReason: 'stale_sync' })
+  })
+})
