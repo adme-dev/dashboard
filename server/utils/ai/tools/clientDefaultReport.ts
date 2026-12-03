@@ -62,6 +62,125 @@ const defaultDeps: ClientDefaultReportDeps = {
   fetch: defaultFetch
 }
 
+/** Matches the ga4-dimensions pageSize maximum and the 1,000-row live GA4 window. */
+const GA4_PAID_SEARCH_PAGE_LIMIT = 100
+const GA4_PAID_SEARCH_MAX_PAGES = 10
+const PAID_SEARCH_PARTIAL_NOTICE = 'Paid Search page paths are incomplete. The rows are a verified prefix of the ranked set.'
+
+interface PaidSearchPageRow {
+  rank: number
+  dimensionValue: string
+}
+
+interface PaidSearchPagesPayload {
+  mapped?: boolean
+  incomplete?: boolean
+  truncated?: boolean
+  totalRows?: number
+  matchedRows?: number
+  page?: number
+  pageSize?: number
+  totalPages?: number
+  rows?: PaidSearchPageRow[]
+  notice?: string | null
+}
+
+function asPagesPayload(value: unknown): PaidSearchPagesPayload | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const payload = value as PaidSearchPagesPayload
+  if (payload.rows != null && !Array.isArray(payload.rows)) return null
+  return payload
+}
+
+function verifiedPrefix(rows: readonly PaidSearchPageRow[]): PaidSearchPageRow[] {
+  const seen = new Set<string>()
+  const prefix: PaidSearchPageRow[] = []
+  for (const row of rows) {
+    if (!row || typeof row.rank !== 'number' || typeof row.dimensionValue !== 'string') break
+    if (row.rank !== prefix.length + 1 || seen.has(row.dimensionValue)) break
+    seen.add(row.dimensionValue)
+    prefix.push(row)
+  }
+  return prefix
+}
+
+function withPaidSearchRows(
+  base: PaidSearchPagesPayload,
+  rows: PaidSearchPageRow[],
+  complete: boolean
+): PaidSearchPagesPayload {
+  if (!complete) {
+    return {
+      ...base,
+      incomplete: true,
+      page: 1,
+      pageSize: rows.length > 0 ? rows.length : base.pageSize,
+      rows,
+      notice: PAID_SEARCH_PARTIAL_NOTICE
+    }
+  }
+  return {
+    ...base,
+    incomplete: false,
+    page: 1,
+    pageSize: rows.length,
+    totalPages: rows.length > 0 ? 1 : 0,
+    rows
+  }
+}
+
+/**
+ * Follow the authorised dimensions pages for one selected client and date range.
+ * The print loader stays on its first page. This runs only for MCP detail=full.
+ * A later page that fails, repeats, or breaks rank order stays incomplete and
+ * returns only the verified prefix.
+ */
+export async function completeGa4PaidSearchPages(
+  value: unknown,
+  fetchPage: (page: number) => Promise<unknown>
+): Promise<unknown> {
+  const first = asPagesPayload(value)
+  if (!first?.mapped || first.incomplete === true || typeof first.matchedRows !== 'number' || first.matchedRows < 0) {
+    return value
+  }
+  const initialRows = Array.isArray(first.rows) ? first.rows : []
+  const initialPrefix = verifiedPrefix(initialRows)
+  if (initialPrefix.length === first.matchedRows) return value
+
+  const pageCount = Math.min(
+    GA4_PAID_SEARCH_MAX_PAGES,
+    Math.max(1, Math.ceil(first.matchedRows / GA4_PAID_SEARCH_PAGE_LIMIT))
+  )
+  const collected: PaidSearchPageRow[] = []
+  let template = first
+  for (let page = 1; page <= pageCount; page++) {
+    let body: unknown
+    try {
+      body = await fetchPage(page)
+    } catch {
+      return withPaidSearchRows(template, verifiedPrefix(collected.length ? collected : initialRows), false)
+    }
+    const payload = asPagesPayload(body)
+    if (
+      !payload?.mapped
+      || payload.incomplete === true
+      || payload.matchedRows !== first.matchedRows
+      || payload.totalRows !== first.totalRows
+      || !Array.isArray(payload.rows)
+    ) {
+      return withPaidSearchRows(template, verifiedPrefix(collected.length ? collected : initialRows), false)
+    }
+    if (payload.page !== page) break
+    template = { ...template, ...payload }
+    collected.push(...payload.rows)
+    const prefix = verifiedPrefix(collected)
+    if (prefix.length !== collected.length) return withPaidSearchRows(template, prefix, false)
+    if (prefix.length >= first.matchedRows || (payload.totalPages ?? 0) <= page) break
+  }
+  const prefix = verifiedPrefix(collected)
+  return withPaidSearchRows(template, prefix, prefix.length === first.matchedRows)
+}
+
 function sourceValue(source: unknown) {
   if (source && typeof source === 'object' && 'status' in source) {
     const settled = source as PromiseSettledResult<unknown>
@@ -109,6 +228,20 @@ export async function getClientDefaultReport(
       dates
     )
     if (!sources) return fail('The default client report was superseded. Retry the read.', 'report_superseded')
+    if (args.detail === 'full' && sources.ga4PaidSearchPages.status === 'fulfilled') {
+      const completed = await completeGa4PaidSearchPages(
+        sources.ga4PaidSearchPages.value,
+        page => deps.fetch(access.sessionToken, '/api/portal/analytics/ga4-dimensions', {
+          startDate: args.startDate,
+          endDate: args.endDate,
+          scope: 'paid_search',
+          dimension: 'pagePath',
+          page,
+          pageSize: GA4_PAID_SEARCH_PAGE_LIMIT
+        })
+      )
+      sources.ga4PaidSearchPages = { status: 'fulfilled', value: completed }
+    }
     return ok({
       client: access.client,
       ...dates,
@@ -123,7 +256,7 @@ export async function getClientDefaultReport(
 
 export const clientDefaultReportTool: AiTool<Args> = {
   name: 'get_client_default_report',
-  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=summary returns the core report and executive context for voice; detail=full returns all standard channel, GA4, first-party, conversion and glossary sources with per-section availability. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
+  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   returnsUntrusted: true,
