@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shapeClip } from '~~/shared/bannerShapes'
 import { bannerCornerRadii } from '~~/shared/bannerCornerRadii'
 import { effectStyleFromLayer } from '~~/shared/bannerEffects'
 import type { Layer } from '~/types/banner-studio'
@@ -18,6 +19,7 @@ const effects = computed(() => effectStyleFromLayer(props.layer as unknown as Re
     class="w-full h-full pointer-events-none"
     :style="{
       background: displayFillColor,
+      clipPath: shapeClip(layer.rectShape),
       borderRadius: layer.rectShape === 'ellipse' ? '50%' : bannerCornerRadii(layer.cornerRadii) ?? `${layer.borderRadius ?? 0}px`,
       filter: effects.visualFilter
     }"

@@ -90,3 +90,17 @@ it('shares a temporary layer selection between the canvas and timeline', () => {
   expect(studio.state.selectedLayerId).toBeNull()
   expect(studio.state.multiSelectedLayerIds).toEqual([])
 })
+
+it('scales an ungrouped selection together and applies entrance and exit to independent timelines', () => {
+  const { studio, groups } = setup()
+  const selected = studio.activeLayers.value.slice(0, 2)
+  expect(groups.resizeSelection(selected, 2)).toBe(true)
+  expect(selected.map(({ x, w, timelineGroup }) => [x, w, !!timelineGroup])).toEqual([[10, 200, false], [30, 200, false]])
+  expect(groups.animateSelection(selected, 'in', 'slideL')).toBe(true)
+  expect(selected.map(layer => layer.animationClips![0]!.start)).toEqual([1, 2])
+  expect(groups.animateSelection(selected, 'out', 'fadeOut')).toBe(true)
+  expect(selected.map(layer => layer.animationClips!.at(-1)!.end)).toEqual([3, 4])
+  expect(studio.activeLayers.value[2]!.w).toBe(100)
+  locked = true
+  expect(groups.resizeSelection(selected, 2)).toBe(false)
+})

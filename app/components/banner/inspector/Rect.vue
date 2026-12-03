@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { shapeOptions } from '~~/shared/bannerShapes'
 import type { Layer } from '~/types/banner-studio'
 
-const { selectedLayer, updateLayer } = useBannerStudio()
+const { state, selectedLayer, updateLayer } = useBannerStudio()
 
 function set<K extends keyof Layer>(key: K, val: Layer[K]) {
   if (!selectedLayer.value) return
@@ -47,9 +48,9 @@ function setBlur(val: string | number) {
           <USelect
             size="xs"
             class="w-full"
-            :items="[{ label: 'Rectangle', value: 'rect' }, { label: 'Ellipse', value: 'ellipse' }]"
+            :items="[...shapeOptions]"
             :model-value="selectedLayer.rectShape ?? 'rect'"
-            @update:model-value="v => set('rectShape', v === 'ellipse' ? 'ellipse' : undefined)"
+            @update:model-value="v => set('rectShape', v === 'rect' ? undefined : v)"
           />
         </UFormField>
         <div v-if="selectedLayer.cornerRadii && selectedLayer.rectShape !== 'ellipse'" class="grid grid-cols-2 gap-2">
@@ -81,6 +82,7 @@ function setBlur(val: string | number) {
         <p v-else class="text-xs text-dimmed">
           Imported filter: {{ selectedLayer.visualFilter }}
         </p>
+        <BannerSaveShape v-if="state.project?.id" :key="selectedLayer.id" :layer="selectedLayer" :project-id="state.project.id" />
         <p class="text-xs text-dimmed">
           Shape and blur apply to this layout.
         </p>

@@ -73,7 +73,7 @@ function flip(key: 'flipX' | 'flipY') {
           />
         </div>
       </UFormField>
-      <UFormField v-if="!selectedLayer.isMask && (selectedLayer.type === 'image' || selectedLayer.type === 'video')" label="Blend mode">
+      <UFormField v-if="!selectedLayer.isMask && ['image', 'video', 'rect'].includes(selectedLayer.type)" label="Blend mode">
         <USelect
           :model-value="selectedLayer.mixBlendMode ?? 'normal'"
           :items="blendOptions"

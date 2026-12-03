@@ -246,6 +246,15 @@ export function useBannerStudio() {
     return placeLayer(targetKey, allLayouts, format => bannerAssetLayer(asset, format), point)
   }
 
+  function addLibraryShape(shape: import('~~/shared/bannerShapePreset').SavedBannerShape) {
+    return placeLayer(state.activeKey, state.layoutView === 'all', format => {
+      const scale = Math.min(1, format.w / shape.style.w, format.h / shape.style.h)
+      const w = Math.max(1, Math.round(shape.style.w * scale))
+      const h = Math.max(1, Math.round(shape.style.h * scale))
+      return { ...shape.style, type: 'rect', name: shape.name, w, h, x: Math.round((format.w - w) / 2), y: Math.round((format.h - h) / 2) }
+    })
+  }
+
   function addTextToLayouts(text: Partial<Layer>) {
     return placeLayer(state.activeKey, true, (format) => {
       const w = Math.min(format.w, text.w ?? 200)
@@ -297,7 +306,7 @@ export function useBannerStudio() {
           ...partial,
           id: nextId(), linkId,
           zIndex: Math.max(0, ...board.layers.filter(item => !item.slideTransitionFor).map(item => item.zIndex)) + 1,
-          opacity: 1,
+          opacity: partial.opacity ?? 1,
           startTime: hasMultipleSlides ? slide.start : 0,
           endTime,
           ...(hasMultipleSlides ? { slideId: slide.id, clipToPresence: true } : {})
@@ -1577,6 +1586,7 @@ export function useBannerStudio() {
     addLayer,
     addMotorStackImageToAllLayouts,
     addMediaToLayouts,
+    addLibraryShape,
     addTextToLayouts,
     setArtboardBackground,
     addBrandLogoToAllLayouts,

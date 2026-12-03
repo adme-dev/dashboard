@@ -1,4 +1,6 @@
-import type { Layer } from '~/types/banner-studio'
+import { applyTimelineEntrance } from '~/utils/banner-timeline-presets'
+import { addEndAnimation } from '~/utils/banner-timeline-edit'
+import type { AnimInType, AnimOutType, Layer } from '~/types/banner-studio'
 import { retimeLayerPresence } from '~/utils/banner-timeline-edit'
 import { layerSlideId, resolveSlides, slideRanges } from '~/utils/banner-slides'
 
@@ -56,5 +58,37 @@ export function useBannerTimelineGroups() {
     return apply(members, members.map(layer => ({ x: layer.x + dx, y: layer.y + dy })))
   }
 
-  return { groupLayers, ungroupLayers, moveGroup, translateGroup, renameGroup, canEditGroup: editable }
+  function resizeSelection(layers: Layer[], factor: number) {
+    if (!editable(layers) || !Number.isFinite(factor) || factor < 0.01 || factor > 10 || factor === 1) return false
+    const left = Math.min(...layers.map(layer => layer.x))
+    const top = Math.min(...layers.map(layer => layer.y))
+    const changes = layers.map(layer => {
+      const change: Partial<Layer> = {
+        x: Math.round(left + (layer.x - left) * factor), y: Math.round(top + (layer.y - top) * factor),
+        w: Math.max(1, Math.round(layer.w * factor)), h: Math.max(1, Math.round(layer.h * factor))
+      }
+      for (const key of ['fontSize', 'lineBoxFontSize', 'borderRadius', 'borderWidth'] as const) {
+        if (layer[key] !== undefined) change[key] = layer[key]! * factor
+      }
+      if (layer.cornerRadii) change.cornerRadii = layer.cornerRadii.map(value => value * factor) as Layer['cornerRadii']
+      if (layer.motionPath) change.motionPath = layer.motionPath.map(point => ({ x: point.x * factor, y: point.y * factor }))
+      if (layer.keyframes) {
+        change.keyframes = { ...layer.keyframes }
+        for (const axis of ['x', 'y'] as const) {
+          if (layer.keyframes[axis]) change.keyframes[axis] = layer.keyframes[axis]!.map(frame => ({ ...frame, value: frame.value * factor }))
+        }
+      }
+      return change
+    })
+    return apply(layers, changes)
+  }
+
+  function animateSelection(layers: Layer[], direction: 'in' | 'out', preset: string) {
+    const changes = layers.map(layer => direction === 'in'
+      ? applyTimelineEntrance(layer, preset as AnimInType)
+      : addEndAnimation(layer, preset as AnimOutType))
+    return changes.every(change => Object.keys(change).length) && apply(layers, changes)
+  }
+
+  return { resizeSelection, animateSelection, groupLayers, ungroupLayers, moveGroup, translateGroup, renameGroup, canEditGroup: editable }
 }
