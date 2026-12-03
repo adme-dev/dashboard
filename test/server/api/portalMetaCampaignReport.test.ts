@@ -538,8 +538,9 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     expect(res.incomplete).toBe(true)
     expect(res.liveDetailUnavailable).toBe(true)
     expect(res.coverageNotes.join(' ')).toMatch(/did not return live detail.*recorded Meta delivery exists/)
-    // 1 filtered account read + 1 campaign-node read per campaign + 1 unfiltered sync-shaped read.
-    expect(mocks.ofetch).toHaveBeenCalledTimes(4)
+    // 1 filtered account read + 1 rich campaign-node read per campaign + 1 unfiltered
+    // sync-shaped read + 1 lean campaign-node read per campaign.
+    expect(mocks.ofetch).toHaveBeenCalledTimes(6)
     const syncCall = mocks.ofetch.mock.calls[3]!
     expect(syncCall[1].query.filtering).toBeUndefined()
     expect(syncCall[1].query.level).toBe('campaign')
@@ -984,6 +985,44 @@ describe('metaClientReport pure helpers', () => {
     expect(coveredSpend.rows.map(row => row.campaign_id)).toEqual(['111'])
     expect(coveredSpend.rows[0]?.reach).toBeUndefined()
     expect(coveredSpendFetcher.mock.calls.some(call => call[1]?.query?.level === 'account' && !call[1]?.query?.filtering)).toBe(false)
+  })
+
+  it('reads known campaigns with the spend-sync field set when account insights stay empty', async () => {
+    const mockFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      const fields = String(query.fields ?? '')
+      if (query.filtering || !String(url).includes('/111/insights')) return { data: [] }
+      if (fields.includes('inline_link_clicks')) return { data: [] }
+      return {
+        data: [{
+          campaign_id: '111',
+          campaign_name: 'Dealer',
+          spend: '10.00',
+          impressions: '100',
+          clicks: '4',
+          actions: [
+            { action_type: 'link_click', value: '3' },
+            { action_type: 'landing_page_view', value: '2' }
+          ]
+        }]
+      }
+    })
+
+    const res = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'campaign',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: mockFetcher as unknown as typeof import('ofetch').ofetch
+    })
+
+    expect(res.usedCampaignFallback).toBe(true)
+    expect(res.rows.map(row => row.campaign_id)).toEqual(['111'])
+    const leanCall = mockFetcher.mock.calls.find(call => String(call[0]).includes('/111/insights') && !String(call[1]?.query?.fields).includes('inline_link_clicks'))
+    expect(leanCall?.[1].query.fields).toBe('campaign_id,campaign_name,date_start,date_stop,spend,impressions,clicks,actions,action_values')
+    expect(mockFetcher.mock.calls.some(call => call[1]?.query?.level === 'account')).toBe(false)
   })
 
   it('stays empty when the sync-shaped retry fails', async () => {
