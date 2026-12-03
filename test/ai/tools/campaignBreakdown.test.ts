@@ -376,6 +376,37 @@ describe('getCampaignBreakdown', () => {
       expect(d.coverage.expected).toBe(3)
     })
 
+    it('serves a closed range whose newest sync landed after the range ended, however old', async () => {
+      // November 2026 report pulled on 3 Dec: rollover means November rows were last synced 1 Dec.
+      const closed = rows.map(row => ({ ...row, lastSyncedAt: row.platform === 'google' ? '2026-11-30T21:51:00Z' : '2026-12-01T19:18:00Z' }))
+      const d = data(await getCampaignBreakdown({ startDate: '2026-11-01', endDate: '2026-11-30' }, ctx, deps({
+        breakdown: vi.fn().mockResolvedValue({ campaigns: closed, total: closed.length }),
+        now: () => new Date('2026-12-03T05:00:00Z'),
+      })))
+      expect(d.halted).toBe(false)
+      expect(d.campaigns).toHaveLength(3)
+    })
+
+    it('still halts a closed range whose newest sync predates the range end', async () => {
+      const stopped = rows.map(row => ({ ...row, lastSyncedAt: '2026-11-20T21:51:00Z' }))
+      const d = data(await getCampaignBreakdown({ startDate: '2026-11-01', endDate: '2026-11-30' }, ctx, deps({
+        breakdown: vi.fn().mockResolvedValue({ campaigns: stopped, total: stopped.length }),
+        now: () => new Date('2026-12-03T05:00:00Z'),
+      })))
+      expect(d.halted).toBe(true)
+      expect(d.haltReason).toBe('stale_sync')
+    })
+
+    it('still halts a closed range synced before the final local day ended', async () => {
+      // 2026-11-30T13:30Z is 00:30 AEDT on 1 Dec but before midnight AEST — not provably complete.
+      const early = rows.map(row => ({ ...row, lastSyncedAt: '2026-11-30T13:30:00Z' }))
+      const d = data(await getCampaignBreakdown({ startDate: '2026-11-01', endDate: '2026-11-30' }, ctx, deps({
+        breakdown: vi.fn().mockResolvedValue({ campaigns: early, total: early.length }),
+        now: () => new Date('2026-12-03T05:00:00Z'),
+      })))
+      expect(d.halted).toBe(true)
+    })
+
     it('reports halted:false and declares a truncated source window', async () => {
       const d = data(await getCampaignBreakdown({}, ctx, deps({
         breakdown: vi.fn().mockResolvedValue({ campaigns: rows, total: 250 }),

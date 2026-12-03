@@ -274,6 +274,16 @@ function defaultPeriod() {
   return { start: format(new Date(now.getFullYear(), now.getMonth(), 1)), end: format(now) }
 }
 
+/**
+ * Instant the requested range closed: midnight after `end`, taken at UTC+10 (AEST). For the
+ * agency's eastern-AU accounts that is at or after the real local day end (AEST/AEDT), so a sync at
+ * or after this instant captured the whole final day.
+ */
+export function rangeClosedAt(end: string): string {
+  const nextDay = new Date(Date.parse(`${end}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  return new Date(`${nextDay}T00:00:00+10:00`).toISOString()
+}
+
 function previousPeriod(start: string, end: string) {
   const startTime = Date.parse(`${start}T00:00:00Z`)
   const endTime = Date.parse(`${end}T00:00:00Z`)
@@ -436,6 +446,9 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
       platforms: ['meta', 'google'],
       requestedPlatform: args.platform ?? null,
       haltAfterHours: PACING_HALT_HOURS,
+      // A finished range is no longer re-synced after month rollover; figures synced after it
+      // closed are final, so it is not held to the rolling 23.5h age gate.
+      rangeClosedAt: rangeClosedAt(period.end),
       now: deps.now?.(),
       coverageDelta: coverageDelta as Record<string, { deltaPct?: number | null, staleBaseline?: boolean }> | null,
     })
