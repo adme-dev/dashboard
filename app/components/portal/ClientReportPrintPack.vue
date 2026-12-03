@@ -2,6 +2,7 @@
 import ClientReportFirstPage from './ClientReportFirstPage.vue'
 import { buildClientReportFirstPage } from '~/utils/clientReportFirstPage'
 import ClientReportFirstPartyActivity from './ClientReportFirstPartyActivity.vue'
+import type { MetaEngagement, MetaEngagementFigures } from '~/utils/clientReportMetaEngagement'
 import { buildFirstPartyViewModel, hasClientFacingFirstPartyData, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
 import {
   CLIENT_REPORT_PRINT_LIMITS,
@@ -335,6 +336,8 @@ export interface ClientReportPrintPackData {
   googleSearchAdGroups: GoogleDetailResponse | null
   googleSearchKeywords: GoogleDetailResponse | null
   metaLeadSplit?: { onsite: number, website: number } | null
+  /** Live Meta reach / link clicks / landing-page views; figures are null when not fully reported. */
+  metaEngagement?: MetaEngagement | null
   meta: MetaReportPayload | null
   ga4All: Ga4SummaryPayload | null
   ga4PaidSearch: Ga4SummaryPayload | null
@@ -653,6 +656,32 @@ const metaCampaigns = computed(() => {
     .filter(r => r.level === 'Campaign' && r.period === 'Selected')
     .sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0))
   return boundPrintRows(rows, CLIENT_REPORT_PRINT_LIMITS.campaigns, 'Meta campaigns', 'Meta Campaign CSV')
+})
+
+// Reach, link clicks and landing-page views: only metrics Meta actually reported are shown.
+const META_ENGAGEMENT_METRICS: Array<{ key: keyof Omit<MetaEngagementFigures, 'currency'>, label: string, money?: boolean }> = [
+  { key: 'reach', label: 'Reach' },
+  { key: 'linkClicks', label: 'Link clicks' },
+  { key: 'landingPageViews', label: 'Landing-page views' },
+  { key: 'costPerLandingPageView', label: 'Cost / landing-page view', money: true }
+]
+function fmtMetaEngagement(f: MetaEngagementFigures | null | undefined, m: typeof META_ENGAGEMENT_METRICS[number]): string {
+  if (!f) return '—'
+  return m.money ? fmtMoney(f[m.key], f.currency) : fmtInt(f[m.key])
+}
+const metaEngagementTotals = computed(() => {
+  const e = props.pack.metaEngagement
+  if (!e?.selected) return null
+  const metrics = META_ENGAGEMENT_METRICS.filter(m => e.selected![m.key] != null)
+  return metrics.length ? { selected: e.selected, previous: e.previous, metrics } : null
+})
+const metaEngagementCampaigns = computed(() => {
+  const byName = props.pack.metaEngagement?.campaigns || {}
+  const rows = metaCampaigns.value.rows
+    .map(c => ({ campaign: c.campaign || 'Unnamed campaign', figures: c.campaign ? byName[c.campaign] : undefined }))
+    .filter((r): r is { campaign: string, figures: MetaEngagementFigures } => Boolean(r.figures))
+  const metrics = META_ENGAGEMENT_METRICS.filter(m => rows.some(r => r.figures[m.key] != null))
+  return rows.length && metrics.length ? { rows, metrics } : null
 })
 
 // --- GA4 & Paid Search GA4 ---
@@ -1486,6 +1515,52 @@ const firstPage = computed(() => buildClientReportFirstPage({
         </tbody>
       </table>
 
+      <template v-if="metaEngagementTotals">
+        <h3>
+          Reach &amp; landing-page views
+        </h3>
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th>
+                Reporting period
+              </th>
+              <th v-for="m in metaEngagementTotals.metrics" :key="m.key" class="num">
+                {{ m.label }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Selected · {{ metaSelected.start }} – {{ metaSelected.end }}
+              </td>
+              <td v-for="m in metaEngagementTotals.metrics" :key="m.key" class="num">
+                {{ fmtMetaEngagement(metaEngagementTotals.selected, m) }}
+              </td>
+            </tr>
+            <tr v-if="metaPrevious && metaEngagementTotals.previous">
+              <td>
+                Previous · {{ metaPrevious.start }} – {{ metaPrevious.end }}
+              </td>
+              <td v-for="m in metaEngagementTotals.metrics" :key="m.key" class="num">
+                {{ fmtMetaEngagement(metaEngagementTotals.previous, m) }}
+              </td>
+            </tr>
+            <tr v-if="metaPrevious && metaEngagementTotals.previous" class="print-delta-row">
+              <td>
+                Relative change
+              </td>
+              <td v-for="m in metaEngagementTotals.metrics" :key="m.key" class="num">
+                {{ m.money
+                  ? formatMonetaryRelativeChange(metaEngagementTotals.selected[m.key], metaEngagementTotals.selected.currency, metaEngagementTotals.previous[m.key], metaEngagementTotals.previous.currency)
+                  : formatRelativeChange(metaEngagementTotals.selected[m.key], metaEngagementTotals.previous[m.key]) }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+
       <h3>
         Meta campaigns
       </h3>
@@ -1550,7 +1625,37 @@ const firstPage = computed(() => buildClientReportFirstPage({
       <p v-if="metaCampaigns.caption" class="print-bounded-note">
         {{ metaCampaigns.caption }}
       </p>
-      <p class="print-footnote">
+      <template v-if="metaEngagementCampaigns">
+        <h3>
+          Meta campaign reach &amp; landing-page views · {{ metaSelected.start }} – {{ metaSelected.end }}
+        </h3>
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th>
+                Campaign
+              </th>
+              <th v-for="m in metaEngagementCampaigns.metrics" :key="m.key" class="num">
+                {{ m.label }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(r, idx) in metaEngagementCampaigns.rows" :key="r.campaign + idx">
+              <td>
+                {{ r.campaign }}
+              </td>
+              <td v-for="m in metaEngagementCampaigns.metrics" :key="m.key" class="num">
+                {{ fmtMetaEngagement(r.figures, m) }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+      <p v-if="metaEngagementTotals || metaEngagementCampaigns" class="print-footnote">
+        Spend is calculated as the sum of rounded daily rows and may differ from the provider monthly aggregate by cents. Meta-reported conversions and CRM leads are reported separately. Reach, link clicks and landing-page views are read live from Meta for each period; reach is period-unique and is not summed across accounts. Frequency, video views and ad-set/placement detail are available in the portal Meta Ads view and CSV exports.
+      </p>
+      <p v-else class="print-footnote">
         Spend is calculated as the sum of rounded daily rows and may differ from the provider monthly aggregate by cents. Meta-reported conversions and CRM leads are reported separately. Period-unique reach, frequency, link clicks, landing-page views, video views and ad-set/placement detail are available in the portal Meta Ads view and CSV exports.
       </p>
     </section>

@@ -8,6 +8,8 @@
  * what is kept, so the resolved sources match a serial load exactly.
  */
 
+import { buildMetaEngagement, metaReportWindows, type MetaDetailPayload, type MetaEngagement } from '~/utils/clientReportMetaEngagement'
+
 export type PrintFetcher = (url: string, query: Record<string, unknown>) => Promise<unknown>
 
 export interface PrintCoreSignals {
@@ -26,6 +28,7 @@ export interface ClientReportPrintSources<TCore> {
   googlePmax: PromiseSettledResult<unknown>
   googleSearch: PromiseSettledResult<unknown>
   metaActions: PromiseSettledResult<unknown>
+  metaEngagement: MetaEngagement | null
   meta: PromiseSettledResult<unknown>
   ga4All: PromiseSettledResult<unknown>
   gbp: PromiseSettledResult<unknown>
@@ -107,9 +110,24 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
   const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls] = await channelPromise
   if (!isCurrent()) return null
 
-  const metaActions = core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0)
-    ? (await Promise.allSettled([fetcher('/api/portal/analytics/meta-campaign-detail', { ...dates, detail: 'actions' })]))[0]!
-    : NOT_NEEDED
+  const metaActive = Boolean(core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0))
+  const metaDetail = (q: Record<string, unknown>) => fetcher('/api/portal/analytics/meta-campaign-detail', q)
+  const optionalMetaDetail = (q: Record<string, unknown>) => metaDetail(q).then(v => v as MetaDetailPayload, () => null)
+  const windows = metaReportWindows(meta!.status === 'fulfilled' ? meta!.value : null)
+  const [metaActions, metaEngagement] = await Promise.all([
+    metaActive
+      ? Promise.allSettled([metaDetail({ ...dates, detail: 'actions' })]).then(r => r[0]!)
+      : Promise.resolve(NOT_NEEDED),
+    // Reach, link clicks and landing-page views come from the same live loader as the portal Meta Ads view.
+    metaActive && windows.selected
+      ? Promise.all([
+          optionalMetaDetail({ ...dates, detail: 'account' }),
+          windows.previous ? optionalMetaDetail({ ...windows.previous, detail: 'account' }) : Promise.resolve(null),
+          optionalMetaDetail({ ...dates, detail: 'campaign' })
+        ]).then(([selectedAccount, previousAccount, selectedCampaign]) =>
+          buildMetaEngagement({ selectedAccount, previousAccount, selectedCampaign }))
+      : Promise.resolve(null)
+  ])
   const needSearch = channelHasSearchRows(googleSearch!)
   const needGa4 = channelHasGa4(ga4All!)
   const [searchRes, ga4Res] = await Promise.all([
@@ -125,6 +143,7 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     googlePmax: googlePmax!,
     googleSearch: googleSearch!,
     metaActions,
+    metaEngagement,
     meta: meta!,
     ga4All: ga4All!,
     gbp: gbp!,
