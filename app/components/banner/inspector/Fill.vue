@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stopOpacity, withStopOpacity } from '~/utils/banner-stop-color'
 import { bannerGradientCss, readBannerGradient, type BannerGradient } from '~/utils/banner-fill'
 import { isBannerInlineTextColor } from '~~/shared/bannerTextColor.mjs'
 
@@ -34,6 +35,11 @@ function updateStop(index: number, change: Partial<BannerGradient['stops'][numbe
   setGradient({ ...gradient.value, stops: gradient.value.stops.map((stop, i) => i === index ? { ...stop, ...change } : stop) })
 }
 
+function changeStopColor(index: number, color?: string) {
+  const stop = gradient.value?.stops[index]
+  if (stop && color) updateStop(index, { color: withStopOpacity(color, stopOpacity(stop.color)) })
+}
+
 function updateAngle(value: string | number) {
   if (gradient.value && value !== '' && Number.isFinite(Number(value))) {
     setGradient({ ...gradient.value, angle: Math.max(-360, Math.min(360, Number(value))) })
@@ -64,6 +70,7 @@ function addStop() {
           <USelect aria-label="Fill type" class="w-full" size="xs" :items="[...modes]" :model-value="mode" @update:model-value="setMode" />
           <template v-if="mode === 'solid'">
             <UColorPicker :model-value="modelValue" @update:model-value="setSolid" />
+            <BannerColourDropper @pick="setSolid" />
             <UInput aria-label="Solid colour value" class="w-full" size="xs" :model-value="modelValue" @change="event => setSolid((event.target as HTMLInputElement).value.trim())" />
           </template>
           <template v-else-if="gradient">
@@ -78,13 +85,19 @@ function addStop() {
                     <span class="size-4 rounded-sm ring ring-inset ring-default" :style="{ background: stop.color }" />
                   </UButton>
                   <template #content>
-                    <UColorPicker class="p-3" :model-value="stop.color" @update:model-value="color => color && updateStop(index, { color })" />
+                    <UColorPicker class="p-3" :model-value="stop.color" @update:model-value="color => changeStopColor(index, color)" />
+                    <BannerColourDropper @pick="color => changeStopColor(index, color)" />
                   </template>
                 </UPopover>
                 <UInput :aria-label="`Stop ${index + 1} position (%)`" class="min-w-0 flex-1" type="number" size="xs" min="0" max="100" :model-value="stop.position" @change="event => updateStop(index, { position: Math.max(0, Math.min(100, Number((event.target as HTMLInputElement).value))) })" />
                 <span class="text-xs text-muted">%</span>
                 <UButton v-if="gradient.stops.length > 2" :aria-label="`Remove stop ${index + 1}`" icon="i-lucide-x" color="neutral" variant="ghost" size="xs" @click="setGradient({ ...gradient, stops: gradient.stops.filter((_, i) => i !== index) })" />
               </div>
+              <label class="mt-1 flex items-center gap-2 text-xs text-muted">
+                Opacity
+                <UInput :aria-label="`Stop ${index + 1} opacity (%)`" class="w-20" type="number" min="0" max="100" size="xs"
+                  :model-value="stopOpacity(stop.color)" @change="event => { const input = event.target as HTMLInputElement; if (input.value) updateStop(index, { color: withStopOpacity(stop.color, input.valueAsNumber) }) }" /> %
+              </label>
             </UFormField>
             <UButton v-if="gradient.stops.length < 6" label="Add stop" icon="i-lucide-plus" color="neutral" variant="ghost" size="xs" @click="addStop" />
           </template>

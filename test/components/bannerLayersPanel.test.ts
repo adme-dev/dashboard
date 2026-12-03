@@ -11,7 +11,7 @@ it('selects a layer and reorders by buttons or drag using layer ids', async () =
     { id: 17, type: 'text', name: 'Headline' }, { id: 3, type: 'image', name: 'Car' },
     { id: 9, type: 'audio', name: 'Music bed', audioAcrossSlides: true }
   ])
-  const state = Vue.reactive({ selectedLayerId: null as number | null, activeKey: 'mrec' })
+  const state = Vue.reactive({ selectedLayerId: null as number | null, multiSelectedLayerIds: [] as number[], activeKey: 'mrec' })
   const moveSlideLayer = vi.fn()
   const selectSlide = vi.fn()
   const slide = { id: 'a', name: 'Offer' }

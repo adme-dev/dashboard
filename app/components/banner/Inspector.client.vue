@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { useBannerTimelineGroups } from '~/composables/useBannerTimelineGroups'
 
-const { selectedLayer, selectedGroup, activeLayers, updateLayer } = useBannerStudio()
+const { state, selectedLayer, selectedGroup, activeLayers, updateLayer } = useBannerStudio()
 const { renameGroup, canEditGroup } = useBannerTimelineGroups()
 const groupMembers = computed(() => activeLayers.value.filter(layer => layer.timelineGroup?.id === selectedGroup.value?.id))
+const multiMembers = computed(() => activeLayers.value.filter(layer => state.multiSelectedLayerIds.includes(layer.id)))
 const { feedsState } = useBannerFeeds()
 
 const { inspectorTab: activeTab } = useBannerInspector()
@@ -31,6 +32,7 @@ watch(selectedLayer, (layer, previous) => {
 <template>
   <div class="h-full flex flex-col overflow-hidden">
     <!-- No selection: show Background tab directly -->
+    <template v-if="selectedGroup || multiMembers.length > 1">
     <div v-if="selectedGroup" class="flex items-center gap-2 border-b border-default p-3">
       <UIcon name="i-lucide-group" class="size-4 shrink-0" />
       <BannerEditableName
@@ -43,6 +45,9 @@ watch(selectedLayer, (layer, previous) => {
       />
       <span class="text-xs text-muted">{{ groupMembers.length }} layers</span>
     </div>
+    <p v-else class="px-3 pt-3 text-sm font-medium">{{ multiMembers.length }} layers selected</p>
+    <BannerSelectionControls :layers="selectedGroup ? groupMembers : multiMembers" />
+    </template>
     <template v-else-if="!selectedLayer">
       <!-- Tab bar with only Background active -->
       <div class="flex border-b border-default shrink-0">

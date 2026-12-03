@@ -183,7 +183,7 @@ export interface Layer {
   // Rect
   fillColor?: string
   /** Ellipse inscribed in the layer box (CSS 50% radii); borderRadius applies to rectangles only. */
-  rectShape?: 'rect' | 'ellipse'
+  rectShape?: import('../../shared/bannerShapes').BannerShape
   // Audio
   volume?: number       // 0-1, default 1
   muted?: boolean       // default false

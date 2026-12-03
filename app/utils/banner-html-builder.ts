@@ -1,3 +1,4 @@
+import { shapeClip } from '~~/shared/bannerShapes'
 import { bannerLetterSpacing } from '~~/shared/bannerLetterSpacing'
 import { bannerCornerRadii } from '~~/shared/bannerCornerRadii'
 import { bannerImageBackgroundCss } from '../../shared/bannerImageBackground.mjs'
@@ -303,6 +304,8 @@ export function buildBannerHTML(
         return visualLayer(`${style}background:${l.bgColor || '#000'};`)
       }
       if (l.type === 'rect') {
+        const clip = shapeClip(l.rectShape)
+        if (clip) style += `clip-path:${clip};`
         style += `background:${l.fillColor || 'transparent'};`
         if (l.rectShape === 'ellipse') style += 'border-radius:50%;'
         else if (bannerCornerRadii(l.cornerRadii)) style += `border-radius:${bannerCornerRadii(l.cornerRadii)};`

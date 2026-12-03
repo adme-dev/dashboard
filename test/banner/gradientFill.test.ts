@@ -47,3 +47,31 @@ it('renders backgrounds, button fills and shape fills in both HTML builders', ()
     expect(fills.filter(fill => fill === radial)).toHaveLength(2)
   }
 })
+
+it('reuses a saved editable shape on another project and renders it with its original fill and blend', async () => {
+  const { shapeStyle } = await import('../../shared/bannerShapePreset')
+  const { shapeClip } = await import('../../shared/bannerShapes')
+  const { withStopOpacity, stopOpacity } = await import('../../app/utils/banner-stop-color')
+  const transparent = withStopOpacity('#aabbcc', 0)
+  const half = withStopOpacity('#112233', 50)
+  expect(stopOpacity(transparent)).toBe(0)
+  expect(stopOpacity(half)).toBe(50)
+  const fill = bannerGradientCss({ type: 'linear', angle: 38, stops: [{ position: 0, color: transparent }, { position: 100, color: half }] })
+  const style = shapeStyle({ id: 4242, type: 'rect', timelineGroup: { id: 'old', name: 'Old' }, rectShape: 'sunburst', fillColor: fill, w: 70, h: 68, opacity: 0.6, mixBlendMode: 'multiply' } as Layer)
+  expect(style).not.toHaveProperty('timelineGroup')
+  const studio = useBannerStudio()
+  studio.loadProject({ id: 'destination', name: 'New project', canvasData: { mrec: { layers: [] }, leader: { layers: [] } } } as unknown as BannerProject)
+  studio.setLayoutView('all')
+  studio.addLibraryShape({ name: 'Offer burst', id: 'saved', style })
+  for (const [size, board] of Object.entries(studio.getCanvasData())) {
+    const layer = board.layers[0]!
+    expect(layer).toMatchObject({ name: 'Offer burst', opacity: 0.6, fillColor: fill, rectShape: 'sunburst' })
+    expect(layer.id).not.toBe(4242)
+    for (const build of [buildClientHTML, buildServerHTML]) {
+      const html = build(size, board.layers, { includeAnimations: false })
+      expect(html).toContain(shapeClip('sunburst'))
+      expect(html).toContain(fill)
+      expect(html).toContain('mix-blend-mode:multiply')
+    }
+  }
+})

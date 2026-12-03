@@ -246,6 +246,15 @@ export function useBannerStudio() {
     return placeLayer(targetKey, allLayouts, format => bannerAssetLayer(asset, format), point)
   }
 
+  function addLibraryShape(shape: import('~~/shared/bannerShapePreset').SavedBannerShape) {
+    placeLayer(state.activeKey, state.layoutView === 'all', format => {
+      const scale = Math.min(1, format.w / shape.style.w, format.h / shape.style.h)
+      const w = Math.max(1, Math.round(shape.style.w * scale))
+      const h = Math.max(1, Math.round(shape.style.h * scale))
+      return { ...shape.style, type: 'rect', name: shape.name, w, h, x: Math.round((format.w - w) / 2), y: Math.round((format.h - h) / 2) }
+    })
+  }
+
   function addTextToLayouts(text: Partial<Layer>) {
     return placeLayer(state.activeKey, true, (format) => {
       const w = Math.min(format.w, text.w ?? 200)
@@ -297,7 +306,7 @@ export function useBannerStudio() {
           ...partial,
           id: nextId(), linkId,
           zIndex: Math.max(0, ...board.layers.filter(item => !item.slideTransitionFor).map(item => item.zIndex)) + 1,
-          opacity: 1,
+          opacity: partial.opacity ?? 1,
           startTime: hasMultipleSlides ? slide.start : 0,
           endTime,
           ...(hasMultipleSlides ? { slideId: slide.id, clipToPresence: true } : {})
@@ -990,6 +999,40 @@ export function useBannerStudio() {
     }
   }
 
+  function copyAnimationToSizes() {
+    const source = selectedLayer.value
+    if (!source || source.type === 'audio' || source.slideTransitionFor) return 0
+    const sourceBoard = state.sets[state.activeKey]!
+    const owner = layerSlideId(sourceBoard, source)
+    const sourceSlide = resolveSlides(sourceBoard).findIndex(slide => slide.id === owner)
+    const uniqueName = sourceBoard.layers.filter(layer => layer.type === source.type && layer.name === source.name
+      && layerSlideId(sourceBoard, layer) === owner).length === 1
+    const realtime = useBannerRealtime()
+    const changes = state.setKeys.filter(key => key !== state.activeKey).flatMap(key => {
+      const board = state.sets[key]!
+      const slide = resolveSlides(board)[sourceSlide]
+      const peers = board.layers.filter(layer => layer.type === source.type && !layer.slideTransitionFor)
+      const linked = source.linkId ? peers.filter(layer => layer.linkId === source.linkId) : []
+      const matches = linked.length ? linked : peers.filter(layer => uniqueName && (sourceSlide < 0 || !!slide) && (!source.linkId || !layer.linkId)
+        && layer.name === source.name && layerSlideId(board, layer) === slide?.id)
+      if (matches.length !== 1) return []
+      const target = matches[0]!
+      if (target.locked || realtime.isLayerLockedByOther(target.id)) throw new Error('Unlock the matching layers before copying their animation.')
+      // Fit the source motion to the destination layer’s own time window.
+      const retimed = retimeLayerPresence(source, target.startTime, target.endTime)
+      const animation = { ...source, ...retimed }
+      const fields = ['animIn', 'animOut', 'ease', 'animOutEase', 'animInStart', 'animInDur', 'animOutStart', 'outDur',
+        'dur', 'wordPop', 'reveal', 'keyframes', 'animationClips', 'motionPath', 'motionPathTweens', 'motionPathCurviness', 'motionPathAutoRotate'] as const
+      const patch = Object.fromEntries(fields.map(field => [field, animation[field] == null ? undefined : JSON.parse(JSON.stringify(animation[field]))])) as Partial<Layer>
+      patch.opacityTrackSource = undefined
+      return [{ key, target, patch }]
+    })
+    if (!changes.length) return 0
+    withCanvasUndo(() => changes.forEach(({ target, patch }) => Object.assign(target, patch)))
+    changes.forEach(({ key, target, patch }) => realtime.sendLayerUpdate(target.id, key, patch))
+    return changes.length
+  }
+
   function pasteAnimation() {
     const l = selectedLayer.value
     if (!l || !animClipboard.value) return
@@ -1577,6 +1620,7 @@ export function useBannerStudio() {
     addLayer,
     addMotorStackImageToAllLayouts,
     addMediaToLayouts,
+    addLibraryShape,
     addTextToLayouts,
     setArtboardBackground,
     addBrandLogoToAllLayouts,
@@ -1609,6 +1653,7 @@ export function useBannerStudio() {
     // Animation clipboard
     copyAnimation,
     pasteAnimation,
+    copyAnimationToSizes,
     animClipboard,
     // Clipboard
     copyLayer,
