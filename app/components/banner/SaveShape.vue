@@ -24,8 +24,8 @@ async function save() {
   error.value = ''
   try {
     const style = shapeStyle(props.layer)
-    await $fetch('/api/agency/banner-studio/shapes', {
-      method: 'POST', body: { id: requestId, projectId: props.projectId, name: name.value.trim(), style }
+    await $fetch('/api/agency/banner-studio/effects/presets', {
+      method: 'POST', body: { kind: 'shape', id: requestId, projectId: props.projectId, name: name.value.trim(), style }
     })
     open.value = false
     toast.add({ title: 'Shape saved', description: 'Find it in Insert → Shapes & elements → Saved shapes.', color: 'success' })

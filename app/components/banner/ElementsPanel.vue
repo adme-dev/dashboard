@@ -11,7 +11,11 @@ const elements = computed(() => buildElementsLibrary(() => activeLayers.value))
 const projectId = computed(() => state.project?.id)
 const { data: saved, status, refresh } = await useAsyncData(
   () => 'banner-shapes-' + projectId.value,
-  () => projectId.value ? $fetch<SavedBannerShape[]>('/api/agency/banner-studio/shapes', { query: { projectId: projectId.value } }) : Promise.resolve([]),
+  async () => {
+    if (!projectId.value) return []
+    const { presets } = await $fetch<{ presets: SavedBannerShape[] }>('/api/agency/banner-studio/effects/presets', { query: { projectId: projectId.value, kind: 'shape' } })
+    return presets
+  },
   { lazy: true }
 )
 
