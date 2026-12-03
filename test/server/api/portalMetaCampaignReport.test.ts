@@ -8,9 +8,15 @@ import {
   fetchMetaReportInsights,
   formatMetaActId,
   isMetaTokenExpired,
+  isFullCalendarMonth,
   mergeScopedWindows,
-  parseMetaInsightMetrics
+  parseMetaInsightMetrics,
+  resolveSyncedMetaDetailFallback,
+  resolveSyncedMetaLandingPageViews
 } from '~~/server/utils/metaClientReport'
+import { buildMetaEngagement } from '~/utils/clientReportMetaEngagement'
+import { parseMetaAccountDetail, sumPixelActions } from '~/utils/clientReportAudiencePack'
+import { loadMonthlyLandingPageViews } from '~~/server/utils/reporting/clientReportAudience'
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -1044,5 +1050,435 @@ describe('metaClientReport pure helpers', () => {
     })
     expect(res.rows).toEqual([])
     expect(res.usedCampaignFallback).toBe(false)
+  })
+})
+
+describe('Synced monthly Meta snapshot fallback (datacenter egress recovery)', () => {
+  const novRange = 'startDate=2026-11-01&endDate=2026-11-30'
+
+  it('recovers full-month account reach, link clicks, LPV and cost when live egress returns empty', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      account_id: '216483139178346',
+      account_name: 'Courtney & Patterson Ford',
+      metadata: { actId: 'act_216483139178346', currency: 'AUD' },
+      windows: [{
+        start: '2026-11-01',
+        end: '2026-11-30',
+        ids: ['111', '222'],
+        storedSpend: 4718.33,
+        storedMonthlySpend: 4718.33,
+        storedImpressions: 528571,
+        syncedAccount: {
+          account_name: 'Courtney & Patterson Ford',
+          account_currency: 'AUD',
+          campaign_ids_key: '111,222',
+          spend: 4718.33,
+          impressions: 528571,
+          reach: 146040,
+          frequency: 3.619358,
+          clicks: 8848,
+          inline_link_clicks: 7986,
+          landing_page_views: 5589,
+          video_views: 41000,
+          video_thruplay: 15164,
+          actions: [
+            { action_type: 'link_click', value: '7986' },
+            { action_type: 'landing_page_view', value: '5589' },
+            { action_type: 'video_view', value: '41000' },
+            { action_type: 'lead', value: '45' },
+            { action_type: 'onsite_conversion.lead_grouped', value: '44' },
+            { action_type: 'offsite_conversion.fb_pixel_lead', value: '1' }
+          ],
+          video_thruplay_watched_actions: [{ action_type: 'video_view', value: '15164' }]
+        }
+      }]
+    })])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const res = await detail(makeEvent(novRange + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+      source: string
+      currency: string | null
+    }
+
+    expect(res.incomplete).toBe(false)
+    expect(res.liveDetailUnavailable).toBe(false)
+    expect(res.source).toBe('synced_monthly_snapshot')
+    expect(res.currency).toBe('AUD')
+    expect(res.rows).toHaveLength(1)
+
+    const byCol = Object.fromEntries(res.columns.map((c, i) => [c, res.rows[0]![i]]))
+    expect(byCol['Account']).toBe('Courtney & Patterson Ford')
+    expect(byCol['Spend']).toBe(4718.33)
+    expect(byCol['Period reach']).toBe(146040)
+    expect(byCol['Link clicks']).toBe(7986)
+    expect(byCol['Landing page views']).toBe(5589)
+    expect(byCol['ThruPlay']).toBe(15164)
+    expect(byCol['Meta leads']).toBe(45)
+
+    // CSV export succeeds once verified synced snapshot resolves.
+    const csv = String(await detail(makeEvent(novRange + '&detail=account&format=csv')))
+    expect(csv).toContain('Courtney & Patterson Ford,AUD,4718.33,528571,146040')
+  })
+
+  it('keeps multi-account period reach separate and never sums unique reach across accounts', async () => {
+    mocks.queryRows.mockResolvedValue([
+      activeScope({
+        id: 'conn-peninsula',
+        account_id: '640745089596557',
+        account_name: 'GWS Peninsula Honda',
+        metadata: { actId: 'act_640745089596557', currency: 'AUD' },
+        windows: [{
+          start: '2026-11-01',
+          end: '2026-11-30',
+          ids: ['120253155535130130'],
+          storedSpend: 952.73,
+          storedMonthlySpend: 952.73,
+          storedImpressions: 95170,
+          syncedAccount: {
+            account_name: 'GWS Peninsula Honda',
+            account_currency: 'AUD',
+            campaign_ids_key: '120253155535130130',
+            spend: 952.73,
+            impressions: 95170,
+            reach: 37859,
+            frequency: 2.513801,
+            clicks: 1880,
+            inline_link_clicks: 1740,
+            landing_page_views: 1497,
+            actions: [
+              { action_type: 'link_click', value: '1740' },
+              { action_type: 'landing_page_view', value: '1497' }
+            ]
+          }
+        }]
+      }),
+      activeScope({
+        id: 'conn-gws-honda',
+        account_id: '280692377820408',
+        account_name: 'Garry and Warren Smith Honda',
+        metadata: { actId: 'act_280692377820408', currency: 'AUD' },
+        windows: [{
+          start: '2026-11-01',
+          end: '2026-11-30',
+          ids: ['101', '102', '103'],
+          storedSpend: 1293.60,
+          storedMonthlySpend: 1293.60,
+          storedImpressions: 142885,
+          syncedAccount: {
+            account_name: 'Garry and Warren Smith Honda',
+            account_currency: 'AUD',
+            campaign_ids_key: '101,102,103',
+            spend: 1293.60,
+            impressions: 142885,
+            reach: 58859,
+            frequency: 2.427581,
+            clicks: 2883,
+            inline_link_clicks: 2123,
+            landing_page_views: 1771,
+            actions: [
+              { action_type: 'link_click', value: '2123' },
+              { action_type: 'landing_page_view', value: '1771' }
+            ]
+          }
+        }]
+      })
+    ])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const res = await detail(makeEvent(novRange + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+      currency: string | null
+      coverageNotes: string[]
+    }
+
+    expect(res.incomplete).toBe(false)
+    expect(res.liveDetailUnavailable).toBe(false)
+    expect(res.rows).toHaveLength(2)
+    expect(res.coverageNotes.some(n => n.includes('cannot be summed across accounts'))).toBe(true)
+
+    const reachCol = res.columns.indexOf('Period reach')
+    const acctCol = res.columns.indexOf('Account')
+    expect(res.rows.map(r => [r[acctCol], r[reachCol]])).toEqual([
+      ['Garry and Warren Smith Honda', 58859],
+      ['GWS Peninsula Honda', 37859]
+    ])
+
+    // Print engagement & audience pack must never sum unique reach across accounts,
+    // while reconciling additive link clicks, landing-page views and cost per LPV.
+    const engagement = buildMetaEngagement({ selectedAccount: res, previousAccount: null, selectedCampaign: null })
+    expect(engagement?.selected?.reach).toBeNull()
+    expect(engagement?.selected?.linkClicks).toBe(3863)
+    expect(engagement?.selected?.landingPageViews).toBe(3268)
+    expect(engagement?.selected?.costPerLandingPageView).toBeCloseTo(2246.33 / 3268, 5)
+
+    const audienceLive = parseMetaAccountDetail(res)
+    expect(audienceLive?.reach).toBeNull()
+    expect(audienceLive?.linkClicks).toBe(3863)
+    expect(audienceLive?.landingPageViews).toBe(3268)
+  })
+
+  it('omits account period reach when only synced campaign rows exist (never sums campaign reach)', async () => {
+    mocks.queryRows.mockResolvedValue([activeScope({
+      windows: [{
+        start: '2026-11-01',
+        end: '2026-11-30',
+        ids: ['111', '222'],
+        storedSpend: 300,
+        storedMonthlySpend: 300,
+        storedImpressions: 30000,
+        syncedAccount: null,
+        syncedCampaigns: [
+          {
+            campaign_id: '111',
+            campaign_name: 'Camp A',
+            account_currency: 'AUD',
+            spend: 100,
+            impressions: 10000,
+            reach: 8000,
+            clicks: 200,
+            inline_link_clicks: 150,
+            actions: [{ action_type: 'link_click', value: '150' }, { action_type: 'landing_page_view', value: '120' }]
+          },
+          {
+            campaign_id: '222',
+            campaign_name: 'Camp B',
+            account_currency: 'AUD',
+            spend: 200,
+            impressions: 20000,
+            reach: 15000,
+            clicks: 400,
+            inline_link_clicks: 300,
+            actions: [{ action_type: 'link_click', value: '300' }, { action_type: 'landing_page_view', value: '240' }]
+          }
+        ]
+      }]
+    })])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const res = await detail(makeEvent(novRange + '&detail=account')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+      unavailableFields: Array<{ field: string, reason: string }>
+    }
+
+    expect(res.incomplete).toBe(false)
+    const byCol = Object.fromEntries(res.columns.map((c, i) => [c, res.rows[0]![i]]))
+    expect(byCol['Period reach']).toBeNull()
+    expect(byCol['Frequency']).toBeNull()
+    expect(byCol['Link clicks']).toBe(450)
+    expect(byCol['Landing page views']).toBe(360)
+    expect(res.unavailableFields.some(f => /reach/i.test(f.field))).toBe(true)
+  })
+
+  it('recovers campaign and actions detail from synced monthly snapshots and preserves overlap counting', async () => {
+    const scopeWithCampaigns = activeScope({
+      windows: [{
+        start: '2026-11-01',
+        end: '2026-11-30',
+        ids: ['111'],
+        storedSpend: 1892.92,
+        storedMonthlySpend: 1892.92,
+        storedImpressions: 274263,
+        syncedCampaigns: [{
+          campaign_id: '111',
+          campaign_name: 'Knox Ford Offer',
+          account_currency: 'AUD',
+          spend: 1892.92,
+          impressions: 274263,
+          reach: 75880,
+          frequency: 3.61,
+          clicks: 19619,
+          inline_link_clicks: 19523,
+          landing_page_views: 16556,
+          actions: [
+            { 'action_type': 'link_click', 'value': '19523', '7d_click': '19500', '1d_view': '23' },
+            { 'action_type': 'landing_page_view', 'value': '16556', '7d_click': '16550', '1d_view': '6' },
+            { action_type: 'lead', value: '6' },
+            { action_type: 'offsite_conversion.fb_pixel_lead', value: '6' },
+            { action_type: 'offsite_content_view_add_20_s_calls', value: '595' },
+            { action_type: 'offsite_lead_add_20_s_calls', value: '6' },
+            { action_type: 'offsite_conversion.custom.click_to_call', value: '9' }
+          ],
+          action_values: [],
+          video_thruplay_watched_actions: [{ action_type: 'video_view', value: '1200' }]
+        }]
+      }]
+    })
+    mocks.queryRows.mockResolvedValue([scopeWithCampaigns])
+    mocks.ofetch.mockResolvedValue({ data: [] })
+
+    const campRes = await detail(makeEvent(novRange + '&detail=campaign')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+    }
+    expect(campRes.incomplete).toBe(false)
+    expect(campRes.liveDetailUnavailable).toBe(false)
+    const campByCol = Object.fromEntries(campRes.columns.map((c, i) => [c, campRes.rows[0]![i]]))
+    expect(campByCol['Campaign']).toBe('Knox Ford Offer')
+    expect(campByCol['Period reach']).toBe(75880)
+    expect(campByCol['Link clicks']).toBe(19523)
+    expect(campByCol['Landing page views']).toBe(16556)
+    expect(campByCol['Meta leads']).toBe(6)
+
+    const actionsRes = await detail(makeEvent(novRange + '&detail=actions')) as {
+      columns: string[]
+      rows: (string | number | null)[][]
+      incomplete: boolean
+      liveDetailUnavailable: boolean
+      leadSplit: { onsite: number, website: number } | null
+      leadSplitSource: string | null
+    }
+    expect(actionsRes.incomplete).toBe(false)
+    expect(actionsRes.liveDetailUnavailable).toBe(false)
+    expect(actionsRes.leadSplit).toEqual({ onsite: 0, website: 6 })
+    expect(actionsRes.leadSplitSource).toBe('synced_campaign_month')
+    // Overlapping *_add_* call actions are excluded; only the real click_to_call counts.
+    expect(sumPixelActions(actionsRes)).toEqual({ calls: 9, directions: 0, service: 0, sales: 0 })
+  })
+
+  it('fails closed on mismatched campaign ownership, spend mismatch, partial months, merged multi-months, and non-monthly detail levels', () => {
+    expect(isFullCalendarMonth('2026-11-01', '2026-11-30')).toBe(true)
+    expect(isFullCalendarMonth('2026-11-02', '2026-11-30')).toBe(false)
+    expect(isFullCalendarMonth('2026-10-01', '2026-11-30')).toBe(false)
+
+    // Mismatched campaign_ids_key (campaign reassigned after snapshot)
+    expect(resolveSyncedMetaDetailFallback('account', {
+      start: '2026-11-01',
+      end: '2026-11-30',
+      ids: ['111', '222'],
+      storedSpend: 500,
+      storedMonthlySpend: 500,
+      syncedAccount: {
+        campaign_ids_key: '111,999',
+        spend: 500,
+        impressions: 1000,
+        clicks: 50,
+        reach: 800
+      }
+    })).toBeNull()
+
+    // Spend reconciliation mismatch
+    expect(resolveSyncedMetaDetailFallback('account', {
+      start: '2026-11-01',
+      end: '2026-11-30',
+      ids: ['111'],
+      storedSpend: 500,
+      storedMonthlySpend: 500,
+      syncedAccount: {
+        campaign_ids_key: '111',
+        spend: 450,
+        impressions: 1000,
+        clicks: 50,
+        reach: 800
+      }
+    })).toBeNull()
+
+    // Partial month must never use a monthly snapshot
+    expect(resolveSyncedMetaDetailFallback('account', {
+      start: '2026-11-01',
+      end: '2026-11-15',
+      ids: ['111'],
+      storedSpend: 500,
+      storedMonthlySpend: 500,
+      syncedAccount: {
+        campaign_ids_key: '111',
+        spend: 500,
+        impressions: 1000,
+        clicks: 50,
+        reach: 800
+      }
+    })).toBeNull()
+
+    // Non-monthly breakdown detail (placement/adset/ad) never uses monthly snapshot
+    expect(resolveSyncedMetaDetailFallback('placement', {
+      start: '2026-11-01',
+      end: '2026-11-30',
+      ids: ['111'],
+      storedSpend: 500,
+      storedMonthlySpend: 500,
+      syncedCampaigns: [{ campaign_id: '111', spend: 500, impressions: 1000, clicks: 50 }]
+    })).toBeNull()
+
+    // mergeScopedWindows clears monthly snapshots when merging two months
+    const { merged } = mergeScopedWindows([
+      {
+        start: '2026-10-01',
+        end: '2026-10-31',
+        ids: ['111'],
+        storedSpend: 100,
+        syncedAccount: { campaign_ids_key: '111', spend: 100, impressions: 1000, clicks: 10, reach: 500 }
+      },
+      {
+        start: '2026-11-01',
+        end: '2026-11-30',
+        ids: ['111'],
+        storedSpend: 120,
+        syncedAccount: { campaign_ids_key: '111', spend: 120, impressions: 1200, clicks: 12, reach: 600 }
+      }
+    ])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]!.syncedAccount).toBeUndefined()
+    expect(merged[0]!.syncedCampaigns).toBeUndefined()
+  })
+
+  it('resolves 6-month trajectory landing-page views from verified synced snapshots when live egress returns empty', async () => {
+    mocks.ofetch.mockResolvedValue({ data: [] })
+    const resolved = await loadMonthlyLandingPageViews([{
+      id: 'conn-1',
+      account_id: '1228759157941600',
+      metadata: { actId: 'act_1228759157941600', currency: 'AUD' },
+      status: 'active',
+      access_token: 'tok',
+      token_expires_at: null,
+      windows: [
+        {
+          start: '2026-10-01',
+          end: '2026-10-31',
+          ids: ['120253883320780264'],
+          storedSpend: 1421.74,
+          storedMonthlySpend: 1421.74,
+          storedImpressions: 114827,
+          syncedAccount: {
+            campaign_ids_key: '120253883320780264',
+            spend: 1421.74,
+            landing_page_views: 1684
+          }
+        },
+        {
+          start: '2026-11-01',
+          end: '2026-11-30',
+          ids: ['120254361115860264'],
+          storedSpend: 1892.92,
+          storedMonthlySpend: 1892.92,
+          storedImpressions: 274263,
+          syncedAccount: {
+            campaign_ids_key: '120254361115860264',
+            spend: 1892.92,
+            landing_page_views: 16556
+          }
+        }
+      ]
+    }])
+    expect(resolved?.get('2026-10')).toBe(1684)
+    expect(resolved?.get('2026-11')).toBe(16556)
+
+    // Still returns null (fails closed) if a month with delivery has no verified synced snapshot.
+    expect(resolveSyncedMetaLandingPageViews({
+      start: '2026-11-01',
+      end: '2026-11-30',
+      ids: ['111'],
+      storedSpend: 100,
+      storedMonthlySpend: 100
+    })).toBeNull()
   })
 })

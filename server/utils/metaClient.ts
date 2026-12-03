@@ -54,10 +54,20 @@ export interface MetaInsight {
   spend: string // decimal string e.g. "1234.56"
   impressions: string
   clicks: string
-  actions?: Array<{ action_type: string; value: string }>
+  actions?: Array<{ action_type: string; value: string; '7d_click'?: string; '1d_view'?: string }>
   action_values?: Array<{ action_type: string; value: string }>
   date_start: string
   date_stop: string
+}
+
+export interface MetaRichInsight extends MetaInsight {
+  account_id?: string
+  account_name?: string
+  account_currency?: string
+  reach?: string
+  frequency?: string
+  inline_link_clicks?: string
+  video_thruplay_watched_actions?: Array<{ action_type: string; value?: string; '7d_click'?: string; '1d_view'?: string }>
 }
 
 export interface MetaTokenResponse {
@@ -285,6 +295,99 @@ export async function getCampaignInsights(
   }
 
   return insights
+}
+
+/**
+ * Rich campaign-level monthly insights including period reach, frequency,
+ * inline link clicks, ThruPlay, and attribution-windowed actions. Used as a
+ * non-fatal enrichment pass during Meta spend sync so monthly reports have
+ * verified synced snapshots when datacenter egress returns empty insights.
+ */
+export async function getRichCampaignInsights(
+  accountId: string,
+  token: string,
+  month: number,
+  year: number
+): Promise<MetaRichInsight[]> {
+  const { since, until } = getMonthRange(month, year)
+  const insights: MetaRichInsight[] = []
+  let url: string | null = `${META_GRAPH_BASE}/${accountId}/insights`
+  const query: Record<string, string> = {
+    fields: 'account_currency,campaign_id,campaign_name,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,action_values,video_thruplay_watched_actions',
+    time_range: JSON.stringify({ since, until }),
+    level: 'campaign',
+    action_attribution_windows: JSON.stringify(['default', '7d_click', '1d_view']),
+    access_token: token,
+    limit: '500'
+  }
+  let pages = 0
+
+  while (url && pages < 10) {
+    const res: { data?: MetaRichInsight[]; paging?: { next?: string } } = await ofetch(url, {
+      method: 'GET',
+      query: pages === 0 ? query : undefined
+    })
+    pages++
+    insights.push(...(res.data || []))
+    const nextUrl = res.paging?.next || null
+    if (nextUrl) {
+      let parsed: URL
+      try {
+        parsed = new URL(nextUrl)
+      } catch {
+        throw new Error('Invalid Meta pagination URL')
+      }
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'graph.facebook.com') {
+        throw new Error('Untrusted Meta pagination host')
+      }
+    }
+    url = nextUrl
+  }
+
+  return insights
+}
+
+/**
+ * Dealer-scoped account-level monthly insight for an exact campaign ID set.
+ * Returns one period-unique account row only when all campaign IDs fit in a
+ * single Meta filter (<= 50 campaigns) so unique reach is never summed across
+ * chunks, campaigns, or ad accounts.
+ */
+export async function getScopedAccountInsights(
+  accountId: string,
+  token: string,
+  month: number,
+  year: number,
+  campaignIds: string[]
+): Promise<MetaRichInsight | null> {
+  const uniqueIds = [...new Set(campaignIds.map(id => String(id).trim()).filter(Boolean))].sort()
+  if (uniqueIds.length === 0 || uniqueIds.length > 50) return null
+  if (!uniqueIds.every(id => /^\d+$/.test(id))) return null
+
+  const normalizedActId = accountId.startsWith('act_') ? accountId : `act_${accountId}`
+  if (!/^act_\d+$/.test(normalizedActId)) return null
+
+  const { since, until } = getMonthRange(month, year)
+  const response = await metaFetch<{ data?: MetaRichInsight[] }>(
+    `${META_GRAPH_BASE}/${normalizedActId}/insights`,
+    token,
+    {
+      level: 'account',
+      fields: 'account_id,account_name,account_currency,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,action_values,video_thruplay_watched_actions',
+      time_range: JSON.stringify({ since, until }),
+      filtering: JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: uniqueIds }]),
+      limit: '500'
+    }
+  )
+
+  const rows = Array.isArray(response?.data) ? response.data : []
+  if (rows.length !== 1) return null
+  const row = rows[0]!
+  if (row.account_id != null) {
+    const rowActId = String(row.account_id).startsWith('act_') ? String(row.account_id) : `act_${row.account_id}`
+    if (rowActId !== normalizedActId) return null
+  }
+  return row
 }
 
 /**

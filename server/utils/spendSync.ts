@@ -1,4 +1,10 @@
 import { verifiedMetaLeadSplit } from '~~/server/utils/metaLeadSplit'
+import {
+  META_FILTER_CHUNK_SIZE,
+  normalizeCurrencyCode,
+  parseMetaInsightMetrics,
+  type MetaRawInsightRow
+} from '~~/server/utils/metaClientReport'
 /**
  * Spend Sync — shared logic for Meta and Google Ads spend syncing.
  *
@@ -52,6 +58,7 @@ type SyncResult = {
  * errors are returned as failures (never thrown) so the caller can fan-in.
  */
 export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: number, mappings: AccountMapping[]): Promise<SyncResult> {
+  const metaClientMod = await import('~~/server/utils/metaClient')
   const {
     getCampaignInsights,
     getCampaignInsightsById,
@@ -61,7 +68,13 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
     mapMetaCampaignMeta,
     extractConversions,
     extractRevenue,
-  } = await import('~~/server/utils/metaClient')
+  } = metaClientMod
+  const getRichCampaignInsights = 'getRichCampaignInsights' in metaClientMod
+    ? metaClientMod.getRichCampaignInsights
+    : undefined
+  const getScopedAccountInsights = 'getScopedAccountInsights' in metaClientMod
+    ? metaClientMod.getScopedAccountInsights
+    : undefined
   const period = `${year}-${String(month).padStart(2, '0')}`
   const failures: Array<{ account: string; reason: string }> = []
   let totalSynced = 0
@@ -165,6 +178,23 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
     )
   }
 
+  // Enrich with rich campaign-level engagement & attribution-windowed actions.
+  // Non-fatal: preserves prior synced detail on egress paths that return empty.
+  const richCampaignById = new Map<string, MetaRawInsightRow>()
+  if (typeof getRichCampaignInsights === 'function') {
+    try {
+      const richRows = await getRichCampaignInsights(actId, conn.access_token, month, year)
+      for (const r of richRows) {
+        if (r.campaign_id) richCampaignById.set(String(r.campaign_id), r as MetaRawInsightRow)
+      }
+    } catch (err: any) {
+      console.warn(
+        `[MetaSync] Rich campaign detail fetch failed for ${conn.account_name}:`,
+        sanitizeDiagnosticError(err)
+      )
+    }
+  }
+
   for (const campaign of campaigns) {
     const spend = parseFloat(campaign.spend || '0')
     if (spend === 0) continue
@@ -185,7 +215,25 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
       }
     }
 
-    const leadSplit = verifiedMetaLeadSplit(campaign.actions)
+    const rich = campaign.campaign_id ? (richCampaignById.get(String(campaign.campaign_id)) || null) : null
+    const richMetrics = rich ? parseMetaInsightMetrics(rich, { allowReach: true }) : null
+    const detailSyncedAt = rich ? new Date().toISOString() : null
+    const richReach = richMetrics?.reach != null ? Math.round(richMetrics.reach) : null
+    const richFrequency = richMetrics?.frequency != null
+      ? Math.min(999999.99, Math.round(richMetrics.frequency * 100) / 100)
+      : null
+    const richLinkClicks = richMetrics != null ? Math.round(richMetrics.linkClicks) : null
+    const richLandingPageViews = richMetrics != null ? Math.round(richMetrics.landingPageViews) : null
+    const richVideoViews = richMetrics != null ? Math.round(richMetrics.videoViews3s) : null
+    const richVideoThruplay = richMetrics != null ? Math.round(richMetrics.thruPlay) : null
+    const richActionsJson = rich ? JSON.stringify(Array.isArray(rich.actions) ? rich.actions : []) : null
+    const richActionValuesJson = rich ? JSON.stringify(Array.isArray(rich.action_values) ? rich.action_values : []) : null
+    const richThruplayJson = rich
+      ? JSON.stringify(Array.isArray(rich.video_thruplay_watched_actions) ? rich.video_thruplay_watched_actions : [])
+      : null
+    const richCurrency = rich ? normalizeCurrencyCode(rich.account_currency) : null
+
+    const leadSplit = verifiedMetaLeadSplit(rich?.actions ?? campaign.actions)
     const conversions = extractConversions(campaign.actions)
     const revenue = extractRevenue(campaign.action_values)
     const impressions = parseInt(campaign.impressions || '0', 10)
@@ -218,11 +266,24 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
            provider_serving_status_reasons = CASE WHEN $14::timestamptz IS NOT NULL THEN ARRAY[]::text[] ELSE media_spend.provider_serving_status_reasons END,
            serving_status_synced_at = COALESCE($14::timestamptz, media_spend.serving_status_synced_at),
            serving_status_unavailable_reason = $15, meta_onsite_leads = $16, meta_website_leads = $17,
+           reach = CASE WHEN $18::timestamptz IS NOT NULL THEN $19 ELSE media_spend.reach END,
+           frequency = CASE WHEN $18::timestamptz IS NOT NULL THEN $20 ELSE media_spend.frequency END,
+           link_clicks = CASE WHEN $18::timestamptz IS NOT NULL THEN $21 ELSE media_spend.link_clicks END,
+           landing_page_views = CASE WHEN $18::timestamptz IS NOT NULL THEN $22 ELSE media_spend.landing_page_views END,
+           video_views = CASE WHEN $18::timestamptz IS NOT NULL THEN $23 ELSE media_spend.video_views END,
+           video_thruplay = CASE WHEN $18::timestamptz IS NOT NULL THEN $24 ELSE media_spend.video_thruplay END,
+           meta_actions = CASE WHEN $18::timestamptz IS NOT NULL THEN $25::jsonb ELSE media_spend.meta_actions END,
+           meta_action_values = CASE WHEN $18::timestamptz IS NOT NULL THEN $26::jsonb ELSE media_spend.meta_action_values END,
+           meta_thruplay_actions = CASE WHEN $18::timestamptz IS NOT NULL THEN $27::jsonb ELSE media_spend.meta_thruplay_actions END,
+           meta_account_currency = COALESCE($28, media_spend.meta_account_currency),
+           meta_detail_synced_at = COALESCE($18::timestamptz, media_spend.meta_detail_synced_at),
            synced_at = NOW(), updated_at = NOW()
          WHERE id = $7`,
         [spend, campaign.campaign_name || null, impressions, clicks, conversions, clientId, existing.id, commissionRate, revenue,
          cmeta?.status || null, cmeta?.endDate || null, cmeta?.bidStrategy || null, cmeta?.budgetType || null,
-         servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null]
+         servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null,
+         detailSyncedAt, richReach, richFrequency, richLinkClicks, richLandingPageViews, richVideoViews, richVideoThruplay,
+         richActionsJson, richActionValuesJson, richThruplayJson, richCurrency]
       )
     } else {
       // Check for rolling budget from previous month
@@ -237,17 +298,129 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
            impressions, clicks, conversions, budget_rolling, revenue,
            campaign_status, end_date, bid_strategy, budget_type, synced_at,
            serving_status, serving_status_reasons, provider_serving_status_reasons,
-           serving_status_synced_at, serving_status_unavailable_reason, meta_onsite_leads, meta_website_leads
+           serving_status_synced_at, serving_status_unavailable_reason, meta_onsite_leads, meta_website_leads,
+           reach, frequency, link_clicks, landing_page_views, video_views, video_thruplay,
+           meta_actions, meta_action_values, meta_thruplay_actions, meta_account_currency, meta_detail_synced_at
          ) VALUES ($1, 'meta', $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, NOW(),
-                   $18, ARRAY[]::text[], ARRAY[]::text[], $19::timestamptz, $20, $21, $22)
+                   $18, ARRAY[]::text[], ARRAY[]::text[], $19::timestamptz, $20, $21, $22,
+                   $23, $24, $25, $26, $27, $28, $29::jsonb, $30::jsonb, $31::jsonb, $32, $33::timestamptz)
          RETURNING id`,
         [clientId, period, spend, commissionRate, conn.id, campaign.campaign_id || null, campaign.campaign_name || null, impressions, clicks, conversions, budgetVal, rollingVal, revenue,
          cmeta?.status || null, cmeta?.endDate || null, cmeta?.bidStrategy || null, cmeta?.budgetType || null,
-         cmeta?.status || null, servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null]
+         cmeta?.status || null, servingSyncedAt, servingUnavailableReason, leadSplit?.onsite ?? null, leadSplit?.website ?? null,
+         richReach, richFrequency, richLinkClicks, richLandingPageViews, richVideoViews, richVideoThruplay,
+         richActionsJson, richActionValuesJson, richThruplayJson, richCurrency, detailSyncedAt]
       )
     }
 
     totalSynced++
+  }
+
+  // Dealer-scoped account-level monthly snapshot pass (period-unique reach & frequency
+  // per canonical dealer campaign-ID set; never sums campaign reach or cross-account reach).
+  if (typeof getScopedAccountInsights === 'function') {
+    try {
+      const ownerGroups = await queryRows<{ owner_id: string; campaign_ids: string[] }>(
+        `WITH owned AS (
+           SELECT ms.campaign_id,
+             (
+               SELECT CASE WHEN COUNT(owner) = COUNT(*) AND COUNT(DISTINCT owner) = 1
+                           THEN MIN(owner::text)::uuid END
+               FROM (
+                 SELECT ac.id AS owner,
+                   CASE WHEN acm.campaign_id IS NOT NULL THEN 1
+                        WHEN acm.campaign_name_pattern IS NOT NULL THEN 2 ELSE 4 END AS priority
+                 FROM ad_account_client_map acm
+                 LEFT JOIN agency_clients ac ON ac.name = acm.xero_client_name
+                   OR (NULLIF(acm.xero_client_code, '') IS NOT NULL AND ac.xero_contact_id = acm.xero_client_code)
+                 WHERE acm.connection_id = ms.connection_id AND (
+                   acm.campaign_id = ms.campaign_id OR
+                   (acm.campaign_id IS NULL AND (acm.campaign_name_pattern IS NULL OR
+                     ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')))
+                 UNION ALL SELECT ms.client_id, 3 WHERE ms.client_id IS NOT NULL
+                 UNION ALL SELECT sc.client_id, 5 FROM social_connections sc
+                   WHERE sc.id = ms.connection_id AND sc.client_id IS NOT NULL
+               ) candidates GROUP BY priority ORDER BY priority LIMIT 1
+             ) AS owner_id
+           FROM media_spend ms
+           WHERE ms.connection_id = $1 AND ms.platform = 'meta' AND ms.period = $2
+             AND ms.campaign_id IS NOT NULL
+         )
+         SELECT owner_id::text, array_agg(DISTINCT campaign_id ORDER BY campaign_id) AS campaign_ids
+         FROM owned
+         WHERE owner_id IS NOT NULL
+         GROUP BY owner_id`,
+        [conn.id, period]
+      )
+
+      for (const group of ownerGroups) {
+        const ids = (group.campaign_ids || []).map(id => String(id).trim()).filter(Boolean).sort()
+        if (ids.length === 0 || ids.length > META_FILTER_CHUNK_SIZE) continue
+        const acctInsight = await getScopedAccountInsights(actId, conn.access_token, month, year, ids)
+        if (!acctInsight) continue
+        const m = parseMetaInsightMetrics(acctInsight as MetaRawInsightRow, { allowReach: true })
+        const freqVal = m.frequency != null
+          ? Math.min(999999.999999, Math.round(m.frequency * 1_000_000) / 1_000_000)
+          : null
+        await queryOne(
+          `INSERT INTO meta_monthly_account_snapshots (
+             connection_id, period, campaign_ids_key, campaign_ids,
+             account_name, account_currency, spend, impressions,
+             reach, frequency, clicks, link_clicks, landing_page_views,
+             video_views, video_thruplay, actions, action_values, thruplay_actions, synced_at
+           ) VALUES (
+             $1, $2, $3, $4::text[],
+             $5, $6, $7, $8,
+             $9, $10, $11, $12, $13,
+             $14, $15, $16::jsonb, $17::jsonb, $18::jsonb, NOW()
+           )
+           ON CONFLICT (connection_id, period, campaign_ids_key)
+           DO UPDATE SET
+             campaign_ids = EXCLUDED.campaign_ids,
+             account_name = EXCLUDED.account_name,
+             account_currency = EXCLUDED.account_currency,
+             spend = EXCLUDED.spend,
+             impressions = EXCLUDED.impressions,
+             reach = EXCLUDED.reach,
+             frequency = EXCLUDED.frequency,
+             clicks = EXCLUDED.clicks,
+             link_clicks = EXCLUDED.link_clicks,
+             landing_page_views = EXCLUDED.landing_page_views,
+             video_views = EXCLUDED.video_views,
+             video_thruplay = EXCLUDED.video_thruplay,
+             actions = EXCLUDED.actions,
+             action_values = EXCLUDED.action_values,
+             thruplay_actions = EXCLUDED.thruplay_actions,
+             synced_at = NOW()
+           RETURNING id`,
+          [
+            conn.id,
+            period,
+            ids.join(','),
+            ids,
+            acctInsight.account_name || conn.account_name || null,
+            normalizeCurrencyCode(acctInsight.account_currency) ?? normalizeCurrencyCode(conn.metadata?.currency),
+            m.spend,
+            Math.round(m.impressions),
+            m.reach != null ? Math.round(m.reach) : null,
+            freqVal,
+            Math.round(m.allClicks),
+            Math.round(m.linkClicks),
+            Math.round(m.landingPageViews),
+            Math.round(m.videoViews3s),
+            Math.round(m.thruPlay),
+            JSON.stringify(Array.isArray(acctInsight.actions) ? acctInsight.actions : []),
+            JSON.stringify(Array.isArray(acctInsight.action_values) ? acctInsight.action_values : []),
+            JSON.stringify(Array.isArray(acctInsight.video_thruplay_watched_actions) ? acctInsight.video_thruplay_watched_actions : [])
+          ]
+        )
+      }
+    } catch (err: any) {
+      console.warn(
+        `[MetaSync] Account snapshot sync failed for ${conn.account_name}:`,
+        sanitizeDiagnosticError(err)
+      )
+    }
   }
 
   // Daily spend pass
