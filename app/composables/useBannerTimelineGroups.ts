@@ -34,11 +34,14 @@ export function useBannerTimelineGroups() {
   }
   function moveGroup(id: string, seconds: number) {
     const layers = activeLayers.value.filter(layer => layer.timelineGroup?.id === id)
-    if (!editable(layers) || !Number.isFinite(seconds)) return false
+    return moveSelectionTiming(layers, seconds)
+  }
+  function moveSelectionTiming(layers: Layer[], seconds: number) {
+    if (!editable(layers) || !Number.isFinite(seconds) || !seconds) return false
     const board = state.sets[state.activeKey]
     const slides = slideRanges(resolveSlides(board))
     const limits = layers.map((layer) => {
-      const slide = slides.find(slide => slide.id === layerSlideId(board, layer))
+      const slide = layer.audioAcrossSlides ? undefined : slides.find(slide => slide.id === layerSlideId(board, layer))
       return { min: (slide?.start ?? 0) - layer.startTime, max: (slide?.end ?? state.duration) - layer.endTime }
     })
     const delta = Math.max(Math.max(...limits.map(limit => limit.min)), Math.min(Math.min(...limits.map(limit => limit.max)), seconds))
@@ -53,8 +56,11 @@ export function useBannerTimelineGroups() {
   }
 
   function translateGroup(id: string, dx: number, dy: number) {
+    return translateSelection(activeLayers.value.filter(layer => layer.timelineGroup?.id === id), dx, dy)
+  }
+
+  function translateSelection(members: Layer[], dx: number, dy: number) {
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return false
-    const members = activeLayers.value.filter(layer => layer.timelineGroup?.id === id)
     return apply(members, members.map(layer => ({ x: layer.x + dx, y: layer.y + dy })))
   }
 
@@ -90,5 +96,5 @@ export function useBannerTimelineGroups() {
     return changes.every(change => Object.keys(change).length) && apply(layers, changes)
   }
 
-  return { resizeSelection, animateSelection, groupLayers, ungroupLayers, moveGroup, translateGroup, renameGroup, canEditGroup: editable }
+  return { translateSelection, moveSelectionTiming, resizeSelection, animateSelection, groupLayers, ungroupLayers, moveGroup, translateGroup, renameGroup, canEditGroup: editable }
 }

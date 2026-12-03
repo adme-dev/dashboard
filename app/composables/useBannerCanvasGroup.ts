@@ -3,13 +3,15 @@ import { useBannerTimelineGroups } from './useBannerTimelineGroups'
 
 export function useBannerCanvasGroup(board: Ref<HTMLElement | null>, active: () => boolean) {
   const { state, activeLayers, selectedGroup, selectGroup } = useBannerStudio()
-  const { canEditGroup, translateGroup } = useBannerTimelineGroups()
-  const members = computed(() => active() && selectedGroup?.value
-    ? activeLayers.value.filter(layer => layer.timelineGroup?.id === selectedGroup.value!.id)
-    : [])
+  const { canEditGroup, translateSelection } = useBannerTimelineGroups()
+  const members = computed(() => {
+    if (!active()) return []
+    if (selectedGroup?.value) return activeLayers.value.filter(layer => layer.timelineGroup?.id === selectedGroup.value!.id)
+    return activeLayers.value.filter(layer => state.multiSelectedLayerIds?.includes(layer.id))
+  })
   const bounds = ref<{ left: number, top: number, width: number, height: number } | null>(null)
-  const preview = ref<{ id: string, dx: number, dy: number } | null>(null)
-  let gesture: { id: string, key: string, pointer: number, x: number, y: number, scale: number } | null = null
+  const preview = ref<{ ids: number[], dx: number, dy: number } | null>(null)
+  let gesture: { ids: number[], key: string, pointer: number, x: number, y: number, scale: number } | null = null
 
   // The timeline writes animated transforms directly to the rendered members.
   watch([board, members, () => state.isPlaying, () => state.wsScale], ([element, layers, playing], _, cleanup) => {
@@ -46,7 +48,7 @@ export function useBannerCanvasGroup(board: Ref<HTMLElement | null>, active: () 
   }
   function move(event: PointerEvent) {
     if (!gesture || event.pointerId !== gesture.pointer) return
-    if (!active() || gesture.key !== state.activeKey || selectedGroup.value?.id !== gesture.id) {
+    if (!active() || gesture.key !== state.activeKey || members.value.length !== gesture.ids.length || members.value.some(layer => !gesture!.ids.includes(layer.id))) {
       cancel()
       return
     }
@@ -56,22 +58,22 @@ export function useBannerCanvasGroup(board: Ref<HTMLElement | null>, active: () 
       dx = Math.round(dx / state.gridSize) * state.gridSize
       dy = Math.round(dy / state.gridSize) * state.gridSize
     }
-    preview.value = { id: gesture.id, dx, dy }
+    preview.value = { ids: gesture.ids, dx, dy }
   }
   function finish(event: PointerEvent) {
     if (!gesture || gesture.pointer !== event.pointerId) return
     move(event)
     const delta = preview.value
     cancel()
-    if (delta) translateGroup(delta.id, delta.dx, delta.dy)
+    if (delta) translateSelection(members.value, delta.dx, delta.dy)
   }
-  function start(event: PointerEvent, id: string) {
+  function start(event: PointerEvent, id?: string) {
     if (!active() || event.button !== 0 || gesture || state.activeTool !== 'select') return
     event.preventDefault()
     event.stopPropagation()
-    selectGroup(id)
+    if (id) selectGroup(id)
     if (!canEditGroup(members.value)) return
-    gesture = { id, key: state.activeKey, pointer: event.pointerId, x: event.clientX, y: event.clientY, scale: state.wsScale }
+    gesture = { ids: members.value.map(layer => layer.id), key: state.activeKey, pointer: event.pointerId, x: event.clientX, y: event.clientY, scale: state.wsScale }
     const handle = event.currentTarget as HTMLElement
     handle.setPointerCapture?.(event.pointerId)
     window.addEventListener('pointermove', move)

@@ -498,7 +498,7 @@ defineExpose({ artboardEl })
           class="banner-layer absolute"
           :style="{
             touchAction: layer.timelineGroup ? 'none' : undefined,
-            translate: groupPreview && layer.timelineGroup?.id === groupPreview.id ? `${groupPreview.dx}px ${groupPreview.dy}px` : undefined,
+            translate: groupPreview?.ids.includes(layer.id) ? `${groupPreview.dx}px ${groupPreview.dy}px` : undefined,
             left: `${layer.x}px`,
             top: `${layer.y}px`,
             width: layer.type === 'audio' ? '0px' : (layer.type === 'bg' ? '100%' : `${layer.w}px`),
@@ -587,14 +587,14 @@ defineExpose({ artboardEl })
       </Teleport>
     </div>
     <div
-      v-if="isActive && selectedGroup && groupBounds && !state.isPlaying"
+      v-if="isActive && groupBounds && !state.isPlaying"
       data-testid="banner-group-selection"
       class="absolute z-[99999] cursor-move touch-none border border-[#4a8fe8]"
-      :aria-label="`Move ${selectedGroup.name}`"
+      :aria-label="selectedGroup ? `Move ${selectedGroup.name}` : 'Move selected layers'"
       :style="{ pointerEvents: shiftHeld ? 'none' : undefined, left: groupBounds.left + 'px', top: groupBounds.top + 'px', width: groupBounds.width + 'px', height: groupBounds.height + 'px' }"
       @click.stop
       @mousedown.stop
-      @pointerdown="startGroupDrag($event, selectedGroup.id)"
+      @pointerdown="startGroupDrag($event, selectedGroup?.id)"
     />
     <!-- Selection belongs to the editor, outside layer stacking and clip paths. -->
     <div

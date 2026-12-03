@@ -104,3 +104,16 @@ it('scales an ungrouped selection together and applies entrance and exit to inde
   locked = true
   expect(groups.resizeSelection(selected, 2)).toBe(false)
 })
+
+it('moves separate layers together on the canvas and shifts their timing without grouping them', () => {
+  const { studio, groups } = setup()
+  const [first, second, other] = studio.activeLayers.value
+  const members = [first!, second!]
+  expect(groups.translateSelection(members, 40, -7)).toBe(true)
+  expect(members.map(layer => [layer.x, layer.y, layer.timelineGroup])).toEqual([[50, -7, undefined], [60, -7, undefined]])
+  expect(groups.moveSelectionTiming(members, -10)).toBe(true)
+  expect(members.map(layer => [layer.startTime, layer.endTime, layer.keyframes!.opacity![0]!.time])).toEqual([[0, 2, 0], [1, 3, 1]])
+  expect([other!.x, other!.startTime]).toEqual([30, 3])
+  studio.undo()
+  expect(studio.activeLayers.value.slice(0, 2).map(layer => layer.startTime)).toEqual([1, 2])
+})
