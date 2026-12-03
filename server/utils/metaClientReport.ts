@@ -469,7 +469,8 @@ async function fetchPaginatedInsights(
  *   account-level collection under a restricted app access tier.
  * - If that is also empty, retries once with the spend-sync query shape: an
  *   unfiltered campaign insights read, then keeps only this dealer's campaigns.
- *   For a dedicated account, one matching account-level row supplies period reach.
+ *   Account-level reach is used only when that campaign set is exactly the
+ *   dealer's set and the account spend matches those campaigns.
  * - Omits `reach,frequency` cleanly when requesting placement breakdowns beyond
  *   Meta's 13-month historical breakdown reach limit.
  */
@@ -599,7 +600,11 @@ export async function fetchMetaReportInsights(params: {
   // reach / inline_link_clicks / ThruPlay fields. Some accounts return HTTP 200
   // with an empty body for the filtered report query and the rich campaign-node
   // reads, then return rows for the sync shape. Keep only this dealer's campaigns.
+  // Account-wide reach is allowed only when that unfiltered campaign set is exactly
+  // the dealer's campaign set. Matching spend is not enough to prove the account
+  // has no other campaigns.
   const syncShapeDetail = params.detail === 'account' || params.detail === 'campaign' || params.detail === 'actions'
+  let exclusiveCampaignCoverage = false
   if (rows.length === 0 && params.campaignIds.length > 0 && syncShapeDetail) {
     try {
       const query: Record<string, string> = {
@@ -613,6 +618,13 @@ export async function fetchMetaReportInsights(params: {
         query.action_attribution_windows = JSON.stringify(['default', '7d_click', '1d_view'])
       }
       const unfiltered = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${params.actId}/insights`, query, fetcher)
+      const returnedIds = new Set(
+        unfiltered
+          .map(item => item.campaign_id == null ? '' : String(item.campaign_id))
+          .filter(id => id.length > 0)
+      )
+      exclusiveCampaignCoverage = returnedIds.size === allowedIds.size
+        && [...allowedIds].every(id => returnedIds.has(id))
       const scoped = unfiltered.filter(item => item.campaign_id != null && allowedIds.has(String(item.campaign_id)))
       if (scoped.length > 0) {
         rows = scoped
@@ -623,10 +635,10 @@ export async function fetchMetaReportInsights(params: {
     }
   }
 
-  // Period reach is account-scoped. Use one unfiltered account row only when its
-  // spend matches this dealer's campaigns, so another dealer's delivery is not
-  // reported and campaign reach is never summed.
-  if (params.detail === 'account' && usedCampaignFallback && rows.length > 0 && rows.every(row => parseFinite(row.reach) == null)) {
+  // Period reach is account-scoped. Use one unfiltered account row only when the
+  // unfiltered campaign list is exactly this dealer's campaigns, then check that
+  // the account spend matches those campaigns. Campaign reach is never summed.
+  if (params.detail === 'account' && usedCampaignFallback && exclusiveCampaignCoverage && rows.length > 0 && rows.every(row => parseFinite(row.reach) == null)) {
     try {
       const accountRows = await fetchPaginatedInsights(`${META_GRAPH_BASE}/${params.actId}/insights`, {
         level: 'account',

@@ -897,7 +897,7 @@ describe('metaClientReport pure helpers', () => {
     expect(syncCall?.[1].query.fields).not.toContain('reach')
   })
 
-  it('uses one account row for period reach only when its spend matches the dealer campaigns', async () => {
+  it('uses one account row for period reach only when the campaign set is exactly the dealer set', async () => {
     const accountRow = {
       account_id: '12345',
       account_name: 'Dedicated',
@@ -956,6 +956,34 @@ describe('metaClientReport pure helpers', () => {
     expect(shared.usedCampaignFallback).toBe(true)
     expect(shared.rows.map(row => row.campaign_id)).toEqual(['111'])
     expect(shared.rows[0]?.reach).toBeUndefined()
+
+    const coveredSpendFetcher = vi.fn(async (url: string, init?: { query?: Record<string, string> }) => {
+      const query = init?.query ?? {}
+      if (String(url).includes('/111/insights') || query.filtering) return { data: [] }
+      if (query.level === 'campaign') {
+        return {
+          data: [
+            { campaign_id: '111', spend: '10.00', impressions: '100', clicks: '4', actions: accountRow.actions },
+            { campaign_id: '999', spend: '0.00', impressions: '0', clicks: '0', actions: [] }
+          ]
+        }
+      }
+      if (query.level === 'account') return { data: [accountRow] }
+      return { data: [] }
+    })
+    const coveredSpend = await fetchMetaReportInsights({
+      actId: 'act_12345',
+      accessToken: 'tok',
+      detail: 'account',
+      since: '2026-11-01',
+      until: '2026-11-30',
+      campaignIds: ['111'],
+      fetcher: coveredSpendFetcher as unknown as typeof import('ofetch').ofetch
+    })
+    expect(coveredSpend.usedCampaignFallback).toBe(true)
+    expect(coveredSpend.rows.map(row => row.campaign_id)).toEqual(['111'])
+    expect(coveredSpend.rows[0]?.reach).toBeUndefined()
+    expect(coveredSpendFetcher.mock.calls.some(call => call[1]?.query?.level === 'account' && !call[1]?.query?.filtering)).toBe(false)
   })
 
   it('stays empty when the sync-shaped retry fails', async () => {
