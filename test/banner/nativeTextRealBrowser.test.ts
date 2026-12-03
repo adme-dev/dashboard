@@ -29,6 +29,20 @@ describe.skipIf(!enabled)('Native text effects in real Chromium', () => {
     await browser?.close()
     vi.unstubAllGlobals()
   })
+  it('shows word capitals and all caps distinctly on the canvas and in both exports', async () => {
+    const page = await browser.newPage()
+    try {
+      for (const [mode, expected] of [['capitalize', 'Save $8K Today'], ['uppercase', 'SAVE $8K TODAY'], ['none', 'Save $8K today']]) {
+        const text = { ...layer, text: 'Save $8K today', textTransform: mode }
+        await page.setContent(await renderToString(createSSRApp(TextLayer, { layer: text, isActive: true })))
+        expect(await page.locator('[contenteditable]').innerText()).toBe(expected)
+        for (const build of [buildBannerHTML, buildServerHTML]) {
+          await page.setContent(build('custom_900x220', [text], { includeAnimations: false }))
+          expect(await page.locator('[data-id="16"]').innerText()).toBe(expected)
+        }
+      }
+    } finally { await page.close() }
+  })
   it('clips opaque AI material to unchanged native glyphs, then adds depth without painting a rectangle', async () => {
     const page = await browser.newPage({ viewport: { width: 900, height: 220 } })
     const texture = new PNG({ width: 2, height: 2 })
