@@ -46,6 +46,8 @@ import { runAdspendSyncTool, getAdspendSyncStatusTool } from './adspendSync'
 import { adCreativeTextTool } from './adCreativeText'
 import { searchTermsTool } from './searchTerms'
 import { clientChangeHistoryTool } from './clientChangeHistory'
+import { clientDefaultReportTool } from './clientDefaultReport'
+import { clientReportDirectoryTool } from './clientReportDirectory'
 
 // CRM tools share the same fresh CLIENTS-gated context boundary. Keep them as
 // one registry slice so a newly registered CRM action cannot silently omit it.
@@ -68,6 +70,8 @@ export const registry: AiTool<any>[] = [
   searchTermsTool,
   // Governance phase 4: read-only per-client change timeline (dormant behind shared/changeHistoryDefaults.ts).
   clientChangeHistoryTool,
+  clientDefaultReportTool,
+  clientReportDirectoryTool,
   financeTool,
   adspendTool,
   campaignBreakdownTool,
