@@ -192,6 +192,9 @@ const PIXEL_DENY = /^(link_click|landing_page_view|page_view|view_content|video_
 export function classifyPixelShowroom(actionType: string): PixelBucket | null {
   const raw = actionType.trim().toLowerCase()
   if (!raw || PIXEL_DENY.test(raw)) return null
+  // Meta repeats one outcome under aggregate names. `*_add_*` and content-view
+  // actions are that overlap, even when the name ends in "calls".
+  if (/content_view|view_content|landing_page|_add_/.test(raw)) return null
   const text = raw.replace(/[._]+/g, ' ')
   if (/direction|find location|getdirections|get directions|store locator/.test(text)) return 'directions'
   if (/bookservice|book service|service booking|service appointment|schedule service/.test(text)) return 'service'
