@@ -34,6 +34,9 @@ importers:
       '@cloudflare/ai-chat':
         specifier: ^0.8.6
         version: 0.8.6(@ai-sdk/react@3.0.213(react@19.2.7)(zod@4.4.3))(agents@0.17.4(@ai-sdk/react@3.0.213(react@19.2.7)(zod@4.4.3))(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@cloudflare/workers-types@4.20260625.1)(ai@6.0.224(zod@4.4.3))(chat@4.33.0(ai@6.0.224(zod@4.4.3))(zod@4.4.3))(just-bash@3.1.0)(react@19.2.7)(rolldown@1.2.3)(vite@8.2.1(@types/node@26.1.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.0)(yaml@2.9.0))(zod@4.4.3))(ai@6.0.224(zod@4.4.3))(react@19.2.7)(zod@4.4.3)
+      '@cloudflare/puppeteer':
+        specifier: 2.0.1
+        version: 2.0.1
       '@cloudflare/think':
         specifier: ^0.13.0
         version: 0.13.0(@ai-sdk/provider@3.0.14)(@ai-sdk/react@3.0.213(react@19.2.7)(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3))(agents@0.17.4(@ai-sdk/react@3.0.213(react@19.2.7)(zod@4.4.3))(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@cloudflare/workers-types@4.20260625.1)(ai@6.0.224(zod@4.4.3))(chat@4.33.0(ai@6.0.224(zod@4.4.3))(zod@4.4.3))(just-bash@3.1.0)(react@19.2.7)(rolldown@1.2.3)(vite@8.2.1(@types/node@26.1.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.0)(yaml@2.9.0))(zod@4.4.3))(ai@6.0.224(zod@4.4.3))(react@19.2.7)(vite@8.2.1(@types/node@26.1.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.0)(yaml@2.9.0))(zod@4.4.3)
