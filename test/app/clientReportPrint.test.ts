@@ -391,6 +391,30 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     }
   })
 
+  it('keeps internal diagnostics out of the client report: no coverage register, no journeys card, no empty call card', async () => {
+    const base = buildSamplePack()
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+
+    const withCalls = strip(await renderPackHtml(base))
+    expect(withCalls).toContain('Dealership outcomes')
+    expect(withCalls).toContain('Recorded phone calls (Google Ads) 22')
+    expect(withCalls).not.toContain('Report contents & data coverage')
+    expect(withCalls).not.toContain('Vehicle view followed by form submit')
+    expect(withCalls).not.toContain('should not be added together into a single deduplicated count')
+
+    for (const calls of [null, 0]) {
+      const text = strip(await renderPackHtml(buildSamplePack({ dealerContext: { ...base.dealerContext!, calls } })))
+      expect(text).not.toContain('Dealership outcomes')
+      expect(text).not.toContain('Recorded phone calls')
+      expect(text).not.toContain('Report contents & data coverage')
+      expect(text).toContain('Executive summary')
+    }
+
+    const noContext = strip(await renderPackHtml(buildSamplePack({ dealerContext: null })))
+    expect(noContext).not.toContain('Dealership outcomes')
+    expect(noContext).not.toContain('Not available Google Ads call reporting')
+  })
+
   it('returns the unavailable glyph for unknown/mixed money without hiding impressions/clicks, uses per-row Google/Meta/IS currencies without cover fallback, and omits cross-currency monetary change', async () => {
     const base = buildSamplePack()
     const currencyPack = buildSamplePack({

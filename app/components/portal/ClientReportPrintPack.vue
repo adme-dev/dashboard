@@ -10,8 +10,7 @@ import {
   computeGoogleDayCoverage,
   formatRelativeChange,
   type CompleteCsvLinks,
-  type GoogleChannelDayCoverage,
-  type PrintSectionAvailability
+  type GoogleChannelDayCoverage
 } from '~/utils/clientReportPrint'
 
 export interface GoogleCampaignRow {
@@ -729,146 +728,11 @@ const conversionActions = computed(() =>
   )
 )
 
-function formatChannelAvailabilityStatus(cov: GoogleChannelDayCoverage | null, observedDays: number, expectedDays: number): string {
-  if (cov?.hasDailyBreakdown && cov.receiptedZeroDaysCount > 0) {
-    return `Included (${cov.observedDaysCount} stored + ${cov.receiptedZeroDaysCount} confirmed zero = ${cov.accountedDaysCount}/${cov.expectedDays})`
-  }
-  return `Included (${observedDays}/${expectedDays} stored days)`
-}
-
-function formatChannelAvailabilityReason(
-  cov: GoogleChannelDayCoverage | null,
-  campaignCount: number,
-  extraSuffix = ''
-): string {
-  const parts = [`${campaignCount} active campaign(s) in period`]
-  if (cov?.hasDailyBreakdown) {
-    if (cov.receiptedZeroDaysCount > 0 && cov.unexplainedMissingDaysCount === 0) {
-      parts.push('0 days without report coverage (unobserved days covered by a linked Google Ads account zero-delivery receipt)')
-    } else if (cov.receiptedZeroDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without stored activity or a linked-account zero-delivery receipt`)
-    } else if (cov.unexplainedMissingDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without report coverage`)
-    }
-  }
-  if (extraSuffix) parts.push(extraSuffix)
-  return `${parts.join('; ')}.`
-}
-
-// --- Truthful, Dealer-Facing Section Availability Register ---
-const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
-  const errs = props.pack.sectionErrors || {}
-  const expectedDays = props.pack.core.cover.expectedDays
-  return [
-    {
-      key: 'cover',
-      label: 'Executive Summary & Outcomes',
-      included: true,
-      statusLabel: 'Included',
-      reason: `${props.pack.startDate} – ${props.pack.endDate} (${props.pack.core.cover.reportingTimezone})`,
-      completeCsvUrl: props.pack.csvLinks.reportSummary
-    },
-    {
-      key: 'google_pmax',
-      label: 'Google Ads — Performance Max',
-      included: pmaxHasData.value,
-      statusLabel: pmaxHasData.value
-        ? formatChannelAvailabilityStatus(pmaxCoverage.value, pmaxSelected.value!.observedDays, expectedDays)
-        : 'No report data',
-      reason: errs.googlePmax || (pmaxHasData.value
-        ? formatChannelAvailabilityReason(pmaxCoverage.value, pmaxCampaigns.value.totalCount)
-        : 'No Performance Max campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.googlePmaxCampaigns
-    },
-    {
-      key: 'google_search',
-      label: 'Google Ads — Search, Ad Groups & Keywords',
-      included: searchHasData.value,
-      statusLabel: searchHasData.value
-        ? formatChannelAvailabilityStatus(searchCoverage.value, searchSelected.value!.observedDays, expectedDays)
-        : 'No report data',
-      reason: errs.googleSearch || (searchHasData.value
-        ? formatChannelAvailabilityReason(searchCoverage.value, searchCampaigns.value.totalCount, 'full Search Terms available via CSV')
-        : 'No Google Search campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.googleSearchCampaigns
-    },
-    {
-      key: 'meta',
-      label: 'Meta Ads',
-      included: metaHasData.value,
-      statusLabel: metaHasData.value ? `Included (${metaSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.meta || (metaHasData.value ? `${metaCampaigns.value.totalCount} campaign(s) and attributed Meta leads.` : 'No Meta Ads campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.metaCampaigns
-    },
-    {
-      key: 'ga4',
-      label: 'Google Analytics 4 & Paid Search GA4',
-      included: ga4Mapped.value,
-      statusLabel: ga4Mapped.value ? `Included (${props.pack.ga4All!.properties.length} property)` : errs.ga4All ? 'Unavailable' : 'Not connected',
-      reason: errs.ga4All || (ga4Mapped.value ? (props.pack.ga4All?.liveMetricsNotice || 'Website traffic, period-unique users and Paid Search page views.') : 'No Google Analytics 4 property is linked for this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.paidSearchPages
-    },
-    {
-      key: 'gbp',
-      label: 'Google Business Profile',
-      included: gbpHasData.value,
-      statusLabel: gbpHasData.value ? `Included (${gbpSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.gbp || (gbpHasData.value ? `${props.pack.gbp?.locations.length ?? 0} location(s) reported.` : props.pack.gbp?.locations.length ? 'The linked locations have no report data for this period.' : 'No Google Business Profile location is linked to this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.gbpLocations
-    },
-    {
-      key: 'tiktok',
-      label: 'TikTok Ads',
-      included: tiktokHasData.value,
-      statusLabel: tiktokHasData.value ? `Included (${tiktokSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.tiktok || (tiktokHasData.value ? `${tiktokCampaigns.value.totalCount} campaign(s) reported.` : props.pack.tiktok?.context.activeTikTokAccounts ? 'The linked TikTok accounts have no report data for this period.' : 'No active TikTok Ads account is linked to this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.tiktokCampaigns
-    },
-    {
-      key: 'website_shoppers',
-      label: 'Website Shoppers & Campaign Attribution',
-      included: true,
-      statusLabel: errs.firstPartyActivity
-        ? 'Unavailable'
-        : firstPartyModel.value
-          ? (firstPartyModel.value.status === 'unavailable' ? `Not available (${firstPartyModel.value.statusLabel.toLowerCase()})` : `Included (${firstPartyModel.value.statusLabel.toLowerCase()})`)
-          : 'Not loaded',
-      reason: errs.firstPartyActivity
-        || firstPartyModel.value?.coverageNote
-        || (firstPartyModel.value ? 'First-party website visits, campaign tagging, form submits, received enquiries and Customer 360 status.' : 'Website activity was not requested for this report.')
-    },
-    {
-      key: 'auction_insights',
-      label: 'Search Impression Share & Auction Insights',
-      included: ownImpressionShare.value.rows.length > 0,
-      statusLabel: ownImpressionShare.value.rows.length ? 'Included (own Search share)' : 'Competitor shares unavailable',
-      reason: 'Competitor Auction Insights shares are not exposed via the Google Ads API; own Search Impression Share is shown where available.'
-    },
-    {
-      key: 'conversion_definitions',
-      label: 'Google Ads Conversions & Local Actions',
-      included: true,
-      statusLabel: props.pack.core.conversionDefinitions.liveStatus === 'live'
-        ? `Included (${conversionActions.value.totalCount} actions)`
-        : 'Included (overview)',
-      reason: props.pack.core.conversionDefinitions.liveStatus === 'live'
-        ? 'Primary, secondary and local conversion actions recorded during the period.'
-        : 'Guide to Primary, All and Local Conversions; live action breakdown unavailable for this period.',
-      completeCsvUrl: props.pack.csvLinks.conversionActions
-    },
-    {
-      key: 'benchmarks_glossary',
-      label: 'Benchmarks & Metric Glossary',
-      included: true,
-      statusLabel: 'Included (glossary)',
-      reason: 'Client-friendly metric definitions; external automotive benchmarks are omitted where not published.',
-      completeCsvUrl: props.pack.csvLinks.glossary
-    }
-  ]
+// Client-facing dealer outcome: shown only when Google Ads returned call records.
+const recordedCalls = computed(() => {
+  const calls = props.pack.dealerContext?.calls
+  return typeof calls === 'number' && calls > 0 ? calls : null
 })
-
-const errorKeys: Record<string, string> = { google_pmax: 'googlePmax', google_search: 'googleSearch', ga4: 'ga4All' }
-const includedSections = computed(() => sectionAvailability.value.filter(s => s.included || props.pack.sectionErrors[errorKeys[s.key] ?? s.key]))
 
 const firstPartyModel = computed(() => props.pack.firstPartyActivity ? buildFirstPartyViewModel(props.pack.firstPartyActivity) : null)
 
@@ -949,65 +813,23 @@ const firstPage = computed(() => buildClientReportFirstPage({
         <strong>Currency note:</strong> {{ pack.core.cover.currencyNote }}
       </div>
 
-      <!-- Dealer Outcomes -->
-      <div class="print-subsection">
+      <!-- Dealer Outcomes: only verified figures reach the client report. An
+           unavailable call count is hidden rather than shown as "Not available". -->
+      <div v-if="recordedCalls != null" class="print-subsection">
         <h2>
           Dealership outcomes ({{ pack.startDate }} – {{ pack.endDate }})
         </h2>
         <div class="print-kpi-grid">
           <div class="print-kpi-card">
             <span class="print-kpi-label">Recorded phone calls (Google Ads)</span>
-            <strong class="print-kpi-value">{{ pack.dealerContext?.calls != null ? fmtInt(pack.dealerContext.calls) : 'Not available' }}</strong>
+            <strong class="print-kpi-value">{{ fmtInt(recordedCalls) }}</strong>
             <span class="print-kpi-note">Google Ads call reporting across campaigns</span>
           </div>
-          <div class="print-kpi-card">
-            <span class="print-kpi-label">Vehicle view followed by form submit</span>
-            <strong class="print-kpi-value">{{ pack.dealerContext?.journeys != null ? fmtInt(pack.dealerContext.journeys) : 'Not available' }}</strong>
-            <span class="print-kpi-note">Website sessions with a vehicle view before a form submission. Enquiry receipt is measured separately.</span>
-          </div>
         </div>
-        <p class="print-footnote">
-          These figures come from separate measurement sources and may describe the same customer enquiry. They should not be added together into a single deduplicated count.
-        </p>
-        <p v-if="selectedGoogleReceiptLabels.length" class="print-footnote">
-          Google Ads source zero-delivery receipts (linked Google Ads account, selected period {{ pack.startDate }} – {{ pack.endDate }} only): {{ selectedGoogleReceiptLabels.join(', ') }}. Each receipt confirms zero spend, clicks and impressions for a linked Google Ads account (it does not prove zero across every account where a dealership links multiple Google Ads accounts, and does not apply to the previous period).
-        </p>
       </div>
-
-      <!-- Report Sections & Availability Register -->
-      <div class="print-subsection">
-        <h2>
-          Report contents &amp; data coverage
-        </h2>
-        <table class="print-table print-table-dense">
-          <thead>
-            <tr>
-              <th>
-                Section
-              </th>
-              <th>
-                Status
-              </th>
-              <th>
-                Coverage notes
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in includedSections" :key="item.key">
-              <td>
-                <strong>{{ item.label }}</strong>
-              </td>
-              <td>
-                {{ item.statusLabel }}
-              </td>
-              <td>
-                {{ item.reason }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <p v-if="selectedGoogleReceiptLabels.length" class="print-footnote">
+        Google Ads source zero-delivery receipts (linked Google Ads account, selected period {{ pack.startDate }} – {{ pack.endDate }} only): {{ selectedGoogleReceiptLabels.join(', ') }}. Each receipt confirms zero spend, clicks and impressions for a linked Google Ads account (it does not prove zero across every account where a dealership links multiple Google Ads accounts, and does not apply to the previous period).
+      </p>
     </section>
 
     <!-- 2. GOOGLE ADS — PERFORMANCE MAX -->

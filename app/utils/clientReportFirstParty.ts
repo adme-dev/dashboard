@@ -6,7 +6,7 @@
  * Unavailable figures stay unavailable ("Not available" plus the reason).
  * They are never rendered as 0.
  */
-import type { FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
+import type { FirstPartyActivityReport, FirstPartyCampaignRow } from '~~/server/utils/reporting/firstPartyActivity'
 
 export type { FirstPartyActivityReport }
 
@@ -106,6 +106,52 @@ export function isUnresolvedTemplate(value: string): boolean {
   return /^\{[^{}]+\}$/.test(value.trim())
 }
 
+/** Client-facing label for visits whose tracking template never resolved. */
+export const UNIDENTIFIED_GOOGLE_CAMPAIGN = 'Google Ads – campaign not identified'
+export const UNIDENTIFIED_CAMPAIGN = 'Campaign not identified'
+
+// Internal, non-advertising sources (CRM / dealer email tooling) that tag links
+// with UTMs. They are not campaigns the client paid for, so the client-facing
+// campaigns table omits them. Visits still count in every site-wide total.
+const INTERNAL_CAMPAIGNS = new Set(['crm_leads'])
+const INTERNAL_SOURCES = new Set(['pulsar'])
+
+export function isInternalCampaignSource(row: { campaign: string, source?: string | null }): boolean {
+  return INTERNAL_CAMPAIGNS.has(row.campaign.trim().toLowerCase())
+    || INTERNAL_SOURCES.has((row.source ?? '').trim().toLowerCase())
+}
+
+/**
+ * Client-facing tagged-campaign rows: drops internal sources, swaps resolved
+ * tracking templates for the synced campaign name, and folds templates that
+ * could not be resolved into one clean row per source / medium.
+ */
+export function buildCampaignRows(rows: FirstPartyCampaignRow[]): FirstPartyCampaignView[] {
+  const merged = new Map<string, { campaign: string, sourceMedium: string, sessions: number, pageViews: number, flagged: boolean }>()
+  for (const row of rows) {
+    if (isInternalCampaignSource(row)) continue
+    const template = isUnresolvedTemplate(row.campaign)
+    const unresolved = template && !row.resolvedName
+    const isGoogle = (row.source ?? '').trim().toLowerCase() === 'google'
+    const campaign = template
+      ? (row.resolvedName || (isGoogle ? UNIDENTIFIED_GOOGLE_CAMPAIGN : UNIDENTIFIED_CAMPAIGN))
+      : row.campaign
+    const sourceMedium = [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged'
+    const key = `${campaign}\u0000${sourceMedium}`
+    const existing = merged.get(key)
+    if (existing) {
+      existing.sessions += row.sessions || 0
+      existing.pageViews += row.pageViews || 0
+      existing.flagged ||= unresolved
+    } else {
+      merged.set(key, { campaign, sourceMedium, sessions: row.sessions || 0, pageViews: row.pageViews || 0, flagged: unresolved })
+    }
+  }
+  return [...merged.values()]
+    .sort((a, b) => b.sessions - a.sessions || a.campaign.localeCompare(b.campaign))
+    .map(row => ({ ...row, sessions: int(row.sessions), pageViews: int(row.pageViews) }))
+}
+
 const STATUS_LABEL: Record<FirstPartyActivityReport['coverage']['status'], string> = {
   available: 'Full period',
   partial: 'Part of period',
@@ -187,20 +233,9 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
       ]
     : []
 
-  const campaigns: FirstPartyCampaignView[] = t
-    ? t.topCampaigns.map((row) => {
-        const flagged = isUnresolvedTemplate(row.campaign)
-        return {
-          campaign: flagged && row.resolvedName ? row.resolvedName : flagged ? `Unresolved tracking template ${row.campaign}` : row.campaign,
-          sourceMedium: [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged',
-          sessions: int(row.sessions),
-          pageViews: int(row.pageViews),
-          flagged
-        }
-      })
-    : []
+  const campaigns: FirstPartyCampaignView[] = t ? buildCampaignRows(t.topCampaigns) : []
   const campaignNote = campaigns.some(c => c.flagged)
-    ? 'Some landing links contained an unresolved tracking template. Where the link supplied a Google campaign ID matching this dealer and month, the table shows the synced name. Other placeholders remain unresolved.'
+    ? `Some ad links did not pass a readable campaign name, so those visits are grouped under "${UNIDENTIFIED_GOOGLE_CAMPAIGN}". Where the link carried a Google campaign ID from this dealer's account, the visits are shown under that campaign's name.`
     : null
 
   const e = report.enquiries

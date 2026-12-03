@@ -140,7 +140,7 @@ function barWidth(share: number | null): string {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in model.campaigns" :key="row.campaign" :class="{ 'fpa-flagged': row.flagged }">
+              <tr v-for="row in model.campaigns" :key="`${row.campaign}|${row.sourceMedium}`">
                 <td class="fpa-campaign">
                   {{ row.campaign }}
                 </td>
@@ -346,7 +346,6 @@ function barWidth(share: number | null): string {
 .fpa-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fpa-table tr { break-inside: avoid; }
 .fpa-campaign { overflow-wrap: anywhere; min-width: 12rem; }
-.fpa-flagged .fpa-campaign { color: #c2410c; }
 .fpa-def { color: var(--fpa-muted); font-size: 0.74rem; line-height: 1.4; min-width: 16rem; }
 .fpa-nowrap { white-space: nowrap; }
 .fpa-def-inline { display: block; margin-top: 0.2rem; font-weight: 400; white-space: normal; color: var(--fpa-muted); font-size: 0.72rem; line-height: 1.4; }
