@@ -1,4 +1,4 @@
-import { createSSRApp, h } from 'vue'
+import { computed, createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it } from 'vitest'
 import FirstPage from '~~/app/components/portal/ClientReportFirstPage.vue'
@@ -9,6 +9,8 @@ import {
   formatRangeLabel,
   type FirstPageInput
 } from '~~/app/utils/clientReportFirstPage'
+
+Object.assign(globalThis, { computed })
 
 function days(start: string, end: string) {
   const out: string[] = []
@@ -179,5 +181,24 @@ describe('ClientReportFirstPage component', () => {
     for (const text of ['Example Motors', 'February 2026', '$6,869.79', 'Where the budget went', 'What Google Ads counted as conversions', 'Meta’s 95 are counted separately', 'By primary action (17)', 'Retail takeaway', 'example.com.au']) {
       expect(html).toContain(text)
     }
+  })
+
+  it('prints only resolved KPIs and charts with something to chart', async () => {
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    const metaOnly = buildClientReportFirstPage(dealer({ channels: [{ key: 'meta', available: true, observedDays: 28, spend: 1200, currency: 'AUD', impressions: 5000, clicks: 300, conversions: 0, deliveryDates: [] }] }))
+    const print = strip(await renderToString(createSSRApp({ render: () => h(FirstPage, { model: metaOnly, variant: 'print' }) })))
+    expect(print).not.toContain('Google Ads conversions')
+    expect(print).not.toContain('What Google Ads counted as conversions')
+    expect(print).not.toContain('No Google Ads delivery')
+    expect(print).toContain('Clicks from Meta ads')
+    expect(print).toContain('Where the budget went')
+
+    const empty = buildClientReportFirstPage(dealer({ channels: [], conversionDefinitions: null, ownImpressionShare: null, searchKeywords: null }))
+    const emptyPrint = strip(await renderToString(createSSRApp({ render: () => h(FirstPage, { model: empty, variant: 'print' }) })))
+    expect(emptyPrint).not.toContain('—')
+    expect(emptyPrint).not.toContain('Where the budget went')
+    // The live portal keeps the explicit empty states.
+    const portal = strip(await renderToString(createSSRApp({ render: () => h(FirstPage, { model: empty, variant: 'portal' }) })))
+    expect(portal).toContain('Where the budget went')
   })
 })

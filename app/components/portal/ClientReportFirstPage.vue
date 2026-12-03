@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { FirstPageModel } from '~/utils/clientReportFirstPage'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   model: FirstPageModel
   logo?: string | null
   websites?: string[]
@@ -13,6 +13,13 @@ withDefaults(defineProps<{
   variant: 'portal',
   insightPending: false
 })
+
+// The client PDF shows only what resolved: figures with no value and charts
+// with nothing to chart are left out rather than printed as "—" or an empty box.
+const isPrint = computed(() => props.variant === 'print')
+const visibleKpis = computed(() => isPrint.value ? props.model.kpis.filter(kpi => kpi.value !== '—') : props.model.kpis)
+const showSpendCard = computed(() => !isPrint.value || !props.model.spend.withheldNote)
+const showConversionsCard = computed(() => !isPrint.value || !props.model.conversions.emptyNote)
 
 const definitions = {
   spend: 'Sum of stored daily media costs in the verified account currency. Daily rounding can differ from the provider’s period total.',
@@ -64,9 +71,9 @@ function width(value: number, max: number): string {
       <b class="fp-takeaway-head">Executive summary</b>{{ model.summary }}
       <strong v-if="model.paidFreshnessNote">{{ model.paidFreshnessNote }}</strong>
     </aside>
-    <dl class="fp-kpis">
+    <dl v-if="visibleKpis.length" class="fp-kpis">
       <div
-        v-for="kpi in model.kpis"
+        v-for="kpi in visibleKpis"
         :key="kpi.key"
         class="fp-kpi"
         :class="`fp-kpi--${kpi.accent}`"
@@ -90,8 +97,8 @@ function width(value: number, max: number): string {
       </div>
     </dl>
 
-    <div class="fp-charts">
-      <div class="fp-card">
+    <div v-if="showSpendCard || showConversionsCard" class="fp-charts">
+      <div v-if="showSpendCard" class="fp-card">
         <h2>Where the budget went</h2>
         <p class="fp-note">
           Spend by channel, {{ model.shortRangeLabel }}<template v-if="model.spend.totalLabel">
@@ -120,7 +127,7 @@ function width(value: number, max: number): string {
         </ul>
       </div>
 
-      <div class="fp-card">
+      <div v-if="showConversionsCard" class="fp-card">
         <h2>What Google Ads counted as conversions</h2>
         <p class="fp-note">
           Google Ads primary conversions, {{ model.shortRangeLabel }}.<template v-if="model.conversions.metaTotalLabel">

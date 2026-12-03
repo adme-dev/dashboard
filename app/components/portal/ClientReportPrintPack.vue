@@ -2,7 +2,7 @@
 import ClientReportFirstPage from './ClientReportFirstPage.vue'
 import { buildClientReportFirstPage } from '~/utils/clientReportFirstPage'
 import ClientReportFirstPartyActivity from './ClientReportFirstPartyActivity.vue'
-import { buildFirstPartyViewModel, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
+import { buildFirstPartyViewModel, hasClientFacingFirstPartyData, type FirstPartyActivityReport } from '~/utils/clientReportFirstParty'
 import {
   CLIENT_REPORT_PRINT_LIMITS,
   boundPrintRows,
@@ -10,8 +10,7 @@ import {
   computeGoogleDayCoverage,
   formatRelativeChange,
   type CompleteCsvLinks,
-  type GoogleChannelDayCoverage,
-  type PrintSectionAvailability
+  type GoogleChannelDayCoverage
 } from '~/utils/clientReportPrint'
 
 export interface GoogleCampaignRow {
@@ -224,6 +223,13 @@ export interface DealerContextPayload {
   receipts: Array<{ start: string, end: string }>
 }
 
+/** Live Google Ads metrics.phone_calls for the dealer's campaigns (google-call-metrics). */
+export interface GoogleCallMetricsPayload {
+  calls: number | null
+  campaigns: number
+  complete: boolean
+}
+
 export interface ClientReportPrintPackData {
   generatedAt: string
   startDate: string
@@ -323,6 +329,7 @@ export interface ClientReportPrintPackData {
     }
   }
   dealerContext: DealerContextPayload | null
+  googleCalls?: GoogleCallMetricsPayload | null
   googlePmax: { rows: GoogleCampaignRow[], currency?: string | null } | null
   googleSearch: { rows: GoogleCampaignRow[], currency?: string | null } | null
   googleSearchAdGroups: GoogleDetailResponse | null
@@ -503,7 +510,7 @@ const coverCurrencyLabel = computed(() => {
   if (props.pack.core.cover.currencyStatus === 'mixed' && props.pack.core.cover.currencies?.length) {
     return `Mixed currencies (${props.pack.core.cover.currencies.join(', ')})`
   }
-  return 'Currency unverified'
+  return null
 })
 
 function resolveOwnImpressionShareCurrency(row: { channel: string, currency?: string | null }): string | null {
@@ -654,6 +661,23 @@ const ga4Selected = computed(() => props.pack.ga4All?.totals.find(t => t.period 
 const ga4Previous = computed(() => props.pack.ga4All?.totals.find(t => t.period === 'Previous period') || null)
 const ga4PaidSelected = computed(() => props.pack.ga4PaidSearch?.totals.find(t => t.period === 'Selected') || null)
 const ga4PaidPrevious = computed(() => props.pack.ga4PaidSearch?.totals.find(t => t.period === 'Previous period') || null)
+// GA4 columns are printed only when GA4 returned values for them (e.g. users and
+// views stay blank when a dealer has several GA4 properties that cannot be deduplicated).
+type Ga4ColumnRow = { periodUniqueUsers?: number | null, screenPageViews?: number | null } | null | undefined
+function ga4ColumnsFor(rows: Ga4ColumnRow[]) {
+  return {
+    users: rows.some(r => r?.periodUniqueUsers != null),
+    views: rows.some(r => r?.screenPageViews != null)
+  }
+}
+const ga4Columns = computed(() => ga4ColumnsFor([ga4Selected.value, ga4Previous.value]))
+const ga4PaidColumns = computed(() => ga4ColumnsFor([ga4PaidSelected.value, ga4PaidPrevious.value]))
+const ga4PaidHasData = computed(() => {
+  const r = ga4PaidSelected.value as Record<string, unknown> | null
+  if (!r) return false
+  return ['periodUniqueUsers', 'newUsers', 'sessions', 'engagedSessions', 'engagementRate', 'screenPageViews', 'keyEvents']
+    .some(k => typeof r[k] === 'number')
+})
 const ga4Channels = computed(() =>
   boundPrintRows(
     props.pack.ga4All?.channels || [],
@@ -662,6 +686,7 @@ const ga4Channels = computed(() =>
     'GA4 Channels CSV'
   )
 )
+const ga4ChannelColumns = computed(() => ga4ColumnsFor(ga4Channels.value.rows))
 const ga4PaidPages = computed(() =>
   boundPrintRows(
     props.pack.ga4PaidSearchPages?.rows || [],
@@ -729,146 +754,16 @@ const conversionActions = computed(() =>
   )
 )
 
-function formatChannelAvailabilityStatus(cov: GoogleChannelDayCoverage | null, observedDays: number, expectedDays: number): string {
-  if (cov?.hasDailyBreakdown && cov.receiptedZeroDaysCount > 0) {
-    return `Included (${cov.observedDaysCount} stored + ${cov.receiptedZeroDaysCount} confirmed zero = ${cov.accountedDaysCount}/${cov.expectedDays})`
-  }
-  return `Included (${observedDays}/${expectedDays} stored days)`
-}
-
-function formatChannelAvailabilityReason(
-  cov: GoogleChannelDayCoverage | null,
-  campaignCount: number,
-  extraSuffix = ''
-): string {
-  const parts = [`${campaignCount} active campaign(s) in period`]
-  if (cov?.hasDailyBreakdown) {
-    if (cov.receiptedZeroDaysCount > 0 && cov.unexplainedMissingDaysCount === 0) {
-      parts.push('0 days without report coverage (unobserved days covered by a linked Google Ads account zero-delivery receipt)')
-    } else if (cov.receiptedZeroDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without stored activity or a linked-account zero-delivery receipt`)
-    } else if (cov.unexplainedMissingDaysCount > 0) {
-      parts.push(`${cov.unexplainedMissingDaysCount} day(s) without report coverage`)
-    }
-  }
-  if (extraSuffix) parts.push(extraSuffix)
-  return `${parts.join('; ')}.`
-}
-
-// --- Truthful, Dealer-Facing Section Availability Register ---
-const sectionAvailability = computed<PrintSectionAvailability[]>(() => {
-  const errs = props.pack.sectionErrors || {}
-  const expectedDays = props.pack.core.cover.expectedDays
-  return [
-    {
-      key: 'cover',
-      label: 'Executive Summary & Outcomes',
-      included: true,
-      statusLabel: 'Included',
-      reason: `${props.pack.startDate} – ${props.pack.endDate} (${props.pack.core.cover.reportingTimezone})`,
-      completeCsvUrl: props.pack.csvLinks.reportSummary
-    },
-    {
-      key: 'google_pmax',
-      label: 'Google Ads — Performance Max',
-      included: pmaxHasData.value,
-      statusLabel: pmaxHasData.value
-        ? formatChannelAvailabilityStatus(pmaxCoverage.value, pmaxSelected.value!.observedDays, expectedDays)
-        : 'No report data',
-      reason: errs.googlePmax || (pmaxHasData.value
-        ? formatChannelAvailabilityReason(pmaxCoverage.value, pmaxCampaigns.value.totalCount)
-        : 'No Performance Max campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.googlePmaxCampaigns
-    },
-    {
-      key: 'google_search',
-      label: 'Google Ads — Search, Ad Groups & Keywords',
-      included: searchHasData.value,
-      statusLabel: searchHasData.value
-        ? formatChannelAvailabilityStatus(searchCoverage.value, searchSelected.value!.observedDays, expectedDays)
-        : 'No report data',
-      reason: errs.googleSearch || (searchHasData.value
-        ? formatChannelAvailabilityReason(searchCoverage.value, searchCampaigns.value.totalCount, 'full Search Terms available via CSV')
-        : 'No Google Search campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.googleSearchCampaigns
-    },
-    {
-      key: 'meta',
-      label: 'Meta Ads',
-      included: metaHasData.value,
-      statusLabel: metaHasData.value ? `Included (${metaSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.meta || (metaHasData.value ? `${metaCampaigns.value.totalCount} campaign(s) and attributed Meta leads.` : 'No Meta Ads campaign activity recorded in this period.'),
-      completeCsvUrl: props.pack.csvLinks.metaCampaigns
-    },
-    {
-      key: 'ga4',
-      label: 'Google Analytics 4 & Paid Search GA4',
-      included: ga4Mapped.value,
-      statusLabel: ga4Mapped.value ? `Included (${props.pack.ga4All!.properties.length} property)` : errs.ga4All ? 'Unavailable' : 'Not connected',
-      reason: errs.ga4All || (ga4Mapped.value ? (props.pack.ga4All?.liveMetricsNotice || 'Website traffic, period-unique users and Paid Search page views.') : 'No Google Analytics 4 property is linked for this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.paidSearchPages
-    },
-    {
-      key: 'gbp',
-      label: 'Google Business Profile',
-      included: gbpHasData.value,
-      statusLabel: gbpHasData.value ? `Included (${gbpSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.gbp || (gbpHasData.value ? `${props.pack.gbp?.locations.length ?? 0} location(s) reported.` : props.pack.gbp?.locations.length ? 'The linked locations have no report data for this period.' : 'No Google Business Profile location is linked to this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.gbpLocations
-    },
-    {
-      key: 'tiktok',
-      label: 'TikTok Ads',
-      included: tiktokHasData.value,
-      statusLabel: tiktokHasData.value ? `Included (${tiktokSelected.value!.observedDays}/${expectedDays} days)` : 'No report data',
-      reason: errs.tiktok || (tiktokHasData.value ? `${tiktokCampaigns.value.totalCount} campaign(s) reported.` : props.pack.tiktok?.context.activeTikTokAccounts ? 'The linked TikTok accounts have no report data for this period.' : 'No active TikTok Ads account is linked to this dealership.'),
-      completeCsvUrl: props.pack.csvLinks.tiktokCampaigns
-    },
-    {
-      key: 'website_shoppers',
-      label: 'Website Shoppers & Campaign Attribution',
-      included: true,
-      statusLabel: errs.firstPartyActivity
-        ? 'Unavailable'
-        : firstPartyModel.value
-          ? (firstPartyModel.value.status === 'unavailable' ? `Not available (${firstPartyModel.value.statusLabel.toLowerCase()})` : `Included (${firstPartyModel.value.statusLabel.toLowerCase()})`)
-          : 'Not loaded',
-      reason: errs.firstPartyActivity
-        || firstPartyModel.value?.coverageNote
-        || (firstPartyModel.value ? 'First-party website visits, campaign tagging, form submits, received enquiries and Customer 360 status.' : 'Website activity was not requested for this report.')
-    },
-    {
-      key: 'auction_insights',
-      label: 'Search Impression Share & Auction Insights',
-      included: ownImpressionShare.value.rows.length > 0,
-      statusLabel: ownImpressionShare.value.rows.length ? 'Included (own Search share)' : 'Competitor shares unavailable',
-      reason: 'Competitor Auction Insights shares are not exposed via the Google Ads API; own Search Impression Share is shown where available.'
-    },
-    {
-      key: 'conversion_definitions',
-      label: 'Google Ads Conversions & Local Actions',
-      included: true,
-      statusLabel: props.pack.core.conversionDefinitions.liveStatus === 'live'
-        ? `Included (${conversionActions.value.totalCount} actions)`
-        : 'Included (overview)',
-      reason: props.pack.core.conversionDefinitions.liveStatus === 'live'
-        ? 'Primary, secondary and local conversion actions recorded during the period.'
-        : 'Guide to Primary, All and Local Conversions; live action breakdown unavailable for this period.',
-      completeCsvUrl: props.pack.csvLinks.conversionActions
-    },
-    {
-      key: 'benchmarks_glossary',
-      label: 'Benchmarks & Metric Glossary',
-      included: true,
-      statusLabel: 'Included (glossary)',
-      reason: 'Client-friendly metric definitions; external automotive benchmarks are omitted where not published.',
-      completeCsvUrl: props.pack.csvLinks.glossary
-    }
-  ]
+// Client-facing dealer outcome, shown only when Google Ads reports calls.
+// Primary source: live metrics.phone_calls across the dealer's campaigns, used
+// only when every mapped account was read (a partial count is never shown as
+// the total). Fallback: stored call_view records. Neither → card hidden.
+const recordedCalls = computed(() => {
+  const live = props.pack.googleCalls
+  if (live?.complete && typeof live.calls === 'number' && live.calls > 0) return Math.round(live.calls)
+  const stored = props.pack.dealerContext?.calls
+  return typeof stored === 'number' && stored > 0 ? stored : null
 })
-
-const errorKeys: Record<string, string> = { google_pmax: 'googlePmax', google_search: 'googleSearch', ga4: 'ga4All' }
-const includedSections = computed(() => sectionAvailability.value.filter(s => s.included || props.pack.sectionErrors[errorKeys[s.key] ?? s.key]))
 
 const firstPartyModel = computed(() => props.pack.firstPartyActivity ? buildFirstPartyViewModel(props.pack.firstPartyActivity) : null)
 
@@ -922,9 +817,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <template v-if="pack.core.cover.websites.length">
                 Website: {{ pack.core.cover.websites.map(w => w.url).join(' · ') }}
               </template>
-              <template v-else>
-                Website: Not recorded
-              </template>
             </p>
           </div>
         </div>
@@ -936,7 +828,9 @@ const firstPage = computed(() => buildClientReportFirstPage({
             Compared with {{ pack.core.cover.period.prevStart }} – {{ pack.core.cover.period.prevEnd }}
           </div>
           <div class="print-period-meta">
-            {{ pack.core.cover.reportingTimezone }} · {{ coverCurrencyLabel }} · Prepared {{ fmtDateTime(pack.generatedAt, pack.core.cover.reportingTimezone) }}
+            {{ pack.core.cover.reportingTimezone }}<template v-if="coverCurrencyLabel">
+              · {{ coverCurrencyLabel }}
+            </template> · Prepared {{ fmtDateTime(pack.generatedAt, pack.core.cover.reportingTimezone) }}
           </div>
         </div>
       </header>
@@ -949,65 +843,23 @@ const firstPage = computed(() => buildClientReportFirstPage({
         <strong>Currency note:</strong> {{ pack.core.cover.currencyNote }}
       </div>
 
-      <!-- Dealer Outcomes -->
-      <div class="print-subsection">
+      <!-- Dealer Outcomes: only verified figures reach the client report. An
+           unavailable call count is hidden rather than shown as "Not available". -->
+      <div v-if="recordedCalls != null" class="print-subsection">
         <h2>
           Dealership outcomes ({{ pack.startDate }} – {{ pack.endDate }})
         </h2>
         <div class="print-kpi-grid">
           <div class="print-kpi-card">
             <span class="print-kpi-label">Recorded phone calls (Google Ads)</span>
-            <strong class="print-kpi-value">{{ pack.dealerContext?.calls != null ? fmtInt(pack.dealerContext.calls) : 'Not available' }}</strong>
+            <strong class="print-kpi-value">{{ fmtInt(recordedCalls) }}</strong>
             <span class="print-kpi-note">Google Ads call reporting across campaigns</span>
           </div>
-          <div class="print-kpi-card">
-            <span class="print-kpi-label">Vehicle view followed by form submit</span>
-            <strong class="print-kpi-value">{{ pack.dealerContext?.journeys != null ? fmtInt(pack.dealerContext.journeys) : 'Not available' }}</strong>
-            <span class="print-kpi-note">Website sessions with a vehicle view before a form submission. Enquiry receipt is measured separately.</span>
-          </div>
         </div>
-        <p class="print-footnote">
-          These figures come from separate measurement sources and may describe the same customer enquiry. They should not be added together into a single deduplicated count.
-        </p>
-        <p v-if="selectedGoogleReceiptLabels.length" class="print-footnote">
-          Google Ads source zero-delivery receipts (linked Google Ads account, selected period {{ pack.startDate }} – {{ pack.endDate }} only): {{ selectedGoogleReceiptLabels.join(', ') }}. Each receipt confirms zero spend, clicks and impressions for a linked Google Ads account (it does not prove zero across every account where a dealership links multiple Google Ads accounts, and does not apply to the previous period).
-        </p>
       </div>
-
-      <!-- Report Sections & Availability Register -->
-      <div class="print-subsection">
-        <h2>
-          Report contents &amp; data coverage
-        </h2>
-        <table class="print-table print-table-dense">
-          <thead>
-            <tr>
-              <th>
-                Section
-              </th>
-              <th>
-                Status
-              </th>
-              <th>
-                Coverage notes
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in includedSections" :key="item.key">
-              <td>
-                <strong>{{ item.label }}</strong>
-              </td>
-              <td>
-                {{ item.statusLabel }}
-              </td>
-              <td>
-                {{ item.reason }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <p v-if="selectedGoogleReceiptLabels.length" class="print-footnote">
+        Google Ads source zero-delivery receipts (linked Google Ads account, selected period {{ pack.startDate }} – {{ pack.endDate }} only): {{ selectedGoogleReceiptLabels.join(', ') }}. Each receipt confirms zero spend, clicks and impressions for a linked Google Ads account (it does not prove zero across every account where a dealership links multiple Google Ads accounts, and does not apply to the previous period).
+      </p>
     </section>
 
     <!-- 2. GOOGLE ADS — PERFORMANCE MAX -->
@@ -1018,7 +870,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
       <p class="print-meta">
         Selected: {{ pmaxSelected.start }} – {{ pmaxSelected.end }} · {{ formatGoogleCoverageMeta(pmaxCoverage, pmaxSelected.observedDays, pack.core.cover.expectedDays) }}
         <span v-if="pmaxMoneyAvailable"> · Currency: {{ pmaxSelectedCurrency }}</span>
-        <span v-else> · Currency unavailable</span>
         <span v-if="pmaxSelected.syncedAt"> · Last updated: {{ fmtDateTime(pmaxSelected.syncedAt, pack.core.cover.reportingTimezone) }}</span>
       </p>
       <p v-if="!pmaxMoneyAvailable" class="print-footnote">
@@ -1230,7 +1081,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
       <p class="print-meta">
         Selected: {{ searchSelected.start }} – {{ searchSelected.end }} · {{ formatGoogleCoverageMeta(searchCoverage, searchSelected.observedDays, pack.core.cover.expectedDays) }}
         <span v-if="searchMoneyAvailable"> · Currency: {{ searchSelectedCurrency }}</span>
-        <span v-else> · Currency unavailable</span>
         <span v-if="searchSelected.syncedAt"> · Last updated: {{ fmtDateTime(searchSelected.syncedAt, pack.core.cover.reportingTimezone) }}</span>
       </p>
       <p v-if="!searchMoneyAvailable" class="print-footnote">
@@ -1461,9 +1311,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
           {{ searchAdGroups.caption }}
         </p>
       </div>
-      <p v-else-if="pack.sectionErrors.googleSearchAdGroups" class="print-footnote">
-        Search ad-group breakdown unavailable for this report: {{ pack.sectionErrors.googleSearchAdGroups }}.
-      </p>
 
       <!-- Search Keywords (live Google Ads detail, bounded) -->
       <div v-if="pack.googleSearchKeywords && searchKeywords.rows.length" class="print-subsection print-keywords">
@@ -1493,9 +1340,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
           {{ searchKeywords.caption }}
         </p>
       </div>
-      <p v-else-if="pack.sectionErrors.googleSearchKeywords" class="print-footnote">
-        Search keyword breakdown unavailable for this report: {{ pack.sectionErrors.googleSearchKeywords }}.
-      </p>
 
       <div class="print-notice">
         <strong>Search terms omitted from PDF print:</strong> Full search-term tables are omitted from the printed PDF to keep the report concise. Export the complete <strong>Search Terms CSV</strong> from the portal report view when full query-level detail is needed.
@@ -1720,9 +1564,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
         Property: {{ pack.ga4All.properties.map(p => `${p.displayName} (${p.propertyId})`).join(', ') }}
         <span v-if="pack.ga4All.historyBounds.latestSyncedAt"> · Last updated: {{ fmtDateTime(pack.ga4All.historyBounds.latestSyncedAt, pack.core.cover.reportingTimezone) }}</span>
       </p>
-      <p v-if="pack.ga4All.liveMetricsNotice" class="print-footnote">
-        {{ pack.ga4All.liveMetricsNotice }}
-      </p>
 
       <h3>
         Website traffic summary (all channels)
@@ -1733,7 +1574,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <th>
               Reporting period
             </th>
-            <th class="num">
+            <th v-if="ga4Columns.users" class="num">
               Period-unique users
             </th>
             <th class="num">
@@ -1751,7 +1592,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <th class="num">
               Avg. duration
             </th>
-            <th class="num">
+            <th v-if="ga4Columns.views" class="num">
               Views
             </th>
             <th class="num">
@@ -1764,7 +1605,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <td>
               Selected · {{ ga4Selected.start }} – {{ ga4Selected.end }}
             </td>
-            <td class="num">
+            <td v-if="ga4Columns.users" class="num">
               {{ fmtInt(ga4Selected.periodUniqueUsers) }}
             </td>
             <td class="num">
@@ -1782,7 +1623,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <td class="num">
               {{ fmtDuration(ga4Selected.avgSessionDuration) }}
             </td>
-            <td class="num">
+            <td v-if="ga4Columns.views" class="num">
               {{ fmtInt(ga4Selected.screenPageViews) }}
             </td>
             <td class="num">
@@ -1793,7 +1634,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <td>
               Previous · {{ ga4Previous.start }} – {{ ga4Previous.end }}
             </td>
-            <td class="num">
+            <td v-if="ga4Columns.users" class="num">
               {{ fmtInt(ga4Previous.periodUniqueUsers) }}
             </td>
             <td class="num">
@@ -1811,7 +1652,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
             <td class="num">
               {{ fmtDuration(ga4Previous.avgSessionDuration) }}
             </td>
-            <td class="num">
+            <td v-if="ga4Columns.views" class="num">
               {{ fmtInt(ga4Previous.screenPageViews) }}
             </td>
             <td class="num">
@@ -1831,7 +1672,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <th>
                 Channel group
               </th>
-              <th class="num">
+              <th v-if="ga4ChannelColumns.users" class="num">
                 Period-unique users
               </th>
               <th class="num">
@@ -1843,7 +1684,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <th class="num">
                 Engagement rate
               </th>
-              <th class="num">
+              <th v-if="ga4ChannelColumns.views" class="num">
                 Views
               </th>
               <th class="num">
@@ -1856,7 +1697,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td>
                 {{ ch.channel }}
               </td>
-              <td class="num">
+              <td v-if="ga4ChannelColumns.users" class="num">
                 {{ fmtInt(ch.periodUniqueUsers) }}
               </td>
               <td class="num">
@@ -1868,7 +1709,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td class="num">
                 {{ fmtPct(ch.engagementRate) }}
               </td>
-              <td class="num">
+              <td v-if="ga4ChannelColumns.views" class="num">
                 {{ fmtInt(ch.screenPageViews) }}
               </td>
               <td class="num">
@@ -1883,7 +1724,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
       </div>
 
       <!-- Paid Search GA4 & Top Page Paths -->
-      <div v-if="ga4PaidSelected" class="print-subsection">
+      <div v-if="ga4PaidSelected && ga4PaidHasData" class="print-subsection">
         <h3>
           Paid Search Google Analytics 4
         </h3>
@@ -1893,7 +1734,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <th>
                 Reporting period
               </th>
-              <th class="num">
+              <th v-if="ga4PaidColumns.users" class="num">
                 Period-unique users
               </th>
               <th class="num">
@@ -1908,7 +1749,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <th class="num">
                 Engagement rate
               </th>
-              <th class="num">
+              <th v-if="ga4PaidColumns.views" class="num">
                 Views
               </th>
               <th class="num">
@@ -1921,7 +1762,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td>
                 Selected · {{ ga4PaidSelected.start }} – {{ ga4PaidSelected.end }}
               </td>
-              <td class="num">
+              <td v-if="ga4PaidColumns.users" class="num">
                 {{ fmtInt(ga4PaidSelected.periodUniqueUsers) }}
               </td>
               <td class="num">
@@ -1936,7 +1777,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td class="num">
                 {{ fmtPct(ga4PaidSelected.engagementRate) }}
               </td>
-              <td class="num">
+              <td v-if="ga4PaidColumns.views" class="num">
                 {{ fmtInt(ga4PaidSelected.screenPageViews) }}
               </td>
               <td class="num">
@@ -1947,7 +1788,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td>
                 Previous · {{ ga4PaidPrevious.start }} – {{ ga4PaidPrevious.end }}
               </td>
-              <td class="num">
+              <td v-if="ga4PaidColumns.users" class="num">
                 {{ fmtInt(ga4PaidPrevious.periodUniqueUsers) }}
               </td>
               <td class="num">
@@ -1962,7 +1803,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
               <td class="num">
                 {{ fmtPct(ga4PaidPrevious.engagementRate) }}
               </td>
-              <td class="num">
+              <td v-if="ga4PaidColumns.views" class="num">
                 {{ fmtInt(ga4PaidPrevious.screenPageViews) }}
               </td>
               <td class="num">
@@ -2405,16 +2246,8 @@ const firstPage = computed(() => buildClientReportFirstPage({
 
     <!-- EXCLUDED / UNAVAILABLE CHANNEL SECTIONS SUMMARY -->
     <!-- 7b. WEBSITE SHOPPERS & CAMPAIGN ATTRIBUTION (first-party tag + lead intake + Customer 360) -->
-    <section v-if="firstPartyModel" class="print-chapter print-page-break print-first-party">
+    <section v-if="firstPartyModel && hasClientFacingFirstPartyData(firstPartyModel)" class="print-chapter print-page-break print-first-party">
       <ClientReportFirstPartyActivity :model="firstPartyModel" variant="print" />
-    </section>
-    <section v-else-if="pack.sectionErrors.firstPartyActivity" class="print-chapter">
-      <h2>
-        Website shoppers &amp; campaign attribution
-      </h2>
-      <p class="print-footnote">
-        Website activity and attribution are unavailable for this report: {{ pack.sectionErrors.firstPartyActivity }}.
-      </p>
     </section>
 
     <section v-if="ownImpressionShare.rows.length" class="print-chapter print-page-break">
@@ -2492,15 +2325,15 @@ const firstPage = computed(() => buildClientReportFirstPage({
       </p>
     </section>
 
-    <!-- 9. ABOUT GOOGLE ADS ALL CONVERSIONS & LOCAL CONVERSIONS -->
-    <section class="print-chapter print-page-break">
+    <!-- 9. ABOUT GOOGLE ADS ALL CONVERSIONS & LOCAL CONVERSIONS (only when actions were returned) -->
+    <section v-if="conversionActions.rows.length" class="print-chapter print-page-break">
       <h2>
         Google Ads Conversions &amp; Local Actions
       </h2>
       <p class="print-meta">
         <strong>Conversions (Primary)</strong> count actions marked “Include in Conversions” for Google Ads bidding. <strong>All Conversions</strong> include Primary conversions plus Secondary actions and <strong>Google-hosted Local Actions</strong> (such as Get Directions, Click-to-Call, Store Visits and local Website Visits).
       </p>
-      <table v-if="conversionActions.rows.length" class="print-table">
+      <table class="print-table">
         <thead>
           <tr>
             <th>
@@ -2558,9 +2391,6 @@ const firstPage = computed(() => buildClientReportFirstPage({
           </tr>
         </tbody>
       </table>
-      <p v-else class="print-footnote">
-        No individual Google Ads conversion actions were returned for this reporting period.
-      </p>
       <p v-if="conversionActions.caption" class="print-bounded-note">
         {{ conversionActions.caption }}
       </p>

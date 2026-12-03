@@ -7,6 +7,7 @@ import type {
   Ga4EventsPayload,
   Ga4SummaryPayload,
   GbpReportPayload,
+  GoogleCallMetricsPayload,
   GoogleCampaignRow,
   GoogleDetailResponse,
   MetaReportPayload,
@@ -112,6 +113,7 @@ async function loadPrintPack() {
     }
 
     const dealerContext = unwrap<DealerContextPayload>(sources.dealerContext, 'dealerContext', 'Dealer outcomes unavailable')
+    const googleCalls = unwrap<GoogleCallMetricsPayload>(sources.googleCalls, 'googleCalls', 'Google Ads call metrics unavailable')
     const googlePmax = unwrap<{ rows: GoogleCampaignRow[] }>(sources.googlePmax, 'googlePmax', 'Performance Max report unavailable')
     const googleSearch = unwrap<{ rows: GoogleCampaignRow[] }>(sources.googleSearch, 'googleSearch', 'Search report unavailable')
     const meta = unwrap<MetaReportPayload>(sources.meta, 'meta', 'Meta Ads report unavailable')
@@ -133,6 +135,7 @@ async function loadPrintPack() {
       csvLinks: csvLinks.value,
       core,
       dealerContext,
+      googleCalls,
       googlePmax,
       googleSearch,
       googleSearchAdGroups,

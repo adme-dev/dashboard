@@ -6,7 +6,7 @@
  * Unavailable figures stay unavailable ("Not available" plus the reason).
  * They are never rendered as 0.
  */
-import type { FirstPartyActivityReport } from '~~/server/utils/reporting/firstPartyActivity'
+import type { FirstPartyActivityReport, FirstPartyCampaignRow } from '~~/server/utils/reporting/firstPartyActivity'
 
 export type { FirstPartyActivityReport }
 
@@ -39,7 +39,6 @@ export interface FirstPartyCampaignView {
   sourceMedium: string
   sessions: string
   pageViews: string
-  flagged: boolean
 }
 
 export interface Customer360Row {
@@ -63,7 +62,6 @@ export interface FirstPartyViewModel {
   taggingNote: string | null
   sources: FirstPartyShareRow[]
   campaigns: FirstPartyCampaignView[]
-  campaignNote: string | null
   funnel: FirstPartyFunnelRow[]
   funnelNote: string | null
   customer360: {
@@ -104,6 +102,46 @@ function day(iso: string): string {
 /** Unexpanded ad-platform macros such as `{campaignname}` mean the tracking template is broken. */
 export function isUnresolvedTemplate(value: string): boolean {
   return /^\{[^{}]+\}$/.test(value.trim())
+}
+
+// Internal, non-advertising sources (CRM / dealer email tooling) that tag links
+// with UTMs. They are not campaigns the client paid for, so the client-facing
+// campaigns table omits them. Visits still count in every site-wide total.
+const INTERNAL_CAMPAIGNS = new Set(['crm_leads'])
+const INTERNAL_SOURCES = new Set(['pulsar'])
+
+export function isInternalCampaignSource(row: { campaign: string, source?: string | null }): boolean {
+  return INTERNAL_CAMPAIGNS.has(row.campaign.trim().toLowerCase())
+    || INTERNAL_SOURCES.has((row.source ?? '').trim().toLowerCase())
+}
+
+/**
+ * Client-facing tagged-campaign rows. Shows only what resolves: internal
+ * sources are dropped, tracking templates are shown under the synced campaign
+ * name when the click carried a matching campaign ID, and templates that never
+ * resolved are omitted entirely (no placeholder row). Site-wide totals are not
+ * affected — this only shapes the campaigns table.
+ */
+export function buildCampaignRows(rows: FirstPartyCampaignRow[]): FirstPartyCampaignView[] {
+  const merged = new Map<string, { campaign: string, sourceMedium: string, sessions: number, pageViews: number }>()
+  for (const row of rows) {
+    if (isInternalCampaignSource(row)) continue
+    const template = isUnresolvedTemplate(row.campaign)
+    if (template && !row.resolvedName) continue
+    const campaign = template ? row.resolvedName! : row.campaign
+    const sourceMedium = [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged'
+    const key = `${campaign}\u0000${sourceMedium}`
+    const existing = merged.get(key)
+    if (existing) {
+      existing.sessions += row.sessions || 0
+      existing.pageViews += row.pageViews || 0
+    } else {
+      merged.set(key, { campaign, sourceMedium, sessions: row.sessions || 0, pageViews: row.pageViews || 0 })
+    }
+  }
+  return [...merged.values()]
+    .sort((a, b) => b.sessions - a.sessions || a.campaign.localeCompare(b.campaign))
+    .map(row => ({ ...row, sessions: int(row.sessions), pageViews: int(row.pageViews) }))
 }
 
 const STATUS_LABEL: Record<FirstPartyActivityReport['coverage']['status'], string> = {
@@ -187,22 +225,7 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
       ]
     : []
 
-  const campaigns: FirstPartyCampaignView[] = t
-    ? t.topCampaigns.map((row) => {
-        const flagged = isUnresolvedTemplate(row.campaign)
-        return {
-          campaign: flagged && row.resolvedName ? row.resolvedName : flagged ? `Unresolved tracking template ${row.campaign}` : row.campaign,
-          sourceMedium: [row.source, row.medium].filter(Boolean).join(' / ') || 'Not tagged',
-          sessions: int(row.sessions),
-          pageViews: int(row.pageViews),
-          flagged
-        }
-      })
-    : []
-  const campaignNote = campaigns.some(c => c.flagged)
-    ? 'Some landing links contained an unresolved tracking template. Where the link supplied a Google campaign ID matching this dealer and month, the table shows the synced name. Other placeholders remain unresolved.'
-    : null
-
+  const campaigns: FirstPartyCampaignView[] = t ? buildCampaignRows(t.topCampaigns) : []
   const e = report.enquiries
   const leadValue = (value: number | null) => (e.leadIntake === 'connected' ? int(value) : NOT_AVAILABLE)
   const funnel: FirstPartyFunnelRow[] = [
@@ -250,10 +273,20 @@ export function buildFirstPartyViewModel(report: FirstPartyActivityReport): Firs
     taggingNote,
     sources,
     campaigns,
-    campaignNote,
     funnel,
     funnelNote: funnelNotes.length ? funnelNotes.join(' ') : null,
     customer360,
     footnotes
   }
+}
+
+/**
+ * True when the section has at least one figure a client should see. The
+ * client PDF omits the whole section otherwise (e.g. tag not installed and no
+ * lead source connected), instead of printing a page of "Not available".
+ */
+export function hasClientFacingFirstPartyData(model: FirstPartyViewModel): boolean {
+  return model.status !== 'unavailable'
+    || model.funnel.some(row => row.value !== NOT_AVAILABLE)
+    || model.customer360.enabled
 }

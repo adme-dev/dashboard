@@ -417,7 +417,7 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
       label: 'Clicks from Meta ads',
       value: meta.clicks != null ? intFmt.format(meta.clicks) : '—',
       accent: 'meta',
-      notes: ['All clicks as counted by Meta', 'No Google Ads delivery recorded in this period']
+      notes: ['All clicks as counted by Meta']
     })
   }
 

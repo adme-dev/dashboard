@@ -391,6 +391,93 @@ describe('ClientReportPrintPack rendering, dealer copy hygiene, currency safety 
     }
   })
 
+  it('keeps internal diagnostics out of the client report: no coverage register, no journeys card, no empty call card', async () => {
+    const base = buildSamplePack()
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+
+    const withCalls = strip(await renderPackHtml(base))
+    expect(withCalls).toContain('Dealership outcomes')
+    expect(withCalls).toContain('Recorded phone calls (Google Ads) 22')
+    expect(withCalls).not.toContain('Report contents & data coverage')
+    expect(withCalls).not.toContain('Vehicle view followed by form submit')
+    expect(withCalls).not.toContain('should not be added together into a single deduplicated count')
+
+    for (const calls of [null, 0]) {
+      const text = strip(await renderPackHtml(buildSamplePack({ dealerContext: { ...base.dealerContext!, calls } })))
+      expect(text).not.toContain('Dealership outcomes')
+      expect(text).not.toContain('Recorded phone calls')
+      expect(text).not.toContain('Report contents & data coverage')
+      expect(text).toContain('Executive summary')
+    }
+
+    const noContext = strip(await renderPackHtml(buildSamplePack({ dealerContext: null })))
+    expect(noContext).not.toContain('Dealership outcomes')
+    expect(noContext).not.toContain('Not available Google Ads call reporting')
+  })
+
+  it('shows the call card from live Google Ads phone calls only when every mapped account was read', async () => {
+    const base = buildSamplePack({ dealerContext: { ...buildSamplePack().dealerContext!, calls: null } })
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+
+    const live = strip(await renderPackHtml({ ...base, googleCalls: { calls: 77, campaigns: 1, complete: true } }))
+    expect(live).toContain('Recorded phone calls (Google Ads) 77')
+
+    const partial = strip(await renderPackHtml({ ...base, googleCalls: { calls: 40, campaigns: 1, complete: false } }))
+    expect(partial).not.toContain('Recorded phone calls')
+
+    const zero = strip(await renderPackHtml({ ...base, googleCalls: { calls: 0, campaigns: 0, complete: true } }))
+    expect(zero).not.toContain('Recorded phone calls')
+
+    // Stored call_view records still count when the live read is unavailable.
+    const stored = strip(await renderPackHtml({ ...base, dealerContext: { ...base.dealerContext!, calls: 9 }, googleCalls: null }))
+    expect(stored).toContain('Recorded phone calls (Google Ads) 9')
+  })
+
+  it('omits unresolved values: no website or currency placeholders, blank GA4 columns, empty conversion or website sections', async () => {
+    const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+    const base = buildSamplePack()
+    const multiProperty = {
+      ...base.ga4All!,
+      mapped: true,
+      isMultiPropertyRollup: true,
+      properties: [{ propertyId: '1', displayName: 'Site A' }, { propertyId: '2', displayName: 'Site B' }],
+      liveMetricsStatus: 'multi_property',
+      liveMetricsNotice: 'This dealer has 2 mapped GA4 properties. Period-unique users and page views cannot be deduplicated across separate properties — select a single GA4 property for period-unique users and Paid Search page paths.',
+      totals: [{
+        period: 'Selected', start: '2026-02-01', end: '2026-02-28', observedDays: 28, expectedDays: 28, missingDateRanges: [],
+        periodUniqueUsers: null, newUsers: 2308, sessions: 3358, engagedSessions: 1613,
+        engagementRate: 48, avgSessionDuration: 151, screenPageViews: null, keyEvents: 0
+      }],
+      channels: [{ channel: 'Direct', periodUniqueUsers: null, newUsers: 900, sessions: 1612, engagedSessions: 547, engagementRate: 33.9, screenPageViews: null, keyEvents: 0 }]
+    }
+    const pack = buildSamplePack({
+      core: {
+        ...base.core,
+        cover: { ...base.core.cover, websites: [], currency: null, currencies: [], currencyStatus: 'unverified' },
+        conversionDefinitions: { ...base.core.conversionDefinitions, actions: [] }
+      },
+      ga4All: multiProperty as typeof base.ga4All,
+      ga4PaidSearch: {
+        ...multiProperty,
+        scope: 'paid_search',
+        totals: [{ ...multiProperty.totals[0]!, periodUniqueUsers: null, newUsers: null, sessions: null, engagedSessions: null, engagementRate: null, avgSessionDuration: null, screenPageViews: null, keyEvents: null }],
+        channels: []
+      } as typeof base.ga4PaidSearch,
+      firstPartyActivity: JSON.parse(readFileSync('test/fixtures/first-party-activity/knox-2026-02.json', 'utf8'))
+    })
+    const text = strip(await renderPackHtml(pack))
+    expect(text).not.toContain('Website: Not recorded')
+    expect(text).not.toContain('Currency unverified')
+    expect(text).not.toContain('select a single GA4 property')
+    expect(text).not.toContain('Period-unique users')
+    expect(text).toContain('Website traffic summary (all channels)')
+    expect(text).not.toContain('Paid Search Google Analytics 4')
+    expect(text).not.toContain('Google Ads Conversions & Local Actions')
+    expect(text).not.toContain('No individual Google Ads conversion actions')
+    expect(text).not.toContain('Website shoppers & campaign attribution')
+    expect(text).not.toContain('Not available')
+  })
+
   it('returns the unavailable glyph for unknown/mixed money without hiding impressions/clicks, uses per-row Google/Meta/IS currencies without cover fallback, and omits cross-currency monetary change', async () => {
     const base = buildSamplePack()
     const currencyPack = buildSamplePack({
