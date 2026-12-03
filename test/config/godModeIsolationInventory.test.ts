@@ -652,7 +652,8 @@ describe('God mode route isolation inventory', () => {
       for (const gate of gates) expect(source).toContain(gate)
       expect(source).not.toContain('registerGodModeMutationFamily')
     }
-    expect(readFileSync('server/utils/banner/teamPreview.ts', 'utf8')).toContain('await authorizedBannerSnapshot(event)')
+    expect(readFileSync('server/utils/banner/teamPreview.ts', 'utf8')).toContain('await authorizedBannerSnapshot(event, false, projectId)')
+    expect(readFileSync('server/api/agency/banner-studio/export-gif.post.ts', 'utf8')).toContain('await teamBannerPreviewAccess(event, projectId).load()')
     expect(readFileSync('server/utils/banner/proofVideo.ts', 'utf8')).toContain('const actor = await requireWriteAccess(event)')
     const access = readFileSync('server/utils/banner/clientAccess.ts', 'utf8')
     expect(access).toContain("rpg.permission_group = 'CREATIVE'")
