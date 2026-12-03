@@ -17,6 +17,7 @@ import {
   META_CAMPAIGN_FALLBACK_MAX_IDS,
   normalizeCurrencyCode,
   parseMetaInsightMetrics,
+  resolveSyncedMetaDetailFallback,
   type MetaActionEntry,
   type MetaParsedMetrics,
   type MetaRawInsightRow,
@@ -186,17 +187,42 @@ export default defineEventHandler(async (event) => {
     WITH months AS (
       SELECT ms.connection_id, ms.period,
         bool_or(ms.campaign_id IS NULL) AS missing_ids,
+        (${FULL_MONTH_SQL}) AS is_full_month,
         CASE WHEN ${FULL_MONTH_SQL} AND COUNT(*) = COUNT(DISTINCT ms.campaign_id)
           AND COUNT(*) = COUNT(ms.meta_onsite_leads) AND COUNT(*) = COUNT(ms.meta_website_leads)
           THEN jsonb_build_object('onsite', SUM(ms.meta_onsite_leads), 'website', SUM(ms.meta_website_leads))
           END AS stored_split,
-        array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
+        array_agg(DISTINCT ms.campaign_id ORDER BY ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
+        array_to_string(array_agg(DISTINCT ms.campaign_id ORDER BY ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL), ',') AS campaign_ids_key,
         -- Stored delivery inside the requested dates. Daily rows are exact; a
         -- month without daily rows counts its monthly totals only when the
         -- request covers that whole month (otherwise delivery is unknown → 0,
         -- so a genuine zero in a partial window is never relabelled a gap).
         COALESCE(SUM(CASE WHEN d.has_daily THEN d.spend WHEN ${FULL_MONTH_SQL} THEN ms.actual_spend ELSE 0 END), 0) AS stored_spend,
-        COALESCE(SUM(CASE WHEN d.has_daily THEN d.impressions WHEN ${FULL_MONTH_SQL} THEN ms.impressions ELSE 0 END), 0) AS stored_impressions
+        COALESCE(SUM(CASE WHEN d.has_daily THEN d.impressions WHEN ${FULL_MONTH_SQL} THEN ms.impressions ELSE 0 END), 0) AS stored_impressions,
+        CASE WHEN ${FULL_MONTH_SQL} THEN COALESCE(SUM(ms.actual_spend), 0) END AS stored_monthly_spend,
+        CASE WHEN ${FULL_MONTH_SQL}
+              AND COUNT(*) > 0
+              AND COUNT(*) = COUNT(DISTINCT ms.campaign_id)
+              AND COUNT(*) = COUNT(ms.meta_detail_synced_at)
+             THEN jsonb_agg(jsonb_build_object(
+               'campaign_id', ms.campaign_id,
+               'campaign_name', ms.campaign_name,
+               'account_currency', ms.meta_account_currency,
+               'spend', ms.actual_spend,
+               'impressions', ms.impressions,
+               'reach', ms.reach,
+               'frequency', ms.frequency,
+               'clicks', ms.clicks,
+               'inline_link_clicks', ms.link_clicks,
+               'landing_page_views', ms.landing_page_views,
+               'video_views', ms.video_views,
+               'video_thruplay', ms.video_thruplay,
+               'actions', ms.meta_actions,
+               'action_values', ms.meta_action_values,
+               'video_thruplay_watched_actions', ms.meta_thruplay_actions
+             ) ORDER BY ms.campaign_id)
+        END AS synced_campaigns
       FROM media_spend ms
       LEFT JOIN LATERAL (
         SELECT COUNT(*) > 0 AS has_daily,
@@ -209,16 +235,40 @@ export default defineEventHandler(async (event) => {
         AND ${buildClientCondition(3)}
       GROUP BY ms.connection_id, ms.period
     ), scopes AS (
-      SELECT connection_id, CASE WHEN COUNT(*) = 1 THEN (jsonb_agg(stored_split)->0) END AS stored_split,
+      SELECT m.connection_id, CASE WHEN COUNT(*) = 1 THEN (jsonb_agg(m.stored_split)->0) END AS stored_split,
         jsonb_agg(jsonb_build_object(
-        'ids', ids,
-        'missingIds', missing_ids,
-        'storedSpend', stored_spend,
-        'storedImpressions', stored_impressions,
-        'start', greatest($1::date, (period || '-01')::date)::text,
-        'end', least($2::date, ((period || '-01')::date + interval '1 month - 1 day')::date)::text
+        'ids', m.ids,
+        'missingIds', m.missing_ids,
+        'storedSpend', m.stored_spend,
+        'storedImpressions', m.stored_impressions,
+        'storedMonthlySpend', m.stored_monthly_spend,
+        'syncedCampaigns', m.synced_campaigns,
+        'syncedAccount', CASE WHEN m.is_full_month AND NOT m.missing_ids AND snap.id IS NOT NULL THEN jsonb_build_object(
+          'account_name', snap.account_name,
+          'account_currency', snap.account_currency,
+          'campaign_ids_key', snap.campaign_ids_key,
+          'spend', snap.spend,
+          'impressions', snap.impressions,
+          'reach', snap.reach,
+          'frequency', snap.frequency,
+          'clicks', snap.clicks,
+          'inline_link_clicks', snap.link_clicks,
+          'landing_page_views', snap.landing_page_views,
+          'video_views', snap.video_views,
+          'video_thruplay', snap.video_thruplay,
+          'actions', snap.actions,
+          'action_values', snap.action_values,
+          'video_thruplay_watched_actions', snap.thruplay_actions
+        ) END,
+        'start', greatest($1::date, (m.period || '-01')::date)::text,
+        'end', least($2::date, ((m.period || '-01')::date + interval '1 month - 1 day')::date)::text
       )) AS windows
-      FROM months GROUP BY connection_id
+      FROM months m
+      LEFT JOIN meta_monthly_account_snapshots snap
+        ON snap.connection_id = m.connection_id
+       AND snap.period = m.period
+       AND snap.campaign_ids_key = m.campaign_ids_key
+      GROUP BY m.connection_id
     )
     SELECT sc.id, sc.account_id, sc.account_name, sc.metadata, sc.status,
       sc.access_token, sc.token_expires_at, scopes.windows, scopes.stored_split
@@ -245,6 +295,8 @@ export default defineEventHandler(async (event) => {
   let incomplete = false
   // Live Graph reads that came back empty although stored delivery exists.
   let liveDetailUnavailable = false
+  let usedSyncedSnapshot = false
+  let usedSyncedActions = false
 
   const addUnavailable = (field: string, reason: string) => {
     if (!unavailableByField.has(field)) {
@@ -306,12 +358,22 @@ export default defineEventHandler(async (event) => {
         })
 
         if (result.rows.length === 0 && hasStoredMetaDelivery(w)) {
-          // Meta answered 200 with no rows, but XeroFlow holds synced delivery for
-          // these exact campaigns and dates: this is a live-read gap, not zero.
-          incomplete = true
-          liveDetailUnavailable = true
-          coverageNotes.add(`Meta did not return live detail for ${accountLabel} (${w.start} to ${w.end}) although recorded Meta delivery exists for these campaigns. Live breakdowns are unavailable for this period; the stored campaign totals remain the reported figures.`)
-          continue
+          const syncedFallback = resolveSyncedMetaDetailFallback(detail, w)
+          if (syncedFallback) {
+            result.rows = syncedFallback.rows
+            result.usedCampaignFallback = syncedFallback.usedCampaignFallback
+            result.truncatedFallback = false
+            usedSyncedSnapshot = true
+            if (detail === 'actions') usedSyncedActions = true
+            coverageNotes.add(`Live Meta egress returned no rows for ${accountLabel} (${w.start} to ${w.end}); showing verified synced monthly Meta insights for the attributed campaigns.`)
+          } else {
+            // Meta answered 200 with no rows, but XeroFlow holds synced delivery for
+            // these exact campaigns and dates: this is a live-read gap, not zero.
+            incomplete = true
+            liveDetailUnavailable = true
+            coverageNotes.add(`Meta did not return live detail for ${accountLabel} (${w.start} to ${w.end}) although recorded Meta delivery exists for these campaigns. Live breakdowns are unavailable for this period; the stored campaign totals remain the reported figures.`)
+            continue
+          }
         }
 
         if (result.truncatedFallback) {
@@ -492,8 +554,12 @@ export default defineEventHandler(async (event) => {
     liveDetailUnavailable,
     startDate, endDate,
     leadSplit: liveSplit ?? fallback,
-    leadSplitSource: liveSplit ? 'live_meta' : fallback ? 'synced_campaign_month' : null,
-    source: 'live_meta' as const,
+    leadSplitSource: liveSplit
+      ? (usedSyncedActions ? 'synced_campaign_month' : 'live_meta')
+      : fallback
+        ? 'synced_campaign_month'
+        : null,
+    source: usedSyncedSnapshot ? ('synced_monthly_snapshot' as const) : ('live_meta' as const),
     currency: currencies.length === 1 ? currencies[0] : null,
     currencies,
     attributionNote: detail === 'actions'

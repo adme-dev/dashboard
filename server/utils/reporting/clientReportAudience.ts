@@ -13,6 +13,7 @@ import {
   hasStoredMetaDelivery,
   isMetaTokenExpired,
   parseMetaInsightMetrics,
+  resolveSyncedMetaLandingPageViews,
   type MetaScopeWindow
 } from '~~/server/utils/metaClientReport'
 import { NOISE_SQL } from '~~/server/utils/tracking/analytics-sql'
@@ -154,9 +155,16 @@ export async function loadMonthlyLandingPageViews(sources: ScopeSource[]): Promi
         until: job.window.end,
         campaignIds: job.window.ids
       })
-      if (result.truncatedFallback) throw new Error('meta-truncated')
-      if (result.rows.length === 0 && hasStoredMetaDelivery(job.window)) throw new Error('meta-gap')
-      const views = result.rows.reduce((sum, row) => sum + parseMetaInsightMetrics(row, { allowReach: false }).landingPageViews, 0)
+      let views: number
+      if ((result.rows.length === 0 && hasStoredMetaDelivery(job.window)) || result.truncatedFallback) {
+        const syncedViews = resolveSyncedMetaLandingPageViews(job.window)
+        if (syncedViews == null) {
+          throw new Error(result.truncatedFallback ? 'meta-truncated' : 'meta-gap')
+        }
+        views = syncedViews
+      } else {
+        views = result.rows.reduce((sum, row) => sum + parseMetaInsightMetrics(row, { allowReach: false }).landingPageViews, 0)
+      }
       const month = job.window.start.slice(0, 7)
       totals.set(month, (totals.get(month) ?? 0) + views)
     }
@@ -281,12 +289,26 @@ export async function getClientReportAudience(input: {
       WITH months AS (
         SELECT ms.connection_id, ms.period,
           bool_or(ms.campaign_id IS NULL) AS missing_ids,
-          array_agg(DISTINCT ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
-          COALESCE(SUM(ds.spend), 0) AS stored_spend,
-          COALESCE(SUM(ds.impressions), 0) AS stored_impressions
+          ($2::date <= (ms.period || '-01')::date AND $3::date >= ((ms.period || '-01')::date + interval '1 month - 1 day')::date) AS is_full_month,
+          array_agg(DISTINCT ms.campaign_id ORDER BY ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL) AS ids,
+          array_to_string(array_agg(DISTINCT ms.campaign_id ORDER BY ms.campaign_id) FILTER (WHERE ms.campaign_id IS NOT NULL), ',') AS campaign_ids_key,
+          COALESCE(SUM(d.spend), 0) AS stored_spend,
+          COALESCE(SUM(d.impressions), 0) AS stored_impressions,
+          CASE WHEN $2::date <= (ms.period || '-01')::date AND $3::date >= ((ms.period || '-01')::date + interval '1 month - 1 day')::date
+               THEN COALESCE(SUM(ms.actual_spend), 0) END AS stored_monthly_spend,
+          CASE WHEN $2::date <= (ms.period || '-01')::date AND $3::date >= ((ms.period || '-01')::date + interval '1 month - 1 day')::date
+                AND COUNT(*) > 0
+                AND COUNT(*) = COUNT(DISTINCT ms.campaign_id)
+                AND COUNT(*) = COUNT(ms.meta_detail_synced_at)
+                AND COUNT(*) = COUNT(ms.landing_page_views)
+               THEN SUM(ms.landing_page_views) END AS synced_lpv
         FROM media_spend ms
-        LEFT JOIN daily_spend ds ON ds.media_spend_id = ms.id
-          AND ds.spend_date BETWEEN $2::date AND $3::date
+        LEFT JOIN LATERAL (
+          SELECT SUM(ds.spend) AS spend, SUM(ds.impressions) AS impressions
+          FROM daily_spend ds
+          WHERE ds.media_spend_id = ms.id
+            AND ds.spend_date BETWEEN $2::date AND $3::date
+        ) d ON true
         WHERE ms.platform = 'meta'
           AND ms.period BETWEEN left($2::text, 7) AND left($3::text, 7)
           AND ${buildClientCondition(1)}
@@ -294,15 +316,27 @@ export async function getClientReportAudience(input: {
       )
       SELECT sc.id, sc.account_id, sc.metadata, sc.status, sc.access_token, sc.token_expires_at,
         jsonb_agg(jsonb_build_object(
-          'ids', ids,
-          'missingIds', missing_ids,
-          'storedSpend', stored_spend,
-          'storedImpressions', stored_impressions,
-          'start', greatest($2::date, (period || '-01')::date)::text,
-          'end', least($3::date, ((period || '-01')::date + interval '1 month - 1 day')::date)::text
+          'ids', m.ids,
+          'missingIds', m.missing_ids,
+          'storedSpend', m.stored_spend,
+          'storedImpressions', m.stored_impressions,
+          'storedMonthlySpend', m.stored_monthly_spend,
+          'syncedLandingPageViews', m.synced_lpv,
+          'syncedAccount', CASE WHEN m.is_full_month AND NOT m.missing_ids AND snap.id IS NOT NULL THEN jsonb_build_object(
+            'campaign_ids_key', snap.campaign_ids_key,
+            'spend', snap.spend,
+            'landing_page_views', snap.landing_page_views,
+            'actions', snap.actions
+          ) END,
+          'start', greatest($2::date, (m.period || '-01')::date)::text,
+          'end', least($3::date, ((m.period || '-01')::date + interval '1 month - 1 day')::date)::text
         )) AS windows
-      FROM months
-      LEFT JOIN social_connections sc ON sc.id = months.connection_id AND sc.platform = 'meta'
+      FROM months m
+      LEFT JOIN meta_monthly_account_snapshots snap
+        ON snap.connection_id = m.connection_id
+       AND snap.period = m.period
+       AND snap.campaign_ids_key = m.campaign_ids_key
+      LEFT JOIN social_connections sc ON sc.id = m.connection_id AND sc.platform = 'meta'
       GROUP BY sc.id, sc.account_id, sc.metadata, sc.status, sc.access_token, sc.token_expires_at
     `, [input.clientId, trendStart, input.endDate])
   ])

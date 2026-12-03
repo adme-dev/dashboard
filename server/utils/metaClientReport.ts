@@ -12,6 +12,42 @@ export const META_BREAKDOWN_REACH_MAX_DAYS = 394
 
 export type MetaReportDetail = 'account' | 'campaign' | 'adset' | 'ad' | 'placement' | 'actions'
 
+export interface MetaSyncedCampaignSnapshot {
+  campaign_id: string
+  campaign_name?: string | null
+  account_currency?: string | null
+  spend?: string | number | null
+  impressions?: string | number | null
+  reach?: string | number | null
+  frequency?: string | number | null
+  clicks?: string | number | null
+  inline_link_clicks?: string | number | null
+  landing_page_views?: string | number | null
+  video_views?: string | number | null
+  video_thruplay?: string | number | null
+  actions?: MetaActionEntry[] | null
+  action_values?: MetaActionEntry[] | null
+  video_thruplay_watched_actions?: MetaActionEntry[] | null
+}
+
+export interface MetaSyncedAccountSnapshot {
+  account_name?: string | null
+  account_currency?: string | null
+  campaign_ids_key?: string | null
+  spend?: string | number | null
+  impressions?: string | number | null
+  reach?: string | number | null
+  frequency?: string | number | null
+  clicks?: string | number | null
+  inline_link_clicks?: string | number | null
+  landing_page_views?: string | number | null
+  video_views?: string | number | null
+  video_thruplay?: string | number | null
+  actions?: MetaActionEntry[] | null
+  action_values?: MetaActionEntry[] | null
+  video_thruplay_watched_actions?: MetaActionEntry[] | null
+}
+
 export interface MetaScopeWindow {
   start: string
   end: string
@@ -20,6 +56,14 @@ export interface MetaScopeWindow {
   /** Stored (synced) Meta delivery inside this window, used to tell a genuine zero from a live-read gap. */
   storedSpend?: number
   storedImpressions?: number
+  /** Stored monthly media_spend total for full-month snapshot reconciliation. */
+  storedMonthlySpend?: number
+  /** Verified exact-scope account-level monthly snapshot for this full month. */
+  syncedAccount?: MetaSyncedAccountSnapshot | null
+  /** Verified complete per-campaign monthly snapshots for every campaign ID in this full month. */
+  syncedCampaigns?: MetaSyncedCampaignSnapshot[] | null
+  /** Verified full-month landing-page views total when every campaign row was synced. */
+  syncedLandingPageViews?: number | null
 }
 
 /** True when XeroFlow has stored Meta delivery for this window, so an empty live read is a gap rather than zero. */
@@ -242,6 +286,10 @@ export function mergeScopedWindows(windows: MetaScopeWindow[]): {
       const scoped: MetaScopeWindow = { start: w.start, end: w.end, ids: uniqueIds }
       if (w.storedSpend != null) scoped.storedSpend = Number(w.storedSpend) || 0
       if (w.storedImpressions != null) scoped.storedImpressions = Number(w.storedImpressions) || 0
+      if (w.storedMonthlySpend != null) scoped.storedMonthlySpend = Number(w.storedMonthlySpend) || 0
+      if (w.syncedAccount != null) scoped.syncedAccount = w.syncedAccount
+      if (Array.isArray(w.syncedCampaigns)) scoped.syncedCampaigns = w.syncedCampaigns
+      if (w.syncedLandingPageViews != null) scoped.syncedLandingPageViews = Number(w.syncedLandingPageViews)
       return scoped
     })
     .sort((a, b) => a.start.localeCompare(b.start))
@@ -261,6 +309,13 @@ export function mergeScopedWindows(windows: MetaScopeWindow[]): {
       if (w.storedImpressions != null || last.storedImpressions != null) {
         last.storedImpressions = (last.storedImpressions ?? 0) + (w.storedImpressions ?? 0)
       }
+      if (w.storedMonthlySpend != null || last.storedMonthlySpend != null) {
+        last.storedMonthlySpend = (last.storedMonthlySpend ?? 0) + (w.storedMonthlySpend ?? 0)
+      }
+      // Monthly snapshots only apply to one full calendar month; never sum reach across months.
+      delete last.syncedAccount
+      delete last.syncedCampaigns
+      delete last.syncedLandingPageViews
     } else {
       merged.push({ ...w })
     }
@@ -737,4 +792,190 @@ export async function fetchMetaReportInsights(params: {
     truncatedFallback,
     reachOmittedForHistoryLimit
   }
+}
+
+/** True when `start`..`end` is exactly one complete calendar month (YYYY-MM-01..monthEnd). */
+export function isFullCalendarMonth(start: string, end: string): boolean {
+  if (!/^\d{4}-\d{2}-01$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return false
+  if (start.slice(0, 7) !== end.slice(0, 7)) return false
+  const year = Number(start.slice(0, 4))
+  const month = Number(start.slice(5, 7))
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return false
+  const expectedEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
+  return end === expectedEnd
+}
+
+function snapshotToRawInsightRow(
+  snap: MetaSyncedAccountSnapshot | MetaSyncedCampaignSnapshot
+): MetaRawInsightRow {
+  const row: MetaRawInsightRow = {}
+  if ('account_name' in snap && snap.account_name) row.account_name = snap.account_name
+  if ('campaign_id' in snap && snap.campaign_id) row.campaign_id = String(snap.campaign_id)
+  if ('campaign_name' in snap && snap.campaign_name) row.campaign_name = snap.campaign_name
+  if (snap.account_currency) row.account_currency = snap.account_currency
+  if (snap.spend != null) row.spend = String(snap.spend)
+  if (snap.impressions != null) row.impressions = String(snap.impressions)
+  if (snap.reach != null) row.reach = String(snap.reach)
+  if (snap.frequency != null) row.frequency = String(snap.frequency)
+  if (snap.clicks != null) row.clicks = String(snap.clicks)
+  if (snap.inline_link_clicks != null) row.inline_link_clicks = String(snap.inline_link_clicks)
+
+  if (Array.isArray(snap.actions)) {
+    row.actions = snap.actions
+  } else {
+    const synthetic: MetaActionEntry[] = []
+    if (snap.landing_page_views != null) {
+      synthetic.push({ action_type: 'landing_page_view', value: String(snap.landing_page_views) })
+    }
+    if (snap.video_views != null) {
+      synthetic.push({ action_type: 'video_view', value: String(snap.video_views) })
+    }
+    if (synthetic.length > 0) row.actions = synthetic
+  }
+
+  if (Array.isArray(snap.action_values)) {
+    row.action_values = snap.action_values
+  }
+
+  if (Array.isArray(snap.video_thruplay_watched_actions)) {
+    row.video_thruplay_watched_actions = snap.video_thruplay_watched_actions
+  } else if (snap.video_thruplay != null && (parseFinite(snap.video_thruplay) ?? 0) > 0) {
+    row.video_thruplay_watched_actions = [{ action_type: 'video_view', value: String(snap.video_thruplay) }]
+  }
+
+  return row
+}
+
+function validateSyncedCampaigns(
+  window: MetaScopeWindow,
+  sortedIds: string[],
+  expectedSpend: number
+): MetaSyncedCampaignSnapshot[] | null {
+  const list = window.syncedCampaigns
+  if (!Array.isArray(list) || list.length !== sortedIds.length) return null
+  const byId = new Map<string, MetaSyncedCampaignSnapshot>()
+  for (const item of list) {
+    const id = item?.campaign_id == null ? '' : String(item.campaign_id).trim()
+    if (!id || byId.has(id)) return null
+    byId.set(id, item)
+  }
+  const ordered: MetaSyncedCampaignSnapshot[] = []
+  for (const id of sortedIds) {
+    const match = byId.get(id)
+    if (!match) return null
+    ordered.push(match)
+  }
+  const totalCents = ordered.reduce((sum, item) => sum + spendCents(item.spend), 0)
+  const tolerance = Math.max(1, sortedIds.length)
+  if (Math.abs(totalCents - spendCents(expectedSpend)) > tolerance) return null
+  return ordered
+}
+
+export interface SyncedMetaDetailFallback {
+  rows: MetaRawInsightRow[]
+  usedCampaignFallback: boolean
+}
+
+/**
+ * Resolve verified synced monthly Meta insights when a live Graph read returns
+ * empty despite stored delivery (e.g. Cloudflare datacenter egress under Meta's
+ * development_access tier).
+ *
+ * Guarantees:
+ * - Only activates for a single complete calendar month (never partial or multi-month).
+ * - Preserves exact dealer-attributed campaign ownership (`window.ids`).
+ * - Never sums campaign reach to fabricate account reach (uses an exact-scope
+ *   account snapshot when available, or marks `usedCampaignFallback = true` so
+ *   the caller aggregates additive metrics only and omits period reach).
+ * - Requires spend reconciliation against stored delivery before accepting rows.
+ */
+export function resolveSyncedMetaDetailFallback(
+  detail: MetaReportDetail,
+  window: MetaScopeWindow
+): SyncedMetaDetailFallback | null {
+  if (detail !== 'account' && detail !== 'campaign' && detail !== 'actions') return null
+  if (!isFullCalendarMonth(window.start, window.end)) return null
+  const sortedIds = [...new Set((window.ids || []).map(id => String(id).trim()).filter(Boolean))].sort()
+  if (sortedIds.length === 0) return null
+
+  const expectedSpend = window.storedMonthlySpend ?? window.storedSpend
+  if (expectedSpend == null || !Number.isFinite(expectedSpend)) return null
+  const tolerance = Math.max(1, sortedIds.length)
+  const expectedKey = sortedIds.join(',')
+
+  if (detail === 'account') {
+    const snap = window.syncedAccount
+    if (snap) {
+      const keyMatches = snap.campaign_ids_key == null || snap.campaign_ids_key === expectedKey
+      const spendVal = parseFinite(snap.spend)
+      const imprVal = parseFinite(snap.impressions)
+      const clicksVal = parseFinite(snap.clicks)
+      if (
+        keyMatches
+        && spendVal != null
+        && imprVal != null
+        && clicksVal != null
+        && Math.abs(spendCents(spendVal) - spendCents(expectedSpend)) <= tolerance
+      ) {
+        return {
+          rows: [snapshotToRawInsightRow(snap)],
+          usedCampaignFallback: false
+        }
+      }
+    }
+
+    // No exact-scope account snapshot: fall back to additive campaign rows ONLY
+    // (usedCampaignFallback = true guarantees the caller omits period reach).
+    const verified = validateSyncedCampaigns(window, sortedIds, expectedSpend)
+    if (!verified) return null
+    return {
+      rows: verified.map(snapshotToRawInsightRow),
+      usedCampaignFallback: true
+    }
+  }
+
+  const verified = validateSyncedCampaigns(window, sortedIds, expectedSpend)
+  if (!verified) return null
+  if (detail === 'actions' && !verified.every(item => Array.isArray(item.actions))) {
+    return null
+  }
+  return {
+    rows: verified.map(snapshotToRawInsightRow),
+    usedCampaignFallback: false
+  }
+}
+
+/**
+ * Resolve verified monthly landing-page views for the 6-month audience trajectory
+ * when live Meta egress returns empty despite stored delivery.
+ */
+export function resolveSyncedMetaLandingPageViews(window: MetaScopeWindow): number | null {
+  if (!isFullCalendarMonth(window.start, window.end)) return null
+  const sortedIds = [...new Set((window.ids || []).map(id => String(id).trim()).filter(Boolean))].sort()
+  if (sortedIds.length === 0) return null
+
+  const expectedSpend = window.storedMonthlySpend ?? window.storedSpend
+  if (expectedSpend == null || !Number.isFinite(expectedSpend)) return null
+  const tolerance = Math.max(1, sortedIds.length)
+  const expectedKey = sortedIds.join(',')
+
+  const snap = window.syncedAccount
+  if (snap) {
+    const keyMatches = snap.campaign_ids_key == null || snap.campaign_ids_key === expectedKey
+    const spendVal = parseFinite(snap.spend)
+    if (keyMatches && spendVal != null && Math.abs(spendCents(spendVal) - spendCents(expectedSpend)) <= tolerance) {
+      const lpv = parseFinite(snap.landing_page_views)
+        ?? (Array.isArray(snap.actions) ? extractActionValue(snap.actions, 'landing_page_view') : null)
+      if (lpv != null && lpv >= 0) return Math.max(0, lpv)
+    }
+  }
+
+  const syncedLpv = parseFinite(window.syncedLandingPageViews)
+  if (syncedLpv != null && syncedLpv >= 0) {
+    return Math.max(0, syncedLpv)
+  }
+
+  const verified = validateSyncedCampaigns(window, sortedIds, expectedSpend)
+  if (!verified) return null
+  return verified.reduce((sum, item) => sum + parseMetaInsightMetrics(snapshotToRawInsightRow(item), { allowReach: false }).landingPageViews, 0)
 }
