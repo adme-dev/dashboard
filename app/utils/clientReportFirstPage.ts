@@ -52,6 +52,8 @@ export interface FirstPageInput {
   crmEnquiries?: number | null
   /** Number of GA4 properties mapped to the dealer. */
   ga4MappedProperties?: number | null
+  /** True when this dealer has no verified Meta account. Absent means the caller did not check. */
+  metaAccountUnverified?: boolean
   channels: FirstPageChannelInput[]
   conversionDefinitions?: {
     liveStatus: string
@@ -373,6 +375,8 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
     .map(key => byKey.get(key))
     .filter((ch): ch is FirstPageChannelInput => Boolean(ch && ch.available && (ch.observedDays ?? 0) > 0))
   const meta = paid.find(ch => ch.key === 'meta') ?? null
+  const metaUnverified = input.metaAccountUnverified === true && !meta
+  const googleOnlyVerified = metaUnverified && paid.length > 0 && paid.every(ch => ch.key === 'google_search' || ch.key === 'google_pmax')
   const shortGoogle = (key: string) => key === 'google_pmax' ? 'Performance Max' : 'Search'
 
   const googleClicks = google.length && google.every(ch => ch.clicks != null)
@@ -388,14 +392,17 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
   const kpis: FirstPageKpi[] = []
   kpis.push({
     key: 'spend',
-    label: 'Paid media spend',
+    label: googleOnlyVerified ? 'Verified Google spend' : 'Paid media spend',
     value: totalSpend != null ? money(totalSpend) : '—',
     accent: 'total',
     notes: !paid.length
-      ? ['No paid media delivery recorded in this period']
+      ? [metaUnverified ? 'Meta unavailable (account unverified). Meta is not treated as zero.' : 'No paid media delivery recorded in this period']
       : totalSpend == null
         ? ['Total withheld: spend needs one verified account currency']
-        : [paid.map(ch => `${CHANNEL_LABELS[ch.key]} ${money(ch.spend ?? 0)}`).join(' · ')]
+        : [
+            paid.map(ch => `${CHANNEL_LABELS[ch.key]} ${money(ch.spend ?? 0)}`).join(' · '),
+            metaUnverified ? 'Meta unavailable (account unverified). This is not a combined paid total.' : ''
+          ].filter(Boolean)
   })
 
   if (google.length || !meta) {
@@ -437,14 +444,16 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
   kpis.push({
     key: 'meta_conversions',
     label: 'Meta-reported conversions',
-    value: meta?.conversions != null ? countLabel(meta.conversions) : '—',
+    value: meta?.conversions != null ? countLabel(meta.conversions) : (metaUnverified ? 'Unavailable' : '—'),
     accent: 'meta',
     notes: meta
       ? [
           'Counted by Meta, its own attribution',
           [meta.impressions != null ? `${intFmt.format(meta.impressions)} impressions` : '', meta.clicks != null ? `${intFmt.format(meta.clicks)} clicks` : ''].filter(Boolean).join(' · ')
         ].filter(Boolean)
-      : ['No Meta Ads delivery recorded in this period']
+      : [metaUnverified
+          ? 'Account unverified. This period and the previous period are not compared, and Meta is not treated as zero.'
+          : 'No Meta Ads delivery recorded in this period']
   })
 
   // Spend allocation
@@ -460,7 +469,7 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
             spend: ch.spend ?? 0,
             spendLabel: money(ch.spend ?? 0),
             share,
-            shareLabel: `${(share * 100).toFixed(1)}%`,
+            shareLabel: metaUnverified ? 'verified channel, not a share of a combined total' : `${(share * 100).toFixed(1)}%`,
             deliveryNote: describeChannelDelivery(ch.deliveryDates, ch.observedDays, period, expectedDays),
             tone: CHANNEL_TONES[ch.key] ?? '#64748b'
           }
@@ -534,8 +543,13 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
   const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: input.timezone, year: 'numeric', month: '2-digit', day: '2-digit' })
   const stale = paid.filter(ch => !ch.oldestSyncedAt || !Number.isFinite(Date.parse(ch.oldestSyncedAt)) || localDay.format(new Date(ch.oldestSyncedAt)) <= period.endDate)
   const paidFreshnessNote = stale.length ? `Provisional paid figures. A sync after the final local day has yet to be verified for ${stale.map(ch => CHANNEL_LABELS[ch.key]).join(', ')}.` : null
+  const verifiedSpendSentence = totalSpend != null
+    ? `${googleOnlyVerified ? 'Verified Google spend' : 'Verified spend'} was ${money(totalSpend)}, including ${bars.map(bar => bar.spendLabel + ' on ' + bar.label).join(' and ')}. Meta unavailable (account unverified). This is not a combined paid total. Meta is not treated as zero, and no Meta comparison is shown for this period or the previous period.`
+    : 'Meta unavailable (account unverified). Meta is not treated as zero, and no Meta comparison is shown for this period or the previous period.'
   const summary = [
-    totalSpend != null ? `Paid media spend was ${money(totalSpend)}, including ${bars.map(bar => bar.spendLabel + ' on ' + bar.label).join(' and ')}.` : kpis[0]!.notes[0] + '.',
+    metaUnverified
+      ? verifiedSpendSentence
+      : totalSpend != null ? `Paid media spend was ${money(totalSpend)}, including ${bars.map(bar => bar.spendLabel + ' on ' + bar.label).join(' and ')}.` : kpis[0]!.notes[0] + '.',
     googleConversions != null ? `Google Ads recorded ${countLabel(googleConversions)} primary conversions.` : null,
     metaTotalLabel ? `Meta reported ${metaTotalLabel} conversions under its own attribution.` : null,
     input.metaLeadSplit ? `Meta attributed ${countLabel(input.metaLeadSplit.onsite)} on-platform leads and ${countLabel(input.metaLeadSplit.website)} website leads.` : null,
@@ -553,7 +567,7 @@ export function buildClientReportFirstPage(input: FirstPageInput): FirstPageMode
     currency,
     kpis,
     spend: {
-      totalLabel: totalSpend != null ? money(totalSpend) : null,
+      totalLabel: metaUnverified || totalSpend == null ? null : money(totalSpend),
       bars,
       withheldNote
     },

@@ -129,6 +129,7 @@ interface ClientReportResponse {
     crmLeadsSelected: number
     ga4MappedProperties: number
     ga4PropertyNames: string[]
+    metaAccountUnverified?: boolean
   }
   links: {
     report: string
@@ -290,6 +291,7 @@ const firstPage = computed(() => {
     provisional: d.cover.provisional,
     crmEnquiries: d.cover.crmLeadsSelected,
     ga4MappedProperties: d.cover.ga4MappedProperties,
+    metaAccountUnverified: d.cover.metaAccountUnverified === true,
     channels: d.channelSummaries,
     conversionDefinitions: d.conversionDefinitions,
     ownImpressionShare: d.auctionInsights.ownImpressionShare,

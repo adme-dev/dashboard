@@ -37,6 +37,7 @@ export default eventHandler(async (event) => {
               (SELECT COUNT(*) FROM media_spend ms WHERE ms.connection_id = sc.id)::text AS spend_rows
        FROM social_connections sc
        WHERE sc.status = 'active'
+         AND COALESCE(sc.attribution_hold, false) = false
          AND sc.platform = ANY($1)
        ORDER BY sc.platform, sc.account_name`,
       [['meta', 'google', 'google_ads', 'tiktok', 'linkedin', 'pinterest', 'twitter', 'snapchat', 'microsoft_ads']]

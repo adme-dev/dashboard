@@ -1,4 +1,5 @@
 import { verifiedMetaLeadSplit } from '~~/server/utils/metaLeadSplit'
+import { resolveAttributedClientId, SPEND_SYNC_CLIENT_ASSIGNMENT_SQL } from '~~/server/utils/socialSpendAccuracy'
 import {
   META_FILTER_CHUNK_SIZE,
   normalizeCurrencyCode,
@@ -31,6 +32,7 @@ import { sanitizeDiagnosticError } from '~~/server/utils/adDiagnostics'
 interface MetaConn {
   id: string
   client_id: string | null
+  attribution_hold?: boolean | null
   account_id: string
   account_name: string
   access_token: string
@@ -201,10 +203,15 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
 
     totalSpend += spend
 
-    let clientId: string | null = connectionClient?.id || conn.client_id || null
-    let commissionRate = parseFloat(connectionClient?.media_commission_rate || '0') || 0
     const mapping = findMapping(mappings, conn.id, campaign.campaign_id, campaign.campaign_name)
-    if (mapping) {
+    let clientId: string | null = resolveAttributedClientId({
+      attributionHeld: conn.attribution_hold === true,
+      connectionClientId: connectionClient?.id || conn.client_id || null,
+    })
+    let commissionRate = conn.attribution_hold === true
+      ? 0
+      : (parseFloat(connectionClient?.media_commission_rate || '0') || 0)
+    if (mapping && conn.attribution_hold !== true) {
       const client = await queryOne<{ id: string; media_commission_rate: string | null }>(
         `SELECT id, media_commission_rate FROM agency_clients WHERE name = $1 OR (xero_contact_id IS NOT NULL AND xero_contact_id = $2) LIMIT 1`,
         [mapping.xero_client_name, mapping.xero_client_code]
@@ -254,7 +261,7 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
       await queryOne(
         `UPDATE media_spend SET
            actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-           conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+           conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
            commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
            revenue = $9,
            campaign_status = COALESCE($10, media_spend.campaign_status),
@@ -471,7 +478,7 @@ export async function syncMetaSpendAccount(conn: MetaConn, month: number, year: 
 /** Sync one Meta account by connection id — the per-account queue chunk entry point. */
 export async function syncMetaSpendByConnectionId(connectionId: string, month: number, year: number): Promise<SyncResult> {
   const conn = await queryOne<MetaConn>(
-    `SELECT id, client_id, account_id, access_token, account_name, metadata
+    `SELECT id, client_id, attribution_hold, account_id, access_token, account_name, metadata
      FROM social_connections
      WHERE id = $1 AND platform = 'meta' AND status = 'active'`,
     [connectionId]
@@ -497,7 +504,7 @@ export async function listMetaConnectionIds(): Promise<string[]> {
 
 export async function syncMetaSpend(month: number, year: number): Promise<SyncResult> {
   const connections = await queryRows<MetaConn>(
-    `SELECT id, client_id, account_id, access_token, account_name, metadata
+    `SELECT id, client_id, attribution_hold, account_id, access_token, account_name, metadata
      FROM social_connections
      WHERE platform = 'meta' AND status = 'active'`
   )
@@ -763,7 +770,7 @@ async function processGoogleConnection(
       await queryOne(
         `UPDATE media_spend SET
            actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-           conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+           conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
            campaign_type = $7, campaign_status = $8,
            commission_rate = CASE WHEN $10 > 0 THEN $10 ELSE media_spend.commission_rate END,
            revenue = $11,
@@ -1063,7 +1070,7 @@ export async function syncTikTokSpend(month: number, year: number): Promise<{ sy
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              synced_at = NOW(), updated_at = NOW()
            WHERE id = $7`,
@@ -1225,7 +1232,7 @@ export async function syncLinkedinSpend(month: number, year: number): Promise<Sy
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              synced_at = NOW(), updated_at = NOW()
            WHERE id = $7`,
@@ -1383,7 +1390,7 @@ export async function syncPinterestSpend(month: number, year: number): Promise<{
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              synced_at = NOW(), updated_at = NOW()
            WHERE id = $7`,
@@ -1542,7 +1549,7 @@ export async function syncSnapchatSpend(month: number, year: number): Promise<{ 
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              synced_at = NOW(), updated_at = NOW()
            WHERE id = $7`,
@@ -1694,7 +1701,7 @@ export async function syncTwitterSpend(month: number, year: number): Promise<{ s
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              synced_at = NOW(), updated_at = NOW()
            WHERE id = $7`,
@@ -1856,7 +1863,7 @@ export async function syncMicrosoftSpend(month: number, year: number): Promise<{
         await queryOne(
           `UPDATE media_spend SET
              actual_spend = $1, campaign_name = $2, impressions = $3, clicks = $4,
-             conversions = $5, client_id = COALESCE($6, media_spend.client_id),
+             conversions = $5, client_id = ${SPEND_SYNC_CLIENT_ASSIGNMENT_SQL},
              commission_rate = CASE WHEN $8 > 0 THEN $8 ELSE media_spend.commission_rate END,
              revenue = $9,
              synced_at = NOW(), updated_at = NOW()

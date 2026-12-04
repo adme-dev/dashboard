@@ -37,6 +37,7 @@ describe('Meta reach & landing-page views for the printed report', () => {
       selectedCampaign: payload(COLUMNS_CAMPAIGN, [campaignRow('Split', 500, 5000, 10, 5), campaignRow('Split', 500, 6000, 10, 5)])
     })!
     expect(e.selected?.reach).toBeNull()
+    expect(e.accounts.map(account => account.figures.reach)).toEqual([10000, 20000])
     expect(e.selected?.linkClicks).toBe(200)
     expect(e.campaigns.Split?.reach).toBeNull()
     expect(e.campaigns.Split?.landingPageViews).toBe(10)

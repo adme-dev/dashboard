@@ -4,6 +4,8 @@ import {
   findHighConfidenceClientMatch,
   labelSpendSummaryGroup,
   normalizeSpendMatchName,
+  resolveAttributedClientId,
+  SPEND_SYNC_CLIENT_ASSIGNMENT_SQL,
 } from '~~/server/utils/socialSpendAccuracy'
 
 describe('social spend accuracy helpers', () => {
@@ -40,6 +42,47 @@ describe('social spend accuracy helpers', () => {
     expect(findHighConfidenceClientMatch('Knox GWM', [
       { id: 'client-1', name: 'Knox Mitsubishi' },
     ])).toBeNull()
+  })
+
+  it('keeps an explicitly unassigned account off every named client', () => {
+    expect(resolveAttributedClientId({
+      attributionHeld: true,
+      mappedClientId: 'knox-ford',
+      connectionClientId: 'knox-ford',
+    })).toBeNull()
+
+    expect(resolveAttributedClientId({
+      attributionHeld: false,
+      mappedClientId: 'ne-4x4',
+      connectionClientId: 'knox-ford',
+    })).toBe('ne-4x4')
+
+    expect(resolveAttributedClientId({
+      attributionHeld: false,
+      connectionClientId: 'ne-4x4',
+    })).toBe('ne-4x4')
+  })
+
+  it('matches an exact overlapping name and does not match the unrelated dealer', () => {
+    expect(findHighConfidenceClientMatch('NE 4x4 - Spare', [
+      { id: 'knox', name: 'Knox Ford' },
+      { id: 'ne', name: 'NE 4x4' },
+    ])).toMatchObject({ clientId: 'ne', confidence: 'contains' })
+
+    expect(findHighConfidenceClientMatch('NE 4x4', [
+      { id: 'knox', name: 'Knox Ford' },
+      { id: 'ne', name: 'NE 4x4' },
+    ])).toMatchObject({ clientId: 'ne', confidence: 'exact' })
+
+    expect(findHighConfidenceClientMatch('Knox Ford', [
+      { id: 'knox', name: 'Knox Ford' },
+      { id: 'ne', name: 'NE 4x4' },
+    ])).toMatchObject({ clientId: 'knox', confidence: 'exact' })
+  })
+
+  it('clears a held account during spend sync instead of preserving the previous client', () => {
+    expect(SPEND_SYNC_CLIENT_ASSIGNMENT_SQL).toContain('sc.attribution_hold')
+    expect(SPEND_SYNC_CLIENT_ASSIGNMENT_SQL).toContain('COALESCE($6, media_spend.client_id)')
   })
 
   it('labels unmapped spend by account instead of campaign name', () => {

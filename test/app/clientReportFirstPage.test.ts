@@ -131,6 +131,27 @@ describe('buildClientReportFirstPage', () => {
     expect(m.sources.join(' ')).not.toContain('not added together')
   })
 
+  it('labels verified Google spend and does not treat an unverified Meta account as zero or a combined total', () => {
+    const m = buildClientReportFirstPage(dealer({
+      metaAccountUnverified: true,
+      channels: [
+        { key: 'google_pmax', available: true, observedDays: 11, spend: 1984.90, currency: 'AUD', impressions: 49131, clicks: 1459, conversions: 8, deliveryDates: days('2026-02-06', '2026-02-16') }
+      ]
+    }))
+    expect(m.kpis[0]).toMatchObject({ label: 'Verified Google spend', value: '$1,984.90' })
+    expect(m.kpis.find(k => k.key === 'meta_conversions')?.value).toBe('Unavailable')
+    expect(m.summary).toContain('Verified Google spend was $1,984.90')
+    expect(m.summary).toContain('Meta unavailable (account unverified)')
+    expect(m.summary).toContain('not a combined paid total')
+    expect(m.summary).toContain('not treated as zero')
+    expect(m.summary).not.toContain('Paid media spend was')
+    expect(m.summary).not.toMatch(/Meta \$0|Meta reported 0/)
+    expect(m.spend.totalLabel).toBeNull()
+    expect(m.spend.bars.map(b => b.label)).toEqual(['Google Performance Max'])
+    expect(m.spend.bars[0]?.shareLabel).not.toContain('%')
+    expect(JSON.stringify(m)).not.toContain('Not available')
+  })
+
   it('shows zero and missing data honestly', () => {
     const m = buildClientReportFirstPage(dealer({ channels: [], conversionDefinitions: null, ownImpressionShare: null, searchKeywords: null, period: { ...period, isFullCalendarMonth: false } }))
     expect(m.monthLabel).toBe('1–28 Feb 2026')

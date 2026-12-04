@@ -72,6 +72,20 @@ export function normalizeSpendMatchName(value: string | null | undefined): strin
     .trim()
 }
 
+/** A held provider account is unassigned even when a connection or campaign map names a client. */
+export function resolveAttributedClientId(input: {
+  attributionHeld: boolean
+  mappedClientId?: string | null
+  connectionClientId?: string | null
+}): string | null {
+  if (input.attributionHeld) return null
+  return input.mappedClientId || input.connectionClientId || null
+}
+
+/** Spend sync must not keep a previous client on a held provider account. */
+export const SPEND_SYNC_CLIENT_ASSIGNMENT_SQL =
+  '(SELECT CASE WHEN sc.attribution_hold THEN NULL ELSE COALESCE($6, media_spend.client_id) END FROM social_connections sc WHERE sc.id = media_spend.connection_id)'
+
 export function findHighConfidenceClientMatch(
   accountName: string | null | undefined,
   clients: ClientCandidate[],
