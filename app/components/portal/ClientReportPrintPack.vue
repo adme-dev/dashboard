@@ -268,6 +268,7 @@ export interface ClientReportPrintPackData {
       crmLeadsSelected: number
       ga4MappedProperties: number
       ga4PropertyNames: string[]
+      metaAccountUnverified?: boolean
     }
     channelSummaries?: Array<{
       available?: boolean
@@ -670,6 +671,7 @@ function resolveMetaRowCurrency(row: { accountCurrency?: string | null }): strin
   return metaSelectedCurrency.value
 }
 const metaHasData = computed(() => Boolean(metaSelected.value && metaSelected.value.observedDays > 0))
+const metaAccountUnverified = computed(() => props.pack.core.cover.metaAccountUnverified === true && !metaHasData.value)
 const metaCampaigns = computed(() => {
   const rows = (props.pack.meta?.rows || [])
     .filter(r => r.level === 'Campaign' && r.period === 'Selected')
@@ -693,6 +695,10 @@ const metaEngagementTotals = computed(() => {
   if (!e?.selected) return null
   const metrics = META_ENGAGEMENT_METRICS.filter(m => e.selected![m.key] != null)
   return metrics.length ? { selected: e.selected, previous: e.previous, metrics } : null
+})
+const metaEngagementAccounts = computed(() => {
+  const accounts = props.pack.metaEngagement?.accounts || []
+  return accounts.filter(account => account.figures.reach != null)
 })
 const metaEngagementCampaigns = computed(() => {
   const byName = props.pack.metaEngagement?.campaigns || {}
@@ -826,6 +832,7 @@ const firstPage = computed(() => buildClientReportFirstPage({
   provisional: props.pack.core.cover.provisional,
   crmEnquiries: props.pack.core.cover.crmLeadsSelected,
   ga4MappedProperties: props.pack.core.cover.ga4MappedProperties,
+  metaAccountUnverified: props.pack.core.cover.metaAccountUnverified === true,
   channels: props.pack.core.channelSummaries ?? [],
   conversionDefinitions: props.pack.core.conversionDefinitions,
   ownImpressionShare: props.pack.core.auctionInsights.ownImpressionShare,
@@ -1547,6 +1554,17 @@ const audienceModel = computed(() => {
     </section>
 
     <!-- 4. META ADS -->
+    <section v-if="metaAccountUnverified" class="print-chapter print-page-break">
+      <h2>
+        Meta Ads
+      </h2>
+      <p class="print-meta">
+        Meta unavailable (account unverified).
+      </p>
+      <p class="print-footnote">
+        Verified spend on other channels is shown separately and is not a combined paid total. Meta is not treated as zero. No Meta comparison is shown for this period or the previous period.
+      </p>
+    </section>
     <section v-if="metaHasData && metaSelected && pack.meta" class="print-chapter print-page-break">
       <h2>
         Meta Ads
@@ -1796,6 +1814,36 @@ const audienceModel = computed(() => {
       <p v-if="metaCampaigns.caption" class="print-bounded-note">
         {{ metaCampaigns.caption }}
       </p>
+      <template v-if="metaEngagementAccounts.length">
+        <h3>
+          Meta account reach
+        </h3>
+        <p class="print-footnote">
+          Each figure is that account's period-unique reach. Accounts are not added together.
+        </p>
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th>
+                Account
+              </th>
+              <th class="num">
+                Reach
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(account, accountIdx) in metaEngagementAccounts" :key="account.name + accountIdx">
+              <td>
+                {{ account.name }}
+              </td>
+              <td class="num">
+                {{ fmtInt(account.figures.reach) }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
       <template v-if="metaEngagementCampaigns">
         <h3>
           Meta campaign reach &amp; landing-page views · {{ metaSelected.start }} – {{ metaSelected.end }}

@@ -121,7 +121,7 @@ function width(value: number, max: number): string {
                 />
                 <span class="fp-bar-value">{{ bar.spendLabel }}</span>
               </div>
-              <span class="fp-bar-sub">{{ bar.shareLabel }} of spend<template v-if="bar.deliveryNote"> · {{ bar.deliveryNote }}</template></span>
+              <span class="fp-bar-sub"><template v-if="bar.shareLabel.endsWith('%')">{{ bar.shareLabel }} of spend</template><template v-else>{{ bar.shareLabel }}</template><template v-if="bar.deliveryNote"> · {{ bar.deliveryNote }}</template></span>
             </div>
           </li>
         </ul>

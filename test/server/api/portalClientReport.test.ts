@@ -44,6 +44,7 @@ function mockBaselineDb(opts: {
   ga4Coverage?: Record<string, unknown>
   leads?: number
   leadReceiptAt?: string | null
+  metaAccountVerified?: boolean
   serverRouting?: Array<Record<string, unknown>>
   googleScopes?: Array<Record<string, unknown>>
 } = {}) {
@@ -71,6 +72,7 @@ function mockBaselineDb(opts: {
     })
     .mockResolvedValueOnce({ leads: opts.leads ?? 14 })
     .mockResolvedValueOnce({ last_receipt_at: opts.leadReceiptAt === undefined ? '2026-10-20T01:00:00Z' : opts.leadReceiptAt })
+    .mockResolvedValueOnce({ verified: opts.metaAccountVerified !== false })
 
   mocks.queryRows
     .mockResolvedValueOnce(opts.spendCoverage ?? [
@@ -148,6 +150,18 @@ describe('GET /api/portal/analytics/client-report', () => {
     expect(res.cover.crmLeadsSelected).toBeNull()
     expect(res.cover.crmLeadSource.connected).toBe(false)
     expect(res.cover.crmLeadSource.reason).toMatch(/unavailable rather than zero/)
+  })
+
+  it('marks Meta unverified when the dealer has no verified Meta account', async () => {
+    mockBaselineDb({ metaAccountVerified: false, spendCoverage: [
+      { platform: 'google_ads', campaignType: 'PERFORMANCE_MAX', observedDays: 11, spend: 1984.90, currency: 'AUD', currencies: ['AUD'], hasUnknownCurrency: false, impressions: 49131, clicks: 1459, conversions: 8, latestSyncedAt: '2026-11-29T05:30:00Z' }
+    ] })
+    const res = await clientReportHandler(makeEvent('startDate=2026-11-01&endDate=2026-11-30')) as {
+      cover: { metaAccountUnverified?: boolean }
+      channelSummaries: Array<{ key: string, statusNote?: string }>
+    }
+    expect(res.cover.metaAccountUnverified).toBe(true)
+    expect(res.channelSummaries.find(ch => ch.key === 'meta')?.statusNote).toBe('Meta unavailable (account unverified)')
   })
 
   it('keeps a genuine zero once a lead source has delivered', async () => {

@@ -29,9 +29,15 @@ export interface MetaEngagementSources {
   selectedCampaign: MetaDetailPayload | null
 }
 
+export interface MetaEngagementAccount {
+  name: string
+  figures: MetaEngagementFigures
+}
+
 export interface MetaEngagement {
   selected: MetaEngagementFigures | null
   previous: MetaEngagementFigures | null
+  accounts: MetaEngagementAccount[]
   campaigns: Record<string, MetaEngagementFigures>
 }
 
@@ -77,6 +83,18 @@ function totals(payload: MetaDetailPayload | null | undefined): MetaEngagementFi
   return figuresFromRows(payload.columns, payload.rows, payload.currency ?? null)
 }
 
+function accountsFrom(payload: MetaDetailPayload | null | undefined): MetaEngagementAccount[] {
+  if (!usable(payload)) return []
+  const nameIdx = payload.columns.indexOf('Account')
+  if (nameIdx < 0) return []
+  return payload.rows.flatMap((row) => {
+    const name = String(row[nameIdx] ?? '').trim()
+    if (!name) return []
+    const figures = figuresFromRows(payload.columns, [row], payload.currency ?? null)
+    return figures.reach == null ? [] : [{ name, figures }]
+  })
+}
+
 export function buildMetaEngagement(sources: MetaEngagementSources): MetaEngagement | null {
   const selected = totals(sources.selectedAccount)
   const previous = totals(sources.previousAccount)
@@ -96,8 +114,9 @@ export function buildMetaEngagement(sources: MetaEngagementSources): MetaEngagem
       }
     }
   }
-  if (!selected && !Object.keys(campaigns).length) return null
-  return { selected, previous, campaigns }
+  const accounts = accountsFrom(sources.selectedAccount)
+  if (!selected && !accounts.length && !Object.keys(campaigns).length) return null
+  return { selected, previous, accounts, campaigns }
 }
 
 /** Selected/previous report windows from the stored Meta campaign report rows. */

@@ -702,6 +702,17 @@ export default defineEventHandler(async (event) => {
     tiktok: buildDatePreservingRoute('/portal/analytics/tiktok', startDate, endDate)
   }
 
+  const verifiedMetaAccount = await queryOne<{ verified: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM social_connections
+        WHERE client_id = $1
+          AND platform = 'meta'
+          AND attribution_hold IS NOT TRUE
+     ) AS verified`,
+    [client.clientId]
+  )
+  const metaAccountUnverified = verifiedMetaAccount?.verified === false
+
   const channelSummaries = [
     {
       key: 'google_pmax',
@@ -759,7 +770,11 @@ export default defineEventHandler(async (event) => {
       oldestSyncedAt: meta?.oldestSyncedAt ?? null,
       latestSyncedAt: meta?.latestSyncedAt ?? null,
       deliveryDates: meta?.deliveryDates ?? [],
-      statusNote: meta ? `${meta.observedDays}/${expectedDays} stored days` : 'No stored Meta rows in period'
+      statusNote: meta
+        ? `${meta.observedDays}/${expectedDays} stored days`
+        : metaAccountUnverified
+          ? 'Meta unavailable (account unverified)'
+          : 'No stored Meta rows in period'
     },
     {
       key: 'ga4',
@@ -1038,7 +1053,8 @@ export default defineEventHandler(async (event) => {
       crmLeadsSelected: leadSource.connected ? (crmLeadsRow?.leads ?? 0) : null,
       crmLeadSource: leadSource,
       ga4MappedProperties: mappedGa4Count,
-      ga4PropertyNames: ga4Coverage?.propertyNames || []
+      ga4PropertyNames: ga4Coverage?.propertyNames || [],
+      metaAccountUnverified
     },
     links,
     channelSummaries,
