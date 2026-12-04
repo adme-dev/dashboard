@@ -156,13 +156,24 @@ export function buildClientCondition(paramIdx: number): string {
       FROM ad_account_client_map acm
       LEFT JOIN agency_clients ac ON ac.name = acm.xero_client_name
         OR (NULLIF(acm.xero_client_code, '') IS NOT NULL AND ac.xero_contact_id = acm.xero_client_code)
-      WHERE acm.connection_id = ms.connection_id AND (
+      WHERE acm.connection_id = ms.connection_id
+        AND NOT EXISTS (
+          SELECT 1 FROM social_connections held
+          WHERE held.id = acm.connection_id AND held.attribution_hold
+        )
+        AND (
         acm.campaign_id = ms.campaign_id OR
         (acm.campaign_id IS NULL AND (acm.campaign_name_pattern IS NULL OR
           ms.campaign_name ILIKE '%' || acm.campaign_name_pattern || '%')))
-      UNION ALL SELECT ms.client_id, 3 WHERE ms.client_id IS NOT NULL
+      UNION ALL SELECT ms.client_id, 3
+        WHERE ms.client_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM social_connections held
+            WHERE held.id = ms.connection_id AND held.attribution_hold
+          )
       UNION ALL SELECT sc.client_id, 5 FROM social_connections sc
         WHERE sc.id = ms.connection_id AND sc.client_id IS NOT NULL
+          AND sc.attribution_hold IS NOT TRUE
     ) candidates GROUP BY priority ORDER BY priority LIMIT 1
   ))`
 }

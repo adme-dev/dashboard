@@ -64,9 +64,14 @@ export default eventHandler(async (event) => {
     }
 
     if (!clientId) {
+      await db.query(
+        `UPDATE social_connections
+            SET client_id = NULL, attribution_hold = true, updated_at = NOW()
+          WHERE id = $1`,
+        [connectionId]
+      )
       await db.query(`DELETE FROM ad_account_client_map WHERE connection_id = $1
          AND COALESCE(campaign_id, '') = '' AND COALESCE(campaign_name_pattern, '') = ''`, [connectionId])
-      await db.query(`UPDATE social_connections SET client_id = NULL, updated_at = NOW() WHERE id = $1`, [connectionId])
       const cleared = await db.query(`UPDATE media_spend SET client_id = NULL WHERE connection_id = $1`, [connectionId])
       return { id: connectionId, clientId: null, cleared: cleared.rowCount || 0 }
     }
@@ -77,6 +82,13 @@ export default eventHandler(async (event) => {
     )
     const client = clientResult.rows[0] as { id: string, name: string } | undefined
     if (!client) throw createError({ statusCode: 404, statusMessage: 'Client not found' })
+
+    await db.query(
+      `UPDATE social_connections
+          SET client_id = $1, attribution_hold = false, updated_at = NOW()
+        WHERE id = $2`,
+      [client.id, connectionId]
+    )
 
     const existing = await db.query(findMapSql, [connectionId])
     if (existing.rows[0]) {
@@ -92,10 +104,6 @@ export default eventHandler(async (event) => {
       )
     }
 
-    await db.query(
-      `UPDATE social_connections SET client_id = $1, updated_at = NOW() WHERE id = $2`,
-      [client.id, connectionId]
-    )
     const backfilled = await db.query(
       `UPDATE media_spend SET client_id = $1 WHERE connection_id = $2`,
       [client.id, connectionId]
@@ -106,7 +114,7 @@ export default eventHandler(async (event) => {
       throw createError({ statusCode: 409, statusMessage: 'Account mapping replay belongs to another connection' })
     }
     const current = await db.query(
-      `SELECT sc.client_id, ac.name AS client_name,
+      `SELECT sc.client_id, sc.attribution_hold, ac.name AS client_name,
               EXISTS (
                 SELECT 1 FROM ad_account_client_map map
                  WHERE map.connection_id = sc.id
@@ -122,9 +130,10 @@ export default eventHandler(async (event) => {
     )
     const row = current.rows[0] as {
       client_id: string | null
+      attribution_hold: boolean
       mapping_matches: boolean
     } | undefined
-    if (!row || row.client_id !== clientId || (clientId !== null && row.mapping_matches !== true)) {
+    if (!row || row.client_id !== clientId || row.attribution_hold !== (clientId === null) || (clientId !== null && row.mapping_matches !== true)) {
       throw createError({ statusCode: 409, statusMessage: 'Account mapping replay no longer matches current state' })
     }
     return { id: connectionId, clientId: row.client_id, backfilled: 0 }
