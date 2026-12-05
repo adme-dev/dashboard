@@ -317,9 +317,9 @@ function mergeContiguousWindows(
   return { windows: merged, incomplete }
 }
 
-function readSpendCoverage(clientId: string, startDate: string, endDate: string, read = queryRows) {
-  return read<ChannelCoverageRow>(
-      `WITH scoped_spend AS (
+function readSpendCoverage(clientId: string, startDate: string, endDate: string) {
+  return queryRowsFresh<ChannelCoverageRow>(
+    `WITH scoped_spend AS (
          SELECT ms.platform,
                 CASE WHEN ms.platform = 'google_ads' THEN ms.campaign_type ELSE NULL END AS campaign_type,
                 ds.spend_date,
@@ -381,12 +381,12 @@ function readSpendCoverage(clientId: string, startDate: string, endDate: string,
               ) AS "deliveryDates"
        FROM scoped_spend
        GROUP BY platform, campaign_type`,
-      [startDate, endDate, clientId]
-    )
+    [startDate, endDate, clientId]
+  )
 }
 
-function readMetaOwnership(clientId: string, read = queryOne) {
-  return read<{ verified: boolean }>(
+function readMetaOwnership(clientId: string) {
+  return queryOneFresh<{ verified: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM social_connections
         WHERE client_id = $1
@@ -418,15 +418,15 @@ export default defineEventHandler(async (event) => {
     // Never cache portal authority. Both report shapes use the same scoped
     // materialised spend, currency rules, and current connection ownership.
     const [rows, meta] = await Promise.all([
-      readSpendCoverage(client.clientId, startDate, endDate, queryRowsFresh),
-      readMetaOwnership(client.clientId, queryOneFresh)
+      readSpendCoverage(client.clientId, startDate, endDate),
+      readMetaOwnership(client.clientId)
     ])
-    const channels = [
+    const channels = ([
       ['google_pmax', 'Google Performance Max', 'google_ads', 'PERFORMANCE_MAX'],
       ['google_search', 'Google Search', 'google_ads', 'SEARCH'],
       ['meta', 'Meta Ads', 'meta', null],
       ['tiktok', 'TikTok Ads', 'tiktok', null]
-    ].map(([key, label, platform, campaignType]) => {
+    ] as const).map(([key, label, platform, campaignType]) => {
       const row = rows.find(r => r.platform === platform && r.campaignType === campaignType)
       const unverified = key === 'meta' && meta?.verified !== true
       const monetary = resolveChannelMonetary(unverified ? null : row ?? null)

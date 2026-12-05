@@ -234,8 +234,14 @@ export async function getClientDefaultReport(
     if (args.detail === 'firstFigures') {
       const snapshot = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
         ...dates, section: 'firstFigures'
-      }) as { state?: string, clientId?: string, startDate?: string, endDate?: string,
-        asOf?: string, channelSummaries?: unknown[] } | null
+      }) as {
+        state?: string
+        clientId?: string
+        startDate?: string
+        endDate?: string
+        asOf?: string
+        channelSummaries?: unknown[]
+      } | null
       if (snapshot?.state !== 'hit' || snapshot.clientId !== args.clientId
         || snapshot.startDate !== args.startDate || snapshot.endDate !== args.endDate
         || !snapshot.asOf || !Array.isArray(snapshot.channelSummaries)) {
