@@ -60,6 +60,8 @@ describe('public/track.js transport', () => {
     // persists cookies across tests in this file, and this cookie isn't
     // otherwise cleared between runs.
     document.cookie = '_ga=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+    document.cookie = '_fbp=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+    document.cookie = '_fbc=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
     localStorage.clear()
     sessionStorage.clear()
   })
@@ -1173,5 +1175,72 @@ describe('Phase B funnel & intent signals', () => {
     expect(engagementEvent.event_data.vehicle_stock_number).toBe('20544')
 
     vi.unstubAllGlobals()
+  })
+
+  it('seeds first-party _fbp and _fbc synchronously on cold third-party landing, preserves existing _fbp, and respects marketing opt-out', () => {
+    window.history.pushState({}, '', '/cars-for-sale?fbclid=IwThirdPartyClick20261206')
+    loadTag()
+    ;(window as any).xf.init({ writeKey: 'TESTKEY', spa: true, dataLayerBridge: true })
+
+    const firstPv = eventsFrom(requests).find((e: any) => e.event_name === 'page_view')
+    expect(firstPv).toBeDefined()
+    expect(firstPv.attribution.fbp).toMatch(/^fb\.\d+\.\d+\.\d{10}$/)
+    expect(firstPv.attribution.fbc).toMatch(/^fb\.\d+\.\d+\.IwThirdPartyClick20261206$/)
+    expect(document.cookie).toContain(`_fbp=${firstPv.attribution.fbp}`)
+    expect(document.cookie).toContain(`_fbc=${firstPv.attribution.fbc}`)
+
+    // dataLayer bridge carries matching event_id, fbp, and fbc on page_view
+    const dlPv = ((window as any).dataLayer || []).find((entry: any) => entry && entry.event === 'page_view')
+    expect(dlPv).toMatchObject({
+      event: 'page_view',
+      event_id: firstPv.event_id,
+      fbp: firstPv.attribution.fbp,
+      fbc: firstPv.attribution.fbc
+    })
+
+    // Existing _fbp is preserved rather than overwritten
+    const seededFbp = firstPv.attribution.fbp
+    requests = []
+    ;(window as any).xf.track('vehicle_view', { vehicle_id: 'STK123' })
+    const vv = eventsFrom(requests).find((e: any) => e.event_name === 'vehicle_view')
+    expect(vv.attribution.fbp).toBe(seededFbp)
+
+    // Explicit marketing opt-out never writes _fbp or _fbc
+    document.cookie = '_fbp=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+    document.cookie = '_fbc=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+    document.cookie = '_xf_consent=' + encodeURIComponent(JSON.stringify({
+      tracking: true,
+      analytics: true,
+      marketing: false,
+      updatedAt: '2026-12-06T00:00:00Z'
+    })) + '; path=/'
+    requests = []
+    loadTag()
+    ;(window as any).xf.init({ writeKey: 'TESTKEY', spa: true })
+    const optOutPv = eventsFrom(requests).find((e: any) => e.event_name === 'page_view')
+    expect(optOutPv.attribution.fbp).toBeNull()
+    expect(optOutPv.attribution.fbc).toBeNull()
+    expect(document.cookie).not.toContain('_fbp=fb.')
+    expect(document.cookie).not.toContain('_fbc=fb.')
+  })
+
+  it('deduplicates SPA page_view on hashchange and URL percent-encoding/query-order rewrites', () => {
+    window.history.pushState({}, '', '/cars-for-sale?filters=Kia%3ASportage%3AGT-Line&fuel=Diesel')
+    loadTag()
+    ;(window as any).xf.init({ writeKey: 'TESTKEY', spa: true })
+
+    expect(eventsFrom(requests).filter((e: any) => e.event_name === 'page_view')).toHaveLength(1)
+
+    // SPA hydration decodes %3A -> : and reorders query params
+    window.history.pushState({}, '', '/cars-for-sale/?fuel=Diesel&filters=Kia:Sportage:GT-Line')
+    // Hash-only anchor navigation
+    window.history.pushState({}, '', '/cars-for-sale?fuel=Diesel&filters=Kia:Sportage:GT-Line#gallery')
+    window.dispatchEvent(new Event('hashchange'))
+
+    expect(eventsFrom(requests).filter((e: any) => e.event_name === 'page_view')).toHaveLength(1)
+
+    // Genuine route change DOES fire a new page_view
+    window.history.pushState({}, '', '/cars-for-sale?filters=Kia:Cerato')
+    expect(eventsFrom(requests).filter((e: any) => e.event_name === 'page_view')).toHaveLength(2)
   })
 })
