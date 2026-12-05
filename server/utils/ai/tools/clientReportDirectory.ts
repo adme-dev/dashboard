@@ -46,6 +46,7 @@ export async function listReportClients(
     const hasMore = rows.length > args.limit
     const offset = args.cursor ? Number.parseInt(args.cursor, 10) : 0
     return ok({
+      ...(args.clientId ? { actorId: ctx.userId } : {}),
       clients,
       page: {
         limit: args.limit,
