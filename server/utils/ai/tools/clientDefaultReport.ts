@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { getHeader } from 'h3'
+import { requireMarketingReadPermission, requireScopedClient, resolveMarketingReadScope } from '../marketing/readScope'
 import { executeClientPortalAccess, type ClientPortalAccessResult } from '~~/server/utils/clientPortal/access'
 import { loadClientReportPrintSources, type ClientReportPrintSources, type PrintFetcher } from '~~/app/utils/clientReportPrintLoader'
 import type { AiTool } from '~~/server/utils/ai/toolRegistry'
@@ -10,7 +11,7 @@ const params = z.object({
   clientId: z.string().uuid(),
   startDate: isoDate,
   endDate: isoDate,
-  detail: z.enum(['summary', 'full']).default('summary')
+  detail: z.enum(['summary', 'full', 'firstFigures']).default('summary')
 }).superRefine((value, issue) => {
   if (value.startDate > value.endDate) issue.addIssue({ code: 'custom', message: 'startDate must be on or before endDate.' })
   if (Date.parse(value.endDate) - Date.parse(value.startDate) > 366 * 86_400_000) {
@@ -20,6 +21,7 @@ const params = z.object({
 type Args = z.infer<typeof params>
 
 export interface ClientDefaultReportDeps {
+  checkFigureScope?: (clientId: string, ctx: ToolContext) => Promise<void>
   createAccess: (args: Args, ctx: ToolContext) => Promise<ClientPortalAccessResult>
   loadSources: (
     fetcher: PrintFetcher,
@@ -43,6 +45,12 @@ async function defaultFetch(sessionToken: string, url: string, query: Record<str
     headers: { cookie: `client_session_token=${sessionToken}` },
     signal: AbortSignal.timeout(45_000)
   })
+}
+
+async function checkFigureScope(clientId: string, ctx: ToolContext) {
+  const scope = await resolveMarketingReadScope(ctx)
+  requireMarketingReadPermission(scope, 'clients')
+  await requireScopedClient(scope, clientId)
 }
 
 const defaultDeps: ClientDefaultReportDeps = {
@@ -220,8 +228,22 @@ export async function getClientDefaultReport(
   deps: ClientDefaultReportDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
+    if (args.detail === 'firstFigures') await (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx)
     const access = await deps.createAccess(args, ctx)
     const dates = { startDate: args.startDate, endDate: args.endDate }
+    if (args.detail === 'firstFigures') {
+      const snapshot = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
+        ...dates, section: 'firstFigures'
+      }) as { state?: string, clientId?: string, startDate?: string, endDate?: string,
+        asOf?: string, channelSummaries?: unknown[] } | null
+      if (snapshot?.state !== 'hit' || snapshot.clientId !== args.clientId
+        || snapshot.startDate !== args.startDate || snapshot.endDate !== args.endDate
+        || !snapshot.asOf || !Array.isArray(snapshot.channelSummaries)) {
+        return ok({ state: 'miss' })
+      }
+      return ok({ state: 'hit', actorId: ctx.userId, client: access.client, ...dates, asOf: snapshot.asOf,
+        detail: 'firstFigures', core: { channelSummaries: snapshot.channelSummaries }, sources: {} })
+    }
     const sources = await deps.loadSources(
       (url, query) => deps.fetch(access.sessionToken, url, query),
       dates,
@@ -256,7 +278,7 @@ export async function getClientDefaultReport(
 
 export const clientDefaultReportTool: AiTool<Args> = {
   name: 'get_client_default_report',
-  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
+  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   returnsUntrusted: true,

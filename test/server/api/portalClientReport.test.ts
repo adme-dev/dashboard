@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('~~/server/utils/clientAuth', () => ({ requireClientAuth: mocks.auth }))
 vi.mock('~~/server/utils/db', () => ({
+  queryRowsFresh: mocks.queryRows,
+  queryOneFresh: mocks.queryOne,
   queryRows: mocks.queryRows,
   queryOne: mocks.queryOne
 }))
@@ -511,5 +513,39 @@ describe('GET /api/portal/analytics/client-report', () => {
       latestSyncedAt: '2026-11-29T04:00:00Z',
       statusNote: '2 active locations · 29/31 stored days'
     })
+  })
+})
+
+describe('first figures from stored daily delivery', () => {
+  const url = octRange + '&section=firstFigures&clientId=ignored'
+  const row = { platform: 'google_ads', campaignType: 'PERFORMANCE_MAX', observedDays: 11,
+    spend: 1984.9, currency: 'AUD', currencies: ['AUD'], oldestSyncedAt: '2026-12-03T04:00:00Z' }
+  it('uses current portal scope, original source time, partial days and ownership on each read', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    try {
+      mocks.queryRows.mockResolvedValue([row, { ...row, platform: 'meta', campaignType: null, spend: 22 }])
+      mocks.queryOne.mockResolvedValueOnce({ verified: true }).mockResolvedValueOnce({ verified: false })
+      const hit = await clientReportHandler(makeEvent(url))
+      expect(hit).toMatchObject({ state: 'hit', clientId: 'dealer-1', asOf: '2026-12-03T04:00:00.000Z',
+        channelSummaries: expect.arrayContaining([expect.objectContaining({ key: 'google_pmax', spend: 1984.9, observedDays: 11, expectedDays: 31 }), expect.objectContaining({ key: 'meta', spend: 22 })]) })
+      expect(await clientReportHandler(makeEvent(url))).toMatchObject({ channelSummaries: expect.arrayContaining([
+        expect.objectContaining({ key: 'meta', available: false, spend: null, observedDays: null })]) })
+      expect(mocks.queryRows).toHaveBeenCalledWith(expect.stringContaining('attribution_hold'), ['2026-10-01', '2026-10-31', 'dealer-1'])
+      mocks.auth.mockResolvedValue({ clientId: 'dealer-1', permissions: { canViewAnalytics: false } })
+      await expect(clientReportHandler(makeEvent(url))).rejects.toMatchObject({ statusCode: 403 })
+      expect(mocks.queryRows).toHaveBeenCalledTimes(2)
+    } finally { vi.restoreAllMocks() }
+  })
+  it('misses for absent, expired or unknown source time and propagates a failed query', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    try {
+      mocks.queryOne.mockResolvedValue({ verified: true })
+      for (const rows of [[], [{ ...row, oldestSyncedAt: null }], [{ ...row, oldestSyncedAt: '2026-11-09T03:00:00Z' }]]) {
+        mocks.queryRows.mockResolvedValueOnce(rows)
+        expect(await clientReportHandler(makeEvent(url))).toEqual({ state: 'miss' })
+      }
+      mocks.queryRows.mockRejectedValueOnce(new Error('timeout'))
+      await expect(clientReportHandler(makeEvent(url))).rejects.toThrow('timeout')
+    } finally { vi.restoreAllMocks() }
   })
 })

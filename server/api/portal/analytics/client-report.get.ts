@@ -17,7 +17,7 @@ import { confirmedGoogleDeliverySql } from '~~/server/utils/googleCampaignReport
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { queryOne, queryRows } from '~~/server/utils/db'
+import { queryOne, queryRows, queryRowsFresh, queryOneFresh } from '~~/server/utils/db'
 import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { PORTAL_VISIBLE_LEADS_EXISTS } from '~~/server/utils/leads/portalAnalytics'
 import { GOOGLE_CREDENTIAL_PROFILE_JOIN, GOOGLE_CREDENTIAL_PROFILE_SELECT } from '~~/server/utils/googleCredentialProfiles'
@@ -48,7 +48,7 @@ const querySchema = z.object({
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   format: z.enum(['json', 'csv']).default('json'),
-  section: z.enum(['summary', 'conversionActions', 'glossary']).default('summary')
+  section: z.enum(['summary', 'conversionActions', 'glossary', 'firstFigures']).default('summary')
 }).refine(
   q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86_400_000,
   'Choose a valid date range of up to one year'
@@ -317,44 +317,8 @@ function mergeContiguousWindows(
   return { windows: merged, incomplete }
 }
 
-export default defineEventHandler(async (event) => {
-  const client = await requireClientAuth(event)
-  if (!client.permissions.canViewAnalytics) {
-    throw createError({ statusCode: 403, statusMessage: 'Analytics access required' })
-  }
-
-  const parsed = querySchema.safeParse(getQuery(event))
-  if (!parsed.success) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Choose a valid report date range of up to one year'
-    })
-  }
-
-  const { startDate, endDate, format, section } = parsed.data
-  const period = formatPeriodLabel(startDate, endDate)
-  const expectedDays = enumerateDates(startDate, endDate).length
-  const timezone = await resolveClientTimezone(client.clientId)
-  const today = formatTodayInTimezone(timezone)
-  const provisional = endDate >= today && startDate <= today
-
-  // Read-only, dealer-scoped database lookups.
-  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes, leadSource] = await Promise.all([
-    queryOne<ClientIdentityRow>(
-      `SELECT ac.id, ac.name, ac.logo_url, ac.industry, ac.reporting_timezone,
-              (SELECT array_agg(DISTINCT o) FROM tracking_sites ts, unnest(ts.allowed_origins) o
-               WHERE ts.client_id = ac.id AND ts.is_active) AS tracking_origins,
-              (SELECT array_agg(DISTINCT sas.canonical_hostname) FROM search_authority_sites sas
-               WHERE sas.client_id = ac.id AND sas.canonical_hostname IS NOT NULL) AS search_authority_hosts,
-              (SELECT array_agg(DISTINCT cmp.first_party_hostname) FROM client_measurement_profiles cmp
-               WHERE cmp.client_id = ac.id AND cmp.first_party_hostname IS NOT NULL) AS measurement_hosts,
-              (SELECT array_agg(DISTINCT xcc.website) FROM xero_contacts_cache xcc
-               WHERE xcc.contact_id = ac.xero_contact_id AND xcc.website IS NOT NULL AND xcc.website <> '') AS xero_websites
-       FROM agency_clients ac
-       WHERE ac.id = $1`,
-      [client.clientId]
-    ),
-    queryRows<ChannelCoverageRow>(
+function readSpendCoverage(clientId: string, startDate: string, endDate: string, read = queryRows) {
+  return read<ChannelCoverageRow>(
       `WITH scoped_spend AS (
          SELECT ms.platform,
                 CASE WHEN ms.platform = 'google_ads' THEN ms.campaign_type ELSE NULL END AS campaign_type,
@@ -417,8 +381,96 @@ export default defineEventHandler(async (event) => {
               ) AS "deliveryDates"
        FROM scoped_spend
        GROUP BY platform, campaign_type`,
-      [startDate, endDate, client.clientId]
+      [startDate, endDate, clientId]
+    )
+}
+
+function readMetaOwnership(clientId: string, read = queryOne) {
+  return read<{ verified: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM social_connections
+        WHERE client_id = $1
+          AND platform = 'meta'
+          AND attribution_hold IS NOT TRUE
+     ) AS verified`,
+    [clientId]
+  )
+}
+
+export default defineEventHandler(async (event) => {
+  const client = await requireClientAuth(event)
+  if (!client.permissions.canViewAnalytics) {
+    throw createError({ statusCode: 403, statusMessage: 'Analytics access required' })
+  }
+
+  const parsed = querySchema.safeParse(getQuery(event))
+  if (!parsed.success) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Choose a valid report date range of up to one year'
+    })
+  }
+
+  const { startDate, endDate, format, section } = parsed.data
+  const period = formatPeriodLabel(startDate, endDate)
+  const expectedDays = enumerateDates(startDate, endDate).length
+  if (section === 'firstFigures') {
+    // Never cache portal authority. Both report shapes use the same scoped
+    // materialised spend, currency rules, and current connection ownership.
+    const [rows, meta] = await Promise.all([
+      readSpendCoverage(client.clientId, startDate, endDate, queryRowsFresh),
+      readMetaOwnership(client.clientId, queryOneFresh)
+    ])
+    const channels = [
+      ['google_pmax', 'Google Performance Max', 'google_ads', 'PERFORMANCE_MAX'],
+      ['google_search', 'Google Search', 'google_ads', 'SEARCH'],
+      ['meta', 'Meta Ads', 'meta', null],
+      ['tiktok', 'TikTok Ads', 'tiktok', null]
+    ].map(([key, label, platform, campaignType]) => {
+      const row = rows.find(r => r.platform === platform && r.campaignType === campaignType)
+      const unverified = key === 'meta' && meta?.verified !== true
+      const monetary = resolveChannelMonetary(unverified ? null : row ?? null)
+      return {
+        key, label, available: !unverified && !!row && row.observedDays > 0,
+        observedDays: unverified ? null : row?.observedDays ?? 0, expectedDays,
+        spend: monetary.spend, currency: monetary.currency,
+        spendWithheldReason: unverified ? 'Meta account ownership is unverified.' : monetary.spendWithheldReason,
+        oldestSyncedAt: unverified ? null : row?.oldestSyncedAt ?? null
+      }
+    })
+    // Closed-period samples may have partial delivery coverage. A recent sync
+    // after period close verifies the stored observations, including actual zero.
+    const observed = channels.filter(c => c.available)
+    const synced = observed.map(c => Date.parse(c.oldestSyncedAt ?? ''))
+    const now = Date.now()
+    const asOf = Math.min(...synced)
+    const periodClosed = Date.parse(endDate + 'T00:00:00Z') + 2 * 86400000
+    if (!observed.length || synced.some(t => !Number.isFinite(t) || t > now)
+      || asOf < periodClosed || now - asOf > 7 * 86400000) return { state: 'miss' }
+    return { state: 'hit', clientId: client.clientId, startDate, endDate,
+      asOf: new Date(asOf).toISOString(), channelSummaries: channels }
+  }
+  const timezone = await resolveClientTimezone(client.clientId)
+  const today = formatTodayInTimezone(timezone)
+  const provisional = endDate >= today && startDate <= today
+
+  // Read-only, dealer-scoped database lookups.
+  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes, leadSource] = await Promise.all([
+    queryOne<ClientIdentityRow>(
+      `SELECT ac.id, ac.name, ac.logo_url, ac.industry, ac.reporting_timezone,
+              (SELECT array_agg(DISTINCT o) FROM tracking_sites ts, unnest(ts.allowed_origins) o
+               WHERE ts.client_id = ac.id AND ts.is_active) AS tracking_origins,
+              (SELECT array_agg(DISTINCT sas.canonical_hostname) FROM search_authority_sites sas
+               WHERE sas.client_id = ac.id AND sas.canonical_hostname IS NOT NULL) AS search_authority_hosts,
+              (SELECT array_agg(DISTINCT cmp.first_party_hostname) FROM client_measurement_profiles cmp
+               WHERE cmp.client_id = ac.id AND cmp.first_party_hostname IS NOT NULL) AS measurement_hosts,
+              (SELECT array_agg(DISTINCT xcc.website) FROM xero_contacts_cache xcc
+               WHERE xcc.contact_id = ac.xero_contact_id AND xcc.website IS NOT NULL AND xcc.website <> '') AS xero_websites
+       FROM agency_clients ac
+       WHERE ac.id = $1`,
+      [client.clientId]
     ),
+    readSpendCoverage(client.clientId, startDate, endDate),
     queryOne<Ga4CoverageRow>(
       `SELECT (SELECT COUNT(*)::int FROM ga4_property_map WHERE client_id = $1) AS "mappedProperties",
               (SELECT array_agg(COALESCE(property_display_name, property_id) ORDER BY property_display_name)
@@ -702,15 +754,7 @@ export default defineEventHandler(async (event) => {
     tiktok: buildDatePreservingRoute('/portal/analytics/tiktok', startDate, endDate)
   }
 
-  const verifiedMetaAccount = await queryOne<{ verified: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM social_connections
-        WHERE client_id = $1
-          AND platform = 'meta'
-          AND attribution_hold IS NOT TRUE
-     ) AS verified`,
-    [client.clientId]
-  )
+  const verifiedMetaAccount = await readMetaOwnership(client.clientId)
   const metaAccountUnverified = verifiedMetaAccount?.verified === false
 
   const channelSummaries = [
