@@ -277,8 +277,15 @@
       if (eventData.path) payload.page_path = eventData.path
     }
 
-    // Add event_id and Facebook cookies for conversion events
-    if (dlEvent === 'generate_lead' || dlEvent === 'test_drive_booking' || dlEvent === 'purchase') {
+    // Add event_id and Facebook cookies for conversion + remarketing browse events
+    // so client-side GTM Meta Pixel tags can deduplicate against XeroFlow CAPI.
+    if (
+      dlEvent === 'page_view'
+      || dlEvent === 'view_item'
+      || dlEvent === 'generate_lead'
+      || dlEvent === 'test_drive_booking'
+      || dlEvent === 'purchase'
+    ) {
       payload.event_id = eventId
       var fbCookies = getFbCookies()
       if (fbCookies.fbc) payload.fbc = fbCookies.fbc
@@ -578,12 +585,96 @@
     return { first: first, last: last }
   }
 
-  // Get Facebook cookies
-  function getFbCookies() {
-    return {
-      fbc: getCookie('_fbc'),
-      fbp: getCookie('_fbp'),
+  var META_MULTI_PART_SUFFIXES = {
+    'com.au': true, 'net.au': true, 'org.au': true, 'edu.au': true, 'gov.au': true,
+    'asn.au': true, 'id.au': true, 'co.nz': true, 'net.nz': true, 'org.nz': true,
+    'co.uk': true, 'org.uk': true, 'ac.uk': true, 'com.sg': true, 'com.my': true,
+    'co.jp': true,
+  }
+  var META_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60
+
+  function resolveMetaCookieDomain(hostname) {
+    var host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '')
+    if (!host || host === 'localhost' || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.indexOf(':') !== -1) {
+      return { cookieDomain: null, subdomainIndex: 0 }
     }
+    var parts = host.split('.').filter(Boolean)
+    if (parts.length < 2) return { cookieDomain: null, subdomainIndex: 0 }
+    var lastTwo = parts.slice(-2).join('.')
+    var domainParts = META_MULTI_PART_SUFFIXES[lastTwo] && parts.length >= 3
+      ? parts.slice(-3)
+      : parts.slice(-2)
+    return {
+      cookieDomain: domainParts.join('.'),
+      subdomainIndex: Math.max(1, domainParts.length - 1),
+    }
+  }
+
+  function generateMetaCookieRandom() {
+    try {
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        var buf = new Uint32Array(2)
+        window.crypto.getRandomValues(buf)
+        var n53 = (buf[0] & 0x1fffff) * 0x100000000 + buf[1]
+        return String(1000000000 + (n53 % 9000000000))
+      }
+    } catch (e) {
+      /* fall back to Math.random */
+    }
+    return String(Math.floor(1000000000 + Math.random() * 9000000000))
+  }
+
+  function writeMetaFirstPartyCookie(name, value, cookieDomain) {
+    var attrs = [
+      name + '=' + value,
+      'max-age=' + META_COOKIE_MAX_AGE_SECONDS,
+      'path=/',
+      'SameSite=Lax',
+    ]
+    if (cookieDomain) attrs.push('domain=.' + cookieDomain)
+    if (window.location && window.location.protocol === 'https:') attrs.push('Secure')
+    try {
+      document.cookie = attrs.join('; ')
+    } catch (e) {
+      /* ignore cookie write restrictions */
+    }
+  }
+
+  // Seed first-party _fbp (and _fbc from a valid fbclid) synchronously when
+  // marketing consent is allowed so first-landing page_view / vehicle_view /
+  // lead events never race ahead of async fbevents.js (which reuses existing
+  // valid _fbp/_fbc cookies). Never writes when marketing consent is denied.
+  function ensureMetaFirstPartyCookies() {
+    var existingFbp = getCookie('_fbp')
+    var existingFbc = getCookie('_fbc')
+    if (!isEventAllowed('lead', getConsent())) {
+      return { fbc: existingFbc, fbp: existingFbp }
+    }
+    var domainInfo = resolveMetaCookieDomain(window.location && window.location.hostname)
+    var nowMs = Date.now()
+    var fbp = existingFbp
+    if (!fbp) {
+      fbp = 'fb.' + domainInfo.subdomainIndex + '.' + nowMs + '.' + generateMetaCookieRandom()
+      writeMetaFirstPartyCookie('_fbp', fbp, domainInfo.cookieDomain)
+    }
+
+    var fbc = existingFbc
+    try {
+      var rawFbclid = new URLSearchParams(window.location.search).get('fbclid')
+      var validFbclid = safeProviderAttributionValue('fbclid', rawFbclid)
+      if (validFbclid && (!fbc || fbc.slice(-(validFbclid.length + 1)) !== '.' + validFbclid)) {
+        fbc = 'fb.' + domainInfo.subdomainIndex + '.' + nowMs + '.' + validFbclid
+        writeMetaFirstPartyCookie('_fbc', fbc, domainInfo.cookieDomain)
+      }
+    } catch (e) {
+      /* ignore malformed search params */
+    }
+    return { fbc: fbc, fbp: fbp }
+  }
+
+  // Get Facebook cookies (seeding first-party _fbp/_fbc when marketing allowed)
+  function getFbCookies() {
+    return ensureMetaFirstPartyCookies()
   }
 
   // Extract GA4's real client_id from the _ga cookie (format GA1.1.<part1>.<part2>
@@ -1028,9 +1119,60 @@
     for (var j = 0; j < elements.length && j < max; j++) observer.observe(elements[j])
   }
 
+  // Normalize URL path + query (ignoring #hash, percent-encoding jitter like
+  // %3A vs :, trailing slashes, and query param reordering) so SPA route
+  // hydration/normalisation and hash anchor clicks do not double-fire page_view.
+  var _lastTrackedPageKey = ''
+  var _lastTrackedRawHref = ''
+
+  function normalizePageViewKey(url) {
+    try {
+      var parsed = new URL(url || window.location.href, window.location.href)
+      var pathname = parsed.pathname || '/'
+      try {
+        pathname = decodeURIComponent(pathname)
+      } catch (e) {
+        /* keep raw pathname */
+      }
+      if (pathname.length > 1 && pathname.charAt(pathname.length - 1) === '/') {
+        pathname = pathname.slice(0, -1)
+      }
+      var params = new URLSearchParams(parsed.search)
+      var entries = []
+      params.forEach(function (val, key) {
+        entries.push([key, val])
+      })
+      entries.sort(function (a, b) {
+        return a[0] === b[0]
+          ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
+          : (a[0] < b[0] ? -1 : 1)
+      })
+      var canonical = new URLSearchParams()
+      for (var i = 0; i < entries.length; i++) {
+        canonical.append(entries[i][0], entries[i][1])
+      }
+      var qs = canonical.toString()
+      return qs ? pathname + '?' + qs : pathname
+    } catch (e) {
+      return window.location.pathname || '/'
+    }
+  }
+
   // Auto-track page views
-  function trackPageView() {
+  function trackPageView(trigger) {
     if (!isPublicTrackingPage()) return
+    var currentHref = window.location.href
+    var pageKey = normalizePageViewKey(currentHref)
+    if (
+      _lastTrackedPageKey
+      && pageKey === _lastTrackedPageKey
+      && (trigger === 'hashchange' || currentHref !== _lastTrackedRawHref)
+    ) {
+      return
+    }
+    _lastTrackedPageKey = pageKey
+    _lastTrackedRawHref = currentHref
+
     var data = {
       title: document.title,
       path: window.location.pathname,
@@ -1073,10 +1215,12 @@
     if (_navTrackingInstalled) return
     _navTrackingInstalled = true
 
-    function onRouteChange() {
+    function onRouteChange(trigger) {
       _lastNavAt = Date.now()
-      if (fireSpaPageViews) trackPageView()
+      if (fireSpaPageViews) trackPageView(trigger)
     }
+    function onPopState() { onRouteChange('popstate') }
+    function onHashChange() { onRouteChange('hashchange') }
     function onSubmit() {
       _lastNavAt = Date.now()
     }
@@ -1084,12 +1228,19 @@
     var origPushState = history.pushState
     history.pushState = function () {
       var result = origPushState.apply(history, arguments)
-      onRouteChange()
+      onRouteChange('pushstate')
       return result
     }
-    window.addEventListener('popstate', onRouteChange)
-    window.addEventListener('hashchange', onRouteChange)
+    window.addEventListener('popstate', onPopState)
+    window.addEventListener('hashchange', onHashChange)
     document.addEventListener('submit', onSubmit)
+    _behavioralCleanups.push(function () {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('hashchange', onHashChange)
+      document.removeEventListener('submit', onSubmit)
+      history.pushState = origPushState
+      _navTrackingInstalled = false
+    })
   }
 
   // An element is "navigational" when a click on it is expected to change
