@@ -6,6 +6,7 @@ import { escapeLike, fail, ok, type ToolContext, type ToolResult } from '../tool
 
 const params = z.object({
   query: z.string().trim().max(200).default(''),
+  clientId: z.string().uuid().optional(),
   cursor: z.string().regex(/^\d{1,6}$/).optional(),
   limit: z.number().int().min(1).max(50).default(50)
 })
@@ -21,11 +22,12 @@ async function listScopedClients(args: Args, ctx: ToolContext): Promise<ClientRo
   requireMarketingReadPermission(scope, 'clients')
   const values: unknown[] = [`%${escapeLike(args.query)}%`]
   const predicate = clientScopeSql(scope, 'c.id', values)
+  const exact = args.clientId ? ` AND c.id = $${values.push(args.clientId)}::uuid` : ''
   const offset = args.cursor ? Number.parseInt(args.cursor, 10) : 0
   values.push(args.limit + 1, offset)
   return queryRowsFresh<ClientRow>(`SELECT c.id, c.name
     FROM agency_clients c
-    WHERE ${predicate} AND (c.name ILIKE $1 OR EXISTS (
+    WHERE ${predicate}${exact} AND (c.name ILIKE $1 OR EXISTS (
       SELECT 1 FROM agency_client_aliases a WHERE a.client_id = c.id AND a.alias ILIKE $1
     ))
     ORDER BY c.name, c.id LIMIT $${values.length - 1} OFFSET $${values.length}`, values)
@@ -44,6 +46,7 @@ export async function listReportClients(
     const hasMore = rows.length > args.limit
     const offset = args.cursor ? Number.parseInt(args.cursor, 10) : 0
     return ok({
+      ...(args.clientId ? { actorId: ctx.userId } : {}),
       clients,
       page: {
         limit: args.limit,

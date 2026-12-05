@@ -1,3 +1,4 @@
+import { getCapabilities } from '~~/server/utils/ai/tools/capabilities'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClientPortalAccessResult } from '~~/server/utils/clientPortal/access'
 import type { ClientReportPrintSources } from '~~/app/utils/clientReportPrintLoader'
@@ -300,4 +301,28 @@ describe('getClientDefaultReport', () => {
     expect(result.ok).toBe(false)
     expect(dependencies.loadSources).not.toHaveBeenCalled()
   })
+})
+
+it('rechecks current dealer access on every snapshot and never returns a mismatched scope', async () => {
+  const d = deps()
+  const input = { ...args, detail: 'firstFigures' as const }
+  d.checkFigureScope = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('revoked'))
+  const snapshot = { state: 'hit', clientId: args.clientId, startDate: args.startDate, endDate: args.endDate,
+    asOf: '2026-12-03T04:00:00Z', channelSummaries: [{ key: 'google_pmax', spend: 1984.9 }] }
+  d.fetch = vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, endDate: '2026-12-02' })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { state: 'hit', asOf: snapshot.asOf } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ data: { state: 'miss' } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
+  expect(d.fetch).toHaveBeenCalledTimes(2)
+  expect(d.createAccess).toHaveBeenCalledTimes(2)
+  expect(d.loadSources).not.toHaveBeenCalled()
+})
+
+it('uses the admitted actor for the report identity projection without loading unrelated diagnostics', async () => {
+  const deps = { inspect: vi.fn(), inspectGenerationSpend: vi.fn(), inspectDataSyncRuns: vi.fn() }
+  const result = await getCapabilities({ projection: 'identity' }, ctx, deps)
+  expect(result).toEqual({ ok: true, data: { identity: { id: ctx.userId } } })
+  expect(deps.inspect).not.toHaveBeenCalled()
+  expect(deps.inspectGenerationSpend).not.toHaveBeenCalled()
+  expect(deps.inspectDataSyncRuns).not.toHaveBeenCalled()
 })

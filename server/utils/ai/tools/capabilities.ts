@@ -19,7 +19,7 @@ const actionLogFilter = z.object({
   since: z.string().datetime({ offset: true }).optional(),
   limit: z.number().int().min(1).max(50).default(20),
 })
-const params = z.object({ actionLog: actionLogFilter.optional() })
+const params = z.object({ actionLog: actionLogFilter.optional(), projection: z.literal('identity').optional() })
 type Args = z.infer<typeof params>
 type ToolMode = 'read' | 'inspection' | 'propose_only' | 'confirmation' | 'direct_generation' | 'local_mutation'
 
@@ -361,6 +361,9 @@ async function inspectWithDegradedFallback(
 }
 
 export async function getCapabilities(args: Args, ctx: ToolContext, deps: CapabilitiesDeps = defaultDeps): Promise<ToolResult> {
+  // MCP admission and the verified ToolContext are identical for both shapes.
+  // Report navigation only needs the actor ID, before its dealer/source reads.
+  if (args.projection === 'identity' && !args.actionLog) return ok({ identity: { id: ctx.userId } })
   const { inspection, degraded } = await inspectWithDegradedFallback(ctx, deps)
   const generationSpend = await deps.inspectGenerationSpend?.().catch(() => null) ?? null
   const dataSyncRuns = await deps.inspectDataSyncRuns?.().catch(() => null) ?? null
