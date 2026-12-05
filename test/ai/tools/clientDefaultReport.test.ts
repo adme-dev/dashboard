@@ -1,3 +1,4 @@
+import { getCapabilities } from '~~/server/utils/ai/tools/capabilities'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClientPortalAccessResult } from '~~/server/utils/clientPortal/access'
 import type { ClientReportPrintSources } from '~~/app/utils/clientReportPrintLoader'
@@ -315,4 +316,13 @@ it('rechecks current dealer access on every snapshot and never returns a mismatc
   expect(d.fetch).toHaveBeenCalledTimes(2)
   expect(d.createAccess).toHaveBeenCalledTimes(2)
   expect(d.loadSources).not.toHaveBeenCalled()
+})
+
+it('uses the admitted actor for the report identity projection without loading unrelated diagnostics', async () => {
+  const deps = { inspect: vi.fn(), inspectGenerationSpend: vi.fn(), inspectDataSyncRuns: vi.fn() }
+  const result = await getCapabilities({ projection: 'identity' }, ctx, deps)
+  expect(result).toEqual({ ok: true, data: { identity: { id: ctx.userId } } })
+  expect(deps.inspect).not.toHaveBeenCalled()
+  expect(deps.inspectGenerationSpend).not.toHaveBeenCalled()
+  expect(deps.inspectDataSyncRuns).not.toHaveBeenCalled()
 })
