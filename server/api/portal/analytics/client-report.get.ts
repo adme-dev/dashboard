@@ -421,6 +421,9 @@ export default defineEventHandler(async (event) => {
       readSpendCoverage(client.clientId, startDate, endDate),
       readMetaOwnership(client.clientId)
     ])
+    // The November Knox Ford ownership review also withholds Meta in Riley's
+    // standard report. A mapped connection alone does not clear that hold.
+    const metaVerified = meta?.verified === true && client.clientId !== '4ec4a3ba-c670-4e84-8ff5-7afa8415874d'
     const channels = ([
       ['google_pmax', 'Google Performance Max', 'google_ads', 'PERFORMANCE_MAX'],
       ['google_search', 'Google Search', 'google_ads', 'SEARCH'],
@@ -428,7 +431,7 @@ export default defineEventHandler(async (event) => {
       ['tiktok', 'TikTok Ads', 'tiktok', null]
     ] as const).map(([key, label, platform, campaignType]) => {
       const row = rows.find(r => r.platform === platform && r.campaignType === campaignType)
-      const unverified = key === 'meta' && meta?.verified !== true
+      const unverified = key === 'meta' && !metaVerified
       const monetary = resolveChannelMonetary(unverified ? null : row ?? null)
       return {
         key, label, available: !unverified && !!row && row.observedDays > 0,

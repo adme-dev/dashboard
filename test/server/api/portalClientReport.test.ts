@@ -536,6 +536,18 @@ describe('first figures from stored daily delivery', () => {
       expect(mocks.queryRows).toHaveBeenCalledTimes(2)
     } finally { vi.restoreAllMocks() }
   })
+  it('withholds disputed Knox Meta rows even when a connection is marked verified', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    try {
+      mocks.auth.mockResolvedValue({ clientId: '4ec4a3ba-c670-4e84-8ff5-7afa8415874d', permissions: { canViewAnalytics: true } })
+      mocks.queryOne.mockResolvedValue({ verified: true })
+      mocks.queryRows.mockResolvedValue([row, { ...row, platform: 'meta', campaignType: null, spend: 999, oldestSyncedAt: '2026-12-02T03:00:00Z' }])
+      const hit = await clientReportHandler(makeEvent(url))
+      expect(hit).toMatchObject({ state: 'hit', asOf: row.oldestSyncedAt.replace('Z', '.000Z'),
+        channelSummaries: expect.arrayContaining([expect.objectContaining({ key: 'meta', available: false, spend: null, oldestSyncedAt: null })]) })
+      expect(JSON.stringify(hit)).not.toContain('999')
+    } finally { vi.restoreAllMocks() }
+  })
   it('misses for absent, expired or unknown source time and propagates a failed query', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
     try {
