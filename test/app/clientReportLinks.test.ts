@@ -66,6 +66,14 @@ describe('client report link helpers', () => {
 describe('openClientReportDeepLink', () => {
   const query = { startDate: '2026-11-01', endDate: '2026-11-30' }
 
+  it('binds the exact dealer before opening the fixed Customer 360 overview', async () => {
+    const requestAccess = vi.fn().mockResolvedValue(undefined)
+    const navigate = vi.fn()
+    await openClientReportDeepLink(GWS_KIA, { ...query, destination: 'customer360' }, { requestAccess, navigate })
+    expect(requestAccess).toHaveBeenCalledWith(GWS_KIA)
+    expect(navigate).toHaveBeenCalledWith('/portal/analytics/audiences')
+  })
+
   it('opens portal access for the linked client before navigating to the report', async () => {
     const calls: string[] = []
     const requestAccess = vi.fn(async (id: string) => {

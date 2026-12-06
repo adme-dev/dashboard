@@ -65,6 +65,16 @@ function deps(): ClientDefaultReportDeps {
 }
 
 describe('getClientDefaultReport', () => {
+  it('uses the scoped enquiries read on demand and verifies the returned filter', async () => {
+    const dependencies = deps()
+    const request = { ...args, detail: 'enquiries' as const, enquiryHour: 9 }
+    const response = { ...args, filters: { enquiryHour: 9 }, current: { total: 3 } }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce(response).mockResolvedValueOnce({ ...response, filters: {} })
+    expect((await getClientDefaultReport(request, ctx, dependencies)).ok).toBe(true)
+    expect((await getClientDefaultReport(request, ctx, dependencies)).ok).toBe(false)
+    expect(dependencies.loadSources).not.toHaveBeenCalled()
+  })
+
   it('uses audited AM authority and the shared print loader without exposing its session token', async () => {
     const dependencies = deps()
     const result = await getClientDefaultReport(args, ctx, dependencies)

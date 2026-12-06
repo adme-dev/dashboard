@@ -135,7 +135,7 @@ export async function openClientReportDeepLink(
   } catch (error: unknown) {
     return { ok: false, reason: 'access_failed', error }
   }
-  const destination = clientReportDestination(range)
+  const destination = query.destination === 'customer360' ? '/portal/analytics/audiences' : clientReportDestination(range)
   dependencies.navigate(destination)
   return { ok: true, destination }
 }
