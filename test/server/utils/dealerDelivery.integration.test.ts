@@ -77,16 +77,22 @@ describe.skipIf(!hasPostgres)('private PostgreSQL dealer delivery', () => {
         await expect(runDealerDelivery(event, { ...s, approved_recipient_id: stranger }, now)).rejects.toThrow()
         await expect(runDealerDelivery(event, { ...s, recipients: ['unapproved@example.invalid'] }, now)).rejects.toThrow()
         expect(send.mock.calls).toHaveLength(before)
+        send.mockResolvedValueOnce({ state: 'failed' })
+        await expect(runDealerDelivery(event, s, now)).rejects.toThrow('delivery failed')
         loseAck = true
         const runs = await Promise.allSettled([runDealerDelivery(event, s, now), runDealerDelivery(event, s, now)])
         expect(runs.filter(r => r.status === 'rejected')).toHaveLength(1)
-        expect(send.mock.calls).toHaveLength(before + 1)
-        await pool.query("UPDATE dealer_report_deliveries SET lease_until=now()-interval '1 minute' WHERE schedule_id=$1", [s.id])
-        expect((await runDealerDelivery(event, s, now)).status).toBe('success')
+        expect(send.mock.calls).toHaveLength(before + 2)
+        await pool.query("UPDATE dealer_report_deliveries SET first_attempt=now()-interval '25 hours',lease_until=now()-interval '1 hour' WHERE schedule_id=$1", [s.id])
         expect((await runDealerDelivery(event, s, now)).status).toBe('skipped')
         expect(send.mock.calls).toHaveLength(before + 2)
+        // Restore the simulated lost acknowledgement to just inside its replay window.
+        await pool.query("UPDATE dealer_report_deliveries SET first_attempt=now()-interval '10 minutes',lease_until=now()-interval '1 minute' WHERE schedule_id=$1", [s.id])
+        expect((await runDealerDelivery(event, s, now)).status).toBe('success')
+        expect((await runDealerDelivery(event, s, now)).status).toBe('skipped')
+        expect(send.mock.calls).toHaveLength(before + 3)
         const ledger = await pool.query('SELECT state,attempts FROM dealer_report_deliveries WHERE schedule_id=$1', [s.id])
-        expect(ledger.rows).toEqual([{ state: 'sent', attempts: 2 }])
+        expect(ledger.rows).toEqual([{ state: 'sent', attempts: 3 }])
         if (proof) {
           const packet = [...receipts.values()].at(-1)!
           writeFileSync(join(proof, cadence + '.txt'), packet.text, { mode: 0o600 })

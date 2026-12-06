@@ -9,7 +9,7 @@ const report = { client: { id: clientId, name: 'Test' }, ...period,
     { key: 'meta', label: 'Meta', available: true, spend: 234.21, currency: 'AUD', observedDays: 6, expectedDays: 7 }
   ] }, sources: { meta: { available: true, data: { rows: [
     { campaign: '=Summer', level: 'Campaign', period: 'Selected', start: period.startDate, end: period.endDate,
-      spend: 234.21, observedDays: 6, currency: 'AUD', clicks: 0 }
+      spend: 234.21, observedDays: 6, currency: 'AUD', allClicks: 0 }
   ] } } } }
 
 describe('dealer schedule packet', () => {

@@ -24,7 +24,7 @@ const reportSchema = z.object({
 const campaign = z.object({
   campaign: z.string().min(1), campaignId: z.string().nullish(), period: z.literal('Selected'),
   level: z.literal('Campaign'), start: date, end: date, currency: z.string().nullish(),
-  accountCurrency: z.string().nullish(), spend: money, observedDays: money, clicks: money, ...status
+  accountCurrency: z.string().nullish(), spend: money, observedDays: money, clicks: money, allClicks: money, ...status
 })
 const campaignSource = z.object({ available: z.literal(true), data: z.object({ rows: z.array(z.unknown()) }) })
 const activity = z.object({ available: z.literal(true), data: z.object({
@@ -93,7 +93,12 @@ export function dealerReportPacket(raw: unknown, scope: DealerPeriod, cadence: D
       const id = row.campaignId ?? row.campaign
       const collision = selected.some((other, i) => i !== index && (other.campaignId ?? other.campaign) === id)
       const href = link('visual', 'dealer-campaign-' + encodeURIComponent(ch.key + '-' + id) + (collision ? ':' + index : ''))
-      const action = row.clicks === 0 ? 'Check delivery and targeting: spend with zero recorded clicks' : 'Review spend and campaign results'
+      const clicks = ch.key === 'meta' ? row.allClicks : row.clicks
+      let action = 'Confirm the campaign objective and review the recorded spend'
+      if (clicks === 0) action = 'Check delivery and targeting: spend with zero recorded clicks'
+      else if (clicks != null) action = ch.key === 'meta'
+        ? 'Check outbound visits against ' + clicks + ' Meta all-clicks'
+        : 'Check landing-page visits against ' + clicks + ' ad clicks'
       rows.push([row.campaign, action, row.spend, ch.currency, row.observedDays + '/' + ch.expectedDays + ' days', href])
       lines.push(action + ' | ' + row.campaign + ' | ' + ch.currency + ' ' + row.spend.toFixed(2) + ' | ' + href)
     }
