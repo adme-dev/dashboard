@@ -10,6 +10,8 @@
 // NOTE: /api/cron/meta-ad-status-sync is handled by its own worker
 // (workers/meta-status-cron) and is intentionally NOT duplicated here.
 
+import { runEmptyDealerReportPilot } from './dealer-report-pilot'
+
 interface Env {
   APP_BASE_URL: string
   CRON_SECRET: string
@@ -113,7 +115,10 @@ export const ROUTES: Record<string, string[]> = {
 }
 
 export default {
-  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (controller.cron === '*/5 * * * *') {
+      ctx.waitUntil(runEmptyDealerReportPilot(controller.scheduledTime, env.CRON_SECRET))
+    }
     const paths = ROUTES[controller.cron]
     if (!paths) {
       console.warn('pages-cron: unknown cron', controller.cron)
