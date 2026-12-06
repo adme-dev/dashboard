@@ -75,6 +75,16 @@ describe('getClientDefaultReport', () => {
     expect(dependencies.loadSources).not.toHaveBeenCalled()
   })
 
+  it('reads just the exact selected campaign through the authorised portal', async () => {
+    const dependencies = deps()
+    const query = { ...args, detail: 'campaign' as const, platform: 'meta' as const, accountId: '10', campaignId: '22' }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce({ ...query, daily: [] }).mockResolvedValueOnce({ ...query, campaignId: '23' })
+    const report = await getClientDefaultReport(query, ctx, dependencies)
+    expect(report.ok).toBe(true)
+    expect(dependencies.loadSources).not.toHaveBeenCalled()
+    expect((await getClientDefaultReport(query, ctx, dependencies)).ok).toBe(false)
+  })
+
   it('uses audited AM authority and the shared print loader without exposing its session token', async () => {
     const dependencies = deps()
     const result = await getClientDefaultReport(args, ctx, dependencies)
