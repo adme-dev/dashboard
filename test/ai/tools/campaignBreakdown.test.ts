@@ -85,16 +85,19 @@ describe('getCampaignBreakdown', () => {
     })
   })
 
-  it('supports cursor pagination across the complete campaign set', async () => {
+  it('reads both campaign pages without refreshing missing diagnostics, even for an owner', async () => {
     const many = Array.from({ length: 27 }, (_, i) => ({ ...rows[0]!, campaignId: `c${i}`, campaignName: `Campaign ${i}`, spend: 100 - i }))
-    const d = deps({ breakdown: vi.fn().mockResolvedValue({ campaigns: many, total: many.length }) })
+    const refreshDiagnostics = vi.fn().mockResolvedValue([])
+    const d = deps({ breakdown: vi.fn().mockResolvedValue({ campaigns: many, total: many.length }), refreshDiagnostics })
     const first = data(await getCampaignBreakdown({ sortBy: 'spend', limit: 20 }, ctx, d))
     expect(first.campaigns).toHaveLength(20)
     expect(first.total).toBe(27)
     expect(first.more).toBe(7)
-    const second = data(await getCampaignBreakdown({ sortBy: 'spend', cursor: first.nextCursor, limit: 20 }, ctx, d))
+    const second = data(await getCampaignBreakdown({ sortBy: 'spend', cursor: first.nextCursor, limit: 20, refresh: false }, ctx, d))
     expect(second.campaigns).toHaveLength(7)
     expect(second.nextCursor).toBeNull()
+    expect([first.diagnosticRefresh.attempted, second.diagnosticRefresh.attempted]).toEqual([0, 0])
+    expect(refreshDiagnostics).not.toHaveBeenCalled()
   })
 
   it('filters by clientName (case-insensitive contains)', async () => {
@@ -150,7 +153,7 @@ describe('getCampaignBreakdown', () => {
     expect(d.campaigns[0].impressionShareDataStatus).toBe('unsupported')
   })
 
-  it('read-through refreshes missing campaign diagnostics once and reloads the projection', async () => {
+  it('explicit owner refresh updates diagnostics once and reloads the projection', async () => {
     const mediaSpendId = '00000000-0000-4000-8000-0000000000c3'
     const refreshed = {
       ...rows[2]!,
@@ -167,7 +170,7 @@ describe('getCampaignBreakdown', () => {
       .mockResolvedValueOnce({ campaigns: [{ ...rows[2]!, mediaSpendId, campaignType: 'SEARCH' }], total: 1 })
       .mockResolvedValueOnce({ campaigns: [refreshed], total: 1 })
     const refreshDiagnostics = vi.fn().mockResolvedValue([{ available: true, error: null }])
-    const d = data(await getCampaignBreakdown({ platform: 'google' }, ctx, deps({ breakdown, refreshDiagnostics })))
+    const d = data(await getCampaignBreakdown({ platform: 'google', refresh: true }, ctx, deps({ breakdown, refreshDiagnostics })))
     expect(refreshDiagnostics).toHaveBeenCalledWith([mediaSpendId], ctx)
     expect(breakdown).toHaveBeenCalledTimes(2)
     expect(d.diagnosticRefresh).toMatchObject({ attempted: 1, succeeded: 1, failed: 0, targetCap: 20 })
