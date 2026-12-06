@@ -5,7 +5,7 @@ interface OwnImpressionShareRow {
   channel: string
   impressions: number
   clicks: number
-  spend: number
+  spend: number | null
   currency: string | null
   searchImpressionShare: number | string | null
   searchBudgetLostImpressionShare: number | string | null
@@ -52,7 +52,7 @@ const rows = computed(() =>
   props.data.ownImpressionShare.filter(r => r.channel.toLowerCase() === 'search').map(r => ({
     campaignName: r.campaignName,
     channel: r.channel,
-    spend: r.currency ? `${r.currency} ${r.spend.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—',
+    spend: r.currency && r.spend != null ? `${r.currency} ${r.spend.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—',
     impressions: intFmt.format(Math.round(r.impressions)),
     clicks: intFmt.format(Math.round(r.clicks)),
     searchImpressionShare: fmtShare(r.searchImpressionShare),
