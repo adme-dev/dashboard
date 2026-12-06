@@ -230,12 +230,12 @@ describe('GET /api/portal/analytics/client-report', () => {
     expect(res.glossary.length).toBeGreaterThanOrEqual(10)
   })
 
-  it('scopes live Google Ads conversion actions & own Search Impression Share to dealer campaign IDs and flags local conversions', async () => {
+  it.each(['USD', null])('scopes live Google Ads actions and impression shares with account currency %s', async (currency) => {
     mockBaselineDb({
       googleScopes: [{
         id: 'conn-1',
         account_id: '1234567890',
-        metadata: { currencyCode: 'USD' },
+        metadata: { currencyCode: currency },
         status: 'active',
         windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['101', '202'] }]
       }]
@@ -310,7 +310,7 @@ describe('GET /api/portal/analytics/client-report', () => {
     expect(res.auctionInsights.ownImpressionShareStatus).toBe('live')
     expect(res.auctionInsights.ownImpressionShare[0]).toMatchObject({
       campaignId: '202',
-      currency: 'USD',
+      currency, spend: currency ? 950 : null,
       searchImpressionShare: 64.2,
       searchBudgetLostImpressionShare: 8,
       searchRankLostImpressionShare: 27.8
@@ -589,4 +589,18 @@ describe('first figures from stored daily delivery', () => {
       await expect(clientReportHandler(makeEvent(url))).rejects.toThrow('timeout')
     } finally { vi.restoreAllMocks() }
   })
+})
+
+it.each([
+  ['dealer-1', true, 'eligible'],
+  ['dealer-1', false, 'withheld'],
+  ['4ec4a3ba-c670-4e84-8ff5-7afa8415874d', true, 'withheld']
+])('limits six-month SEO eligibility to a verified scoped dealer', async (clientId, verified, eligibility) => {
+  mocks.auth.mockResolvedValue({ clientId, permissions: { canViewAnalytics: true } })
+  mocks.queryOne.mockResolvedValueOnce({ verified })
+  expect(await clientReportHandler(makeEvent(octRange + '&section=seoEditionEligibility'))).toMatchObject({
+    clientId, startDate: '2026-10-01', endDate: '2026-10-31', template: 'six-month-seo', eligibility
+  })
+  expect(mocks.queryRows).not.toHaveBeenCalled()
+  expect(mocks.googleQuery).not.toHaveBeenCalled()
 })
