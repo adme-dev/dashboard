@@ -45,6 +45,7 @@ export default defineEventHandler(async (event) => {
   sets.push(`updated_at = NOW()`)
   params.push(id)
 
-  await execute(`UPDATE report_schedules SET ${sets.join(', ')} WHERE id = $${idx}`, params)
+  const updated = await execute(`UPDATE report_schedules SET ${sets.join(', ')} WHERE id = $${idx} AND NOT dealer_delivery`, params)
+  if (!updated) throw createError({ statusCode: 404, statusMessage: 'Editable schedule not found' })
   return { ok: true }
 })

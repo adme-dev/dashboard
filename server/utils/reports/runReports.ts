@@ -9,6 +9,7 @@
  * binding present) — reports are delivered as HTML + an archived link. Swap
  * renderReportHtml's output through Browser Rendering when that binding lands.
  */
+import { runDealerDelivery, type DealerSchedule } from './dealerDelivery'
 import type { H3Event } from 'h3'
 import { queryRows, queryOne, execute } from '../db'
 import { fetchCanonicalFact } from '../canonicalFactQuery'
@@ -19,22 +20,18 @@ import {
   renderReportHtml,
   cadenceWindowDays,
   isReportDue,
-  type ReportCadence,
   type ReportBranding
 } from './reportModel'
 
-interface ScheduleRow {
-  id: string
-  client_id: string | null
-  cadence: ReportCadence
-  recipients: string[]
+interface ScheduleRow extends DealerSchedule {
+  dealer_delivery: boolean
   branding: ReportBranding | string | null
   last_run_at: string | null
 }
 
 export interface ReportRunResult {
   scheduleId: string
-  status: 'success' | 'failed' | 'partial'
+  status: 'success' | 'failed' | 'partial' | 'skipped'
   reportUrl?: string | null
   error?: string | null
 }
@@ -52,6 +49,7 @@ function parseBranding(b: ScheduleRow['branding']): ReportBranding {
 }
 
 async function runReport(event: H3Event | null, schedule: ScheduleRow, now: Date): Promise<ReportRunResult> {
+  if (schedule.dealer_delivery) return runDealerDelivery(event, schedule, now)
   const endDate = now.toISOString().slice(0, 10)
   const startDate = new Date(now.getTime() - cadenceWindowDays(schedule.cadence) * 86_400_000).toISOString().slice(0, 10)
 
@@ -106,14 +104,16 @@ async function runReport(event: H3Event | null, schedule: ScheduleRow, now: Date
 /** Run every enabled schedule that is due (or all enabled when force=true). */
 export async function runDueReports(
   event: H3Event | null,
-  opts: { force?: boolean } = {}
+  opts: { force?: boolean, dealerScheduleId?: string } = {}
 ): Promise<{ processed: number, results: ReportRunResult[] }> {
   const now = new Date()
   const schedules = await queryRows<ScheduleRow>(
-    `SELECT id, client_id::text AS client_id, cadence, recipients, branding, last_run_at::text AS last_run_at
-     FROM report_schedules WHERE enabled = TRUE`
+    `SELECT id, client_id::text AS client_id, cadence, recipients, branding, enabled, created_by, dealer_delivery, delivery_timezone,
+            delivery_period_start::text, approved_recipient_id, last_run_at::text AS last_run_at
+     FROM report_schedules WHERE enabled = TRUE
+       AND ($1::uuid IS NULL OR (dealer_delivery AND id = $1))`, [opts.dealerScheduleId ?? null]
   )
-  const due = schedules.filter(s => opts.force || isReportDue(s.cadence, s.last_run_at, now))
+  const due = schedules.filter(s => s.dealer_delivery || opts.force || isReportDue(s.cadence, s.last_run_at, now))
   const results: ReportRunResult[] = []
   for (const s of due) {
     try {
@@ -128,8 +128,9 @@ export async function runDueReports(
 /** Manually run one schedule now (ignores the due check). */
 export async function runReportById(event: H3Event | null, id: string): Promise<ReportRunResult> {
   const s = await queryOne<ScheduleRow>(
-    `SELECT id, client_id::text AS client_id, cadence, recipients, branding, last_run_at::text AS last_run_at
-     FROM report_schedules WHERE id = $1`,
+    `SELECT id, client_id::text AS client_id, cadence, recipients, branding, enabled, created_by, dealer_delivery, delivery_timezone,
+            delivery_period_start::text, approved_recipient_id, last_run_at::text AS last_run_at
+     FROM report_schedules WHERE id = $1 AND NOT dealer_delivery`,
     [id]
   )
   if (!s) {
