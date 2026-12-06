@@ -32,6 +32,10 @@ Example first-mapping arguments (placeholders only):
 }
 ```
 
+8. Reconcile Microsoft Advertising account and UET ownership for the exact dealer host. Check for UET-integrated Clarity before installing standalone Clarity. Verify the consent and masking settings and the project-admin export grant. Bing Webmaster requires a verified site grant. This assessment is repeatable and has no provider effects.
+
+Clarity export covers the preceding 24, 48 or 72 hours, with ten requests per project per day. Record a snapshot’s actual window and avoid summing overlapping exports. [Microsoft Clarity data export](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-data-export-api) and [UET integration](https://learn.microsoft.com/en-au/clarity/third-party-integrations/uet-clarity-user-guide).
+
 ## Status and evidence
 
 The guide exposes stored progress such as `site_setup_needed`, `ownership_evidence_needed`, `proposal_expired`, `connection_needed`, `awaiting_mapping_approval`, `ready_to_execute_mapping`, `ready_to_install`, `awaiting_installation_approval`, `awaiting_publication`, `awaiting_publish_approval` and `tag_verified_in_gtm`. Executing/unknown operations need inspection and cannot be retried blindly. `native_server_route` directs the operator to the native delivery path. Reads are bounded to 100 authorised active sites and disclose truncation.

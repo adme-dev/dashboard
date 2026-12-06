@@ -47,14 +47,7 @@ export default eventHandler(async (event) => {
     accounts = await getMicrosoftAdAccounts(token, config.microsoftAdsDeveloperToken, customerId)
   } catch (err: any) {
     console.warn('[Microsoft Ads ConnectToken] Could not fetch accounts:', err.message)
-    accounts = [{
-      account_id: customerId,
-      account_name: `Microsoft Ads Customer ${customerId}`,
-      account_number: '',
-      currency: 'USD',
-      status: 'Active',
-      customer_id: customerId,
-    }]
+    throw createError({ statusCode: 502, statusMessage: 'Microsoft Advertising account verification failed' })
   }
 
   if (accounts.length === 0) {
@@ -91,7 +84,8 @@ export default eventHandler(async (event) => {
         JSON.stringify({
           customerId: acct.customer_id,
           accountNumber: acct.account_number,
-          currency: acct.currency,
+          currency: acct.currency || null,
+            currencyVerified: /^[A-Z]{3}$/.test(acct.currency),
           accountStatus: acct.status,
           manualToken: true,
         }),
