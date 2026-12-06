@@ -42,7 +42,7 @@ describe('Google Business Profile performance cron', () => {
     expect(mocks.runAfterResponse).not.toHaveBeenCalled()
   })
 
-  it('queues a bounded background sync when explicitly enabled', async () => {
+  it('awaits the concurrent sync within the request lifecycle when explicitly enabled', async () => {
     mocks.enabled = true
     const handler = (await import(
       '~~/server/api/cron/google-business-performance.post'
@@ -50,13 +50,16 @@ describe('Google Business Profile performance cron', () => {
 
     const result = await handler({} as never)
 
-    expect(result).toEqual({ ok: true, enabled: true, queued: true })
+    expect(result).toEqual({
+      ok: true,
+      enabled: true,
+      eligibleAccounts: 1,
+      syncedAccounts: 1,
+      failedAccounts: 0,
+      rowsUpserted: 8
+    })
     expect(mocks.sync).toHaveBeenCalledWith(expect.objectContaining({ event: expect.anything() }))
-    expect(mocks.runAfterResponse).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(Promise),
-      'google-business-performance-sync'
-    )
+    expect(mocks.runAfterResponse).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated production calls', async () => {

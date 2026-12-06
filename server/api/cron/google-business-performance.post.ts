@@ -1,5 +1,4 @@
 import { getHeader } from 'h3'
-import { runAfterResponse } from '~~/server/utils/asyncBackground'
 import {
   isGoogleBusinessPerformanceEnabled,
   syncGoogleBusinessPerformance
@@ -15,7 +14,6 @@ export default defineEventHandler(async (event) => {
   const enabled = isGoogleBusinessPerformanceEnabled(event)
   if (!enabled) return { ok: true, enabled: false, queued: false }
 
-  const work = syncGoogleBusinessPerformance({ event })
-  runAfterResponse(event, work, 'google-business-performance-sync')
-  return { ok: true, enabled: true, queued: true }
+  const result = await syncGoogleBusinessPerformance({ event })
+  return { ok: true, enabled: true, ...result }
 })
