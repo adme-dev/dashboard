@@ -48,7 +48,7 @@ const querySchema = z.object({
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   format: z.enum(['json', 'csv']).default('json'),
-  section: z.enum(['summary', 'conversionActions', 'glossary', 'firstFigures']).default('summary')
+  section: z.enum(['summary', 'conversionActions', 'glossary', 'seoEditionEligibility', 'firstFigures']).default('summary')
 }).refine(
   q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86_400_000,
   'Choose a valid date range of up to one year'
@@ -413,6 +413,22 @@ export default defineEventHandler(async (event) => {
   }
 
   const { startDate, endDate, format, section } = parsed.data
+  if (section === 'seoEditionEligibility') {
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    const owner = await queryOneFresh<{ verified: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM social_connections
+        WHERE client_id=$1 AND platform='meta' AND status='active' AND attribution_hold IS NOT TRUE)
+        AND NOT EXISTS (
+          SELECT 1 FROM social_connections sc WHERE sc.platform='meta' AND sc.attribution_hold
+            AND (sc.client_id=$1 OR EXISTS (SELECT 1 FROM media_spend ms WHERE ms.connection_id=sc.id AND ms.client_id=$1)
+              OR EXISTS (SELECT 1 FROM ad_account_client_map m JOIN agency_clients c
+                ON c.name=m.xero_client_name OR c.xero_contact_id=NULLIF(m.xero_client_code,'')
+                WHERE m.connection_id=sc.id AND c.id=$1))
+        ) AS verified`, [client.clientId])
+    const eligible = owner?.verified === true && client.clientId !== '4ec4a3ba-c670-4e84-8ff5-7afa8415874d'
+    return { clientId: client.clientId, startDate, endDate, template: 'six-month-seo',
+      eligibility: eligible ? 'eligible' : 'withheld' }
+  }
   const period = formatPeriodLabel(startDate, endDate)
   const expectedDays = enumerateDates(startDate, endDate).length
   if (section === 'firstFigures') {
@@ -669,7 +685,7 @@ export default defineEventHandler(async (event) => {
             const existing = isByCampaign.get(campaignKey)
             const impressions = numMetric(row.metrics, 'impressions')
             const clicks = numMetric(row.metrics, 'clicks')
-            const spend = numMetric(row.metrics, 'costMicros') / 1e6
+            const spend = currency && row.metrics?.costMicros != null ? numMetric(row.metrics, 'costMicros') / 1e6 : null
             const sis = parseImpressionShare(row.metrics, 'searchImpressionShare')
             const blis = parseImpressionShare(row.metrics, 'searchBudgetLostImpressionShare')
             const rlis = parseImpressionShare(row.metrics, 'searchRankLostImpressionShare')
@@ -690,7 +706,7 @@ export default defineEventHandler(async (event) => {
               // Across disjoint multi-month scope windows, impression share percentages cannot be averaged safely.
               existing.impressions += impressions
               existing.clicks += clicks
-              existing.spend += spend
+              existing.spend = existing.spend !== null && spend !== null ? existing.spend + spend : null
               existing.searchImpressionShare = null
               existing.searchBudgetLostImpressionShare = null
               existing.searchRankLostImpressionShare = null
@@ -721,7 +737,7 @@ export default defineEventHandler(async (event) => {
       )
 
       ownImpressionShare.push(...[...isByCampaign.values()].sort((a, b) =>
-        (b.spend - a.spend) || a.campaignName.localeCompare(b.campaignName, 'en-AU')
+        ((b.spend ?? -1) - (a.spend ?? -1)) || a.campaignName.localeCompare(b.campaignName, 'en-AU')
       ))
 
       if (!queriedAny) {

@@ -62,7 +62,7 @@ export interface OwnImpressionShareRow {
   channel: string
   impressions: number
   clicks: number
-  spend: number
+  spend: number | null
   currency: string | null
   searchImpressionShare: number | string | null
   searchBudgetLostImpressionShare: number | string | null

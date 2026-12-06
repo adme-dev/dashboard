@@ -375,3 +375,17 @@ it('uses the admitted actor for the report identity projection without loading u
   expect(deps.inspectGenerationSpend).not.toHaveBeenCalled()
   expect(deps.inspectDataSyncRuns).not.toHaveBeenCalled()
 })
+
+it('reads a dated SEO eligibility decision only after a fresh scope check', async () => {
+  const d = deps()
+  const input = { ...args, detail: 'seoEditionEligibility' as const }
+  const gate = { clientId: args.clientId, startDate: args.startDate, endDate: args.endDate, template: 'six-month-seo' }
+  d.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+  d.fetch = vi.fn().mockResolvedValueOnce({ ...gate, eligibility: 'eligible' }).mockResolvedValueOnce(gate)
+    .mockResolvedValueOnce({ ...gate, clientId: 'different' })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { eligibility: 'eligible' } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { eligibility: 'withheld' } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
+  expect(d.checkFigureScope).toHaveBeenCalledTimes(3)
+  expect(d.loadSources).not.toHaveBeenCalled()
+})
