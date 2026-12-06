@@ -11,7 +11,7 @@ export const enquiryKeys = {
 
 export interface EnquiryFilters { enquiryWeekday?: number, enquiryHour?: number, enquiryModel?: string }
 
-export const enquiryActivitySql = `
+export const enquiryCohortSql = `
 WITH periods AS (
   SELECT 'current' AS period, $2::date AS first, $3::date AS last
   UNION ALL SELECT 'previous', $2::date - ($3::date - $2::date + 1), $2::date - 1
@@ -46,7 +46,9 @@ WITH periods AS (
 ), filtered AS (
   SELECT * FROM scoped WHERE ($5::int IS NULL OR weekday=$5) AND ($6::int IS NULL OR hour=$6)
   AND ($7::text IS NULL OR $7=ANY(models) OR ($7='unknown' AND cardinality(models)=0))
-), buckets AS (
+)`
+
+export const enquiryActivitySql = `${enquiryCohortSql}, buckets AS (
   SELECT f.period,b.dim,b.key,count(DISTINCT f.id)::int AS n
   FROM filtered f CROSS JOIN LATERAL (
     VALUES ('daily',day::text),('recordCreatedDaily',created_day::text),('weekday',weekday::text),('hour',hour::text),
@@ -75,15 +77,26 @@ export function projectEnquiryPeriod(row: Row) {
     total: available ? row.total : null, response: { observed: available ? row.responded : null, averageMinutes: available ? row.minutes : null }, buckets }
 }
 
+export async function matchingEnquiryProfiles(clientId: string, startDate: string, endDate: string, timezone: string, filters: EnquiryFilters) {
+  return queryRowsFresh<{ id: string }>(
+    `${enquiryCohortSql} SELECT DISTINCT p.id, p.last_seen_at FROM filtered f
+      JOIN crm_lead_identity_links i ON i.client_id=$1 AND i.lead_id=f.id
+      JOIN crm_identity_profiles p ON p.client_id=i.client_id AND p.id=i.profile_id
+      WHERE f.period='current' ORDER BY p.last_seen_at DESC,p.id LIMIT 251`,
+    [clientId, startDate, endDate, timezone, filters.enquiryWeekday ?? null, filters.enquiryHour ?? null, filters.enquiryModel ?? null])
+}
+
 export async function getEnquiryActivity(clientId: string, startDate: string, endDate: string, timezone: string, fullCrm: boolean, filters: EnquiryFilters) {
   const [rows, enabled] = await Promise.all([
     queryRowsFresh<Row>(enquiryActivitySql, [clientId, startDate, endDate, timezone, filters.enquiryWeekday ?? null, filters.enquiryHour ?? null, filters.enquiryModel ?? null]),
     fullCrm ? isPersonaIdentityEnabled(clientId) : false
   ])
   const periods = Object.fromEntries(rows.map(row => [row.period, projectEnquiryPeriod(row)]))
+  const linkQuery = new URLSearchParams({ startDate, endDate, destination: 'enquiryProfiles' })
+  for (const [key, value] of Object.entries(filters)) if (value !== undefined) linkQuery.set(key, String(value))
   return { clientId, startDate, endDate, timezone, asOf: new Date().toISOString(), filters,
     current: periods.current, previous: periods.previous,
     source: 'portal_visible_crm_enquiries', timeBasis: 'submitted_at', comparison: 'preceding_equal_local_days',
     denominator: 'Distinct accepted enquiries in the filtered period. Each enquiry can appear once per recorded model or interest. Unknown includes unverified or unmapped values.',
-    customer360: { available: enabled, scope: 'dealer_overview', href: enabled ? `/agency/clients/${clientId}/report?startDate=${startDate}&endDate=${endDate}&destination=customer360` : null, matchingRecordsAvailable: false } }
+    customer360: { available: enabled, scope: 'matching_enquiry_profiles', href: enabled ? `/agency/clients/${clientId}/report?${linkQuery}` : null, matchingRecordsAvailable: enabled } }
 }

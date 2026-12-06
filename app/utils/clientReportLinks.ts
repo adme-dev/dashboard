@@ -135,7 +135,12 @@ export async function openClientReportDeepLink(
   } catch (error: unknown) {
     return { ok: false, reason: 'access_failed', error }
   }
-  const destination = query.destination === 'customer360' ? '/portal/analytics/audiences' : clientReportDestination(range)
+  const filters = new URLSearchParams({ view: 'enquiryProfiles', startDate: range.startDate, endDate: range.endDate })
+  for (const key of ['enquiryWeekday', 'enquiryHour', 'enquiryModel']) {
+    const value = first(query[key])
+    if (value !== undefined) filters.set(key, value)
+  }
+  const destination = query.destination === 'enquiryProfiles' ? `/portal/crm?${filters}` : clientReportDestination(range)
   dependencies.navigate(destination)
   return { ok: true, destination }
 }
