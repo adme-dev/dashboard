@@ -26,7 +26,8 @@ export interface ClientDefaultReportDeps {
   loadSources: (
     fetcher: PrintFetcher,
     dates: { startDate: string, endDate: string },
-    ga4Query: Record<string, unknown>
+    ga4Query: Record<string, unknown>,
+    options?: { visual?: boolean }
   ) => Promise<ClientReportPrintSources<unknown> | null>
   fetch: (sessionToken: string, url: string, query: Record<string, unknown>) => Promise<unknown>
 }
@@ -66,7 +67,7 @@ const defaultDeps: ClientDefaultReportDeps = {
       userAgentHeader || null
     )
   },
-  loadSources: (fetcher, dates, ga4Query) => loadClientReportPrintSources(fetcher, dates, ga4Query),
+  loadSources: (fetcher, dates, ga4Query, options) => loadClientReportPrintSources(fetcher, dates, ga4Query, undefined, options),
   fetch: defaultFetch
 }
 
@@ -253,7 +254,8 @@ export async function getClientDefaultReport(
     const sources = await deps.loadSources(
       (url, query) => deps.fetch(access.sessionToken, url, query),
       dates,
-      dates
+      dates,
+      { visual: args.detail === 'full' }
     )
     if (!sources) return fail('The default client report was superseded. Retry the read.', 'report_superseded')
     if (args.detail === 'full' && sources.ga4PaidSearchPages.status === 'fulfilled') {
@@ -284,7 +286,7 @@ export async function getClientDefaultReport(
 
 export const clientDefaultReportTool: AiTool<Args> = {
   name: 'get_client_default_report',
-  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
+  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, audience demand/attribution, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   returnsUntrusted: true,

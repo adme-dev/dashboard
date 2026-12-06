@@ -92,6 +92,7 @@ interface Ga4CoverageRow {
   gbpActiveLocations?: number
   gbpObservedDays?: number
   gbpLatestSyncedAt?: string | null
+  tiktokConnectedAccounts?: number
 }
 
 interface ResolvedChannelMonetary {
@@ -494,7 +495,18 @@ export default defineEventHandler(async (event) => {
               (SELECT MAX(m.synced_at)::text
                FROM search_authority_google_business_metrics m
                JOIN social_accounts sa ON sa.id = m.social_account_id AND sa.client_id = m.client_id
-               WHERE m.client_id = $1 AND sa.platform = 'google-business') AS "gbpLatestSyncedAt"`,
+               WHERE m.client_id = $1 AND sa.platform = 'google-business') AS "gbpLatestSyncedAt",
+              (SELECT COUNT(*)::int
+               FROM social_connections sc
+               WHERE sc.platform = 'tiktok' AND (
+                 sc.client_id = $1
+                 OR EXISTS (
+                   SELECT 1 FROM ad_account_client_map acm
+                   JOIN agency_clients ac ON ac.name = acm.xero_client_name
+                     OR (NULLIF(acm.xero_client_code, '') IS NOT NULL AND ac.xero_contact_id = acm.xero_client_code)
+                   WHERE ac.id = $1 AND acm.connection_id = sc.id
+                 )
+               )) AS "tiktokConnectedAccounts"`,
       [client.clientId, startDate, endDate]
     ),
     queryOne<{ leads: number }>(
@@ -882,7 +894,9 @@ export default defineEventHandler(async (event) => {
       deliveryDates: tiktok?.deliveryDates ?? [],
       statusNote: tiktok
         ? `${tiktok.observedDays}/${expectedDays} stored days`
-        : 'Dedicated TikTok report route — open to verify advertiser mapping and coverage'
+        : (ga4Coverage?.tiktokConnectedAccounts ?? 0) > 0
+          ? 'No stored TikTok rows in period — open TikTok report to verify coverage'
+          : 'No TikTok Ads account connected for this dealer'
     }
   ]
 

@@ -513,6 +513,35 @@ describe('GET /api/portal/analytics/client-report', () => {
       latestSyncedAt: '2026-11-29T04:00:00Z',
       statusNote: '2 active locations · 29/31 stored days'
     })
+
+    // 6. TikTok channel summary distinguishes unconnected dealers from connected accounts with 0 stored rows
+    expect(gbpRes.channelSummaries.find(c => c.key === 'tiktok')).toMatchObject({
+      available: false,
+      observedDays: 0,
+      statusNote: 'No TikTok Ads account connected for this dealer'
+    })
+
+    mockBaselineDb({
+      ga4Coverage: {
+        mappedProperties: 0,
+        propertyNames: null,
+        observedDays: 0,
+        paidSearchObservedDays: 0,
+        latestSyncedAt: null,
+        gbpActiveLocations: 0,
+        gbpObservedDays: 0,
+        gbpLatestSyncedAt: null,
+        tiktokConnectedAccounts: 1
+      }
+    })
+    const tiktokConnectedRes = await clientReportHandler(makeEvent(octRange)) as {
+      channelSummaries: Array<Record<string, unknown>>
+    }
+    expect(tiktokConnectedRes.channelSummaries.find(c => c.key === 'tiktok')).toMatchObject({
+      available: false,
+      observedDays: 0,
+      statusNote: 'No stored TikTok rows in period — open TikTok report to verify coverage'
+    })
   })
 })
 

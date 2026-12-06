@@ -294,6 +294,45 @@ describe('getClientDefaultReport', () => {
     expect(data.sources.ga4PaidSearchPages.data).toBe(payload)
   })
 
+  it('loads visual and audience sources for detail=full while keeping detail=summary lightweight', async () => {
+    const fullDeps = deps()
+    const audiencePayload = {
+      models: [{ label: 'Ford Ranger 2026', views: 168 }],
+      units: [],
+      attribution: [{ key: 'gclid', sessions: 1363 }],
+      devices: [{ key: 'mobile', sessions: 3300 }],
+      trajectory: [{ month: '2026-11', googleSpend: 1512.72, metaSpend: 4718.33, googleClicks: 701, metaClicks: 8848, metaLandingPageViews: 5589 }],
+      landingPageViewsResolved: true
+    }
+    fullDeps.loadSources = vi.fn().mockResolvedValue({
+      ...sources(),
+      audience: { status: 'fulfilled', value: audiencePayload }
+    })
+
+    const fullResult = await getClientDefaultReport(args, ctx, fullDeps)
+    expect(fullResult.ok).toBe(true)
+    expect(fullDeps.loadSources).toHaveBeenCalledWith(
+      expect.any(Function),
+      { startDate: args.startDate, endDate: args.endDate },
+      { startDate: args.startDate, endDate: args.endDate },
+      { visual: true }
+    )
+    if (fullResult.ok) {
+      const data = fullResult.data as { sources: { audience: { available: boolean, data: unknown } } }
+      expect(data.sources.audience).toEqual({ available: true, data: audiencePayload })
+    }
+
+    const summaryDeps = deps()
+    const summaryResult = await getClientDefaultReport({ ...args, detail: 'summary' }, ctx, summaryDeps)
+    expect(summaryResult.ok).toBe(true)
+    expect(summaryDeps.loadSources).toHaveBeenCalledWith(
+      expect.any(Function),
+      { startDate: args.startDate, endDate: args.endDate },
+      { startDate: args.startDate, endDate: args.endDate },
+      { visual: false }
+    )
+  })
+
   it('fails closed when agency portal access is rejected', async () => {
     const dependencies = deps()
     dependencies.createAccess = vi.fn().mockRejectedValue(new Error('forbidden'))
