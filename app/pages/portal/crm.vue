@@ -9,7 +9,12 @@ provide('crmApiBase', '/api/client-portal/crm')
 const { user } = usePortalAuth()
 const clientId = computed(() => user.value?.clientId ?? null)
 
-const tab = ref<string>('people')
+const route = useRoute()
+const enquiryFilters = computed(() => route.query.view === 'enquiryProfiles'
+  ? Object.fromEntries(['view', 'startDate', 'endDate', 'enquiryWeekday', 'enquiryHour', 'enquiryModel']
+    .filter(key => route.query[key] !== undefined).map(key => [key, route.query[key]]))
+  : undefined)
+const tab = ref<string>(enquiryFilters.value ? 'personas' : 'people')
 const tabItems = [
   { label: 'People', value: 'people', icon: 'i-lucide-users' },
   { label: 'Companies', value: 'companies', icon: 'i-lucide-building-2' },
@@ -68,7 +73,7 @@ const activeObject = computed<CrmObjectDef | null>(() =>
         <CrmBillingAndUsage />
         <CrmSynchronizationHealth />
       </div>
-      <CrmPersonas v-else-if="tab === 'personas'" :client-id="clientId" />
+      <CrmPersonas v-else-if="tab === 'personas'" :client-id="clientId" :enquiry-filters="enquiryFilters" />
       <CrmAudienceCohorts v-else-if="tab === 'audiences'" :client-id="clientId" />
       <template v-else-if="activeObject">
         <CrmEnginePipelineBoard v-if="activeObject.has_pipeline" :client-id="clientId" :object-key="activeObject.key" />

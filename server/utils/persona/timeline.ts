@@ -64,7 +64,7 @@ function textField(fields: Record<string, string> | null, keys: string[]): strin
   return keys.map(key => fields[key]?.trim()).find(Boolean) ?? null
 }
 
-export async function listPersonaTimelines(clientId: string) {
+export async function listPersonaTimelines(clientId: string, matchingProfiles?: readonly string[]) {
   if (!await isPersonaIdentityEnabled(clientId)) {
     return { enabled: false, generatedAt: new Date().toISOString(), personas: [] }
   }
@@ -73,6 +73,7 @@ export async function listPersonaTimelines(clientId: string) {
     `SELECT profile.id, profile.first_seen_at, profile.last_seen_at
        FROM crm_identity_profiles profile
       WHERE profile.client_id = $1
+        AND ($2::uuid[] IS NULL OR profile.id = ANY($2::uuid[]))
         AND EXISTS (
           SELECT 1
             FROM crm_lead_identity_links identity_link
@@ -81,7 +82,7 @@ export async function listPersonaTimelines(clientId: string) {
         )
       ORDER BY profile.last_seen_at DESC
       LIMIT 250`,
-    [clientId]
+    [clientId, matchingProfiles ?? null]
   )
   if (!profiles.length) {
     return { enabled: true, generatedAt: new Date().toISOString(), personas: [] }

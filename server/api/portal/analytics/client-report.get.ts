@@ -44,11 +44,14 @@ import {
   type OwnImpressionShareRow
 } from '~~/server/utils/portalClientReport'
 
+import { enquiryKeys, getEnquiryActivity } from '~~/server/utils/reporting/enquiryActivity'
+
 const querySchema = z.object({
+  ...enquiryKeys,
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   format: z.enum(['json', 'csv']).default('json'),
-  section: z.enum(['summary', 'conversionActions', 'glossary', 'firstFigures']).default('summary')
+  section: z.enum(['summary', 'conversionActions', 'glossary', 'enquiries', 'firstFigures']).default('summary')
 }).refine(
   q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86_400_000,
   'Choose a valid date range of up to one year'
@@ -413,6 +416,12 @@ export default defineEventHandler(async (event) => {
   }
 
   const { startDate, endDate, format, section } = parsed.data
+  if (section === 'enquiries') {
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    const { enquiryWeekday, enquiryHour, enquiryModel } = parsed.data
+    return getEnquiryActivity(client.clientId, startDate, endDate, await resolveClientTimezone(client.clientId),
+      client.leadCaptureMode === 'full_crm', { enquiryWeekday, enquiryHour, enquiryModel })
+  }
   const period = formatPeriodLabel(startDate, endDate)
   const expectedDays = enumerateDates(startDate, endDate).length
   if (section === 'firstFigures') {
