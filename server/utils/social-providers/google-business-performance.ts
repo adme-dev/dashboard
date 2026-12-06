@@ -369,13 +369,26 @@ export function isGoogleBusinessPerformanceEnabled(event?: H3Event): boolean {
   const cloudflareEnv = (event?.context as {
     cloudflare?: { env?: Record<string, unknown> }
   } | undefined)?.cloudflare?.env
-  const merged: Record<string, unknown> = {}
-  for (const key of ['MARKETING_PROVIDER_CONFIG', 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED'] as const) {
-    if (cloudflareEnv && Object.prototype.hasOwnProperty.call(cloudflareEnv, key) && cloudflareEnv[key] !== undefined) {
-      merged[key] = cloudflareEnv[key]
-    } else if (Object.prototype.hasOwnProperty.call(process.env, key) && process.env[key] !== undefined) {
-      merged[key] = process.env[key]
-    }
+  const cloudflareValue = cloudflareEnv?.GOOGLE_BUSINESS_PERFORMANCE_ENABLED
+  const hasCloudflareOverride = Boolean(
+    cloudflareEnv
+    && Object.prototype.hasOwnProperty.call(cloudflareEnv, 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED')
+    && cloudflareValue !== undefined
+  )
+  const hasProcessOverride = Object.prototype.hasOwnProperty.call(process.env, 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED')
+    && process.env['GOOGLE_BUSINESS_PERFORMANCE_ENABLED'] !== undefined
+
+  if (hasCloudflareOverride) return cloudflareValue === 'true'
+  if (!hasProcessOverride) {
+    const rawCompact = (
+      cloudflareEnv
+      && Object.prototype.hasOwnProperty.call(cloudflareEnv, 'MARKETING_PROVIDER_CONFIG')
+      && cloudflareEnv.MARKETING_PROVIDER_CONFIG !== undefined
+    )
+      ? cloudflareEnv.MARKETING_PROVIDER_CONFIG
+      : process.env['MARKETING_PROVIDER_CONFIG']
+    return resolveMarketingProviderConfig({ MARKETING_PROVIDER_CONFIG: rawCompact }).googleBusinessPerformance
   }
-  return resolveMarketingProviderConfig(merged).googleBusinessPerformance
+  return cloudflareValue === 'true'
+    || process.env.GOOGLE_BUSINESS_PERFORMANCE_ENABLED === 'true'
 }
