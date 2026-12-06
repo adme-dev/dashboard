@@ -12,8 +12,21 @@ export const campaignKeys = z.object({
 export type CampaignRequest = z.infer<typeof campaignKeys> & { startDate: string, endDate: string }
 
 export const campaignEvidenceSql = `
-  SELECT ms.period, sc.id AS connection, sc.access_token AS token, sc.status,
+  SELECT ms.id AS "mediaSpendId", ms.period, sc.id AS connection, sc.access_token AS token, sc.status,
     sc.token_expires_at AS expiry, ms.synced_at AS "asOf",
+    (SELECT jsonb_build_object('asOf', snap.captured_at, 'data',
+       CASE $7::text
+         WHEN 'preview' THEN jsonb_build_object('creatives',snap.evidence->'creatives',
+           'previews',jsonb_build_object($8::text,snap.evidence->'previews'->$8::text))
+         WHEN 'creatives' THEN jsonb_build_object('creatives',snap.evidence->'creatives')
+         WHEN 'audience' THEN jsonb_build_object('audience',snap.evidence->'audience')
+         ELSE jsonb_build_object('objective',snap.evidence->'objective')
+       END)
+       FROM meta_campaign_evidence_snapshots snap
+       WHERE snap.media_spend_id=ms.id AND snap.client_id=$3 AND snap.connection_id=sc.id
+         AND snap.account_id=sc.account_id AND snap.campaign_id=ms.campaign_id
+         AND snap.start_date=$1::date AND snap.end_date=$2::date
+         AND snap.captured_at BETWEEN now()-interval '7 days' AND now()) AS snapshot,
     CASE WHEN ms.platform='meta' THEN COALESCE(ms.meta_account_currency,sc.metadata->>'currency')
       ELSE COALESCE(sc.metadata->>'currencyCode',sc.metadata->>'currency',sc.metadata->>'currency_code') END AS currency,
     CASE WHEN ms.meta_detail_synced_at IS NOT NULL AND $1::date=(ms.period||'-01')::date
@@ -41,7 +54,15 @@ export const campaignEvidenceSql = `
   ORDER BY ms.period`
 
 type Day = { day: string, spend: number | null, clicks: number | null, impressions: number | null }
+export interface CampaignSnapshot {
+  objective?: Record<string, unknown>
+  audience?: Record<string, { status: string, rows: unknown[] }>
+  creatives?: { status: string, rows: { adId: string, creativeId: string, hasThumbnail: boolean }[] }
+  previews?: Record<string, { mime: string, base64: string }>
+}
 export type EvidenceMonth = {
+  mediaSpendId?: string
+  snapshot?: { asOf: string, data: CampaignSnapshot } | null
   period: string, connection: string, token: string | null, status: string, expiry: string | null,
   asOf: string, currency: string | null, objective: Record<string, unknown> | null, recordedCalls?: { count: number, asOf: string, timezone: string, source: string } | null, days: Day[] | null
 }
@@ -178,9 +199,20 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
   const live = completeScope && req.platform === 'meta' && first.status === 'active' && first.token
     && (!first.expiry || Date.parse(first.expiry) > Date.now())
   const read = live ? readOverride ?? graphReader(first.token!, req) : null
+  const snapshot = live && months.length === 1 ? first.snapshot : null
+  if (snapshot && section !== 'overview') {
+    const data = snapshot.data
+    if (section === 'audience' && data.audience) return { audience: data.audience }
+    if (section === 'creatives' && data.creatives) return { ...data.creatives, asOf: snapshot.asOf }
+    if (section === 'preview') {
+      const ad = data.creatives?.rows.find(row => row.adId === req.adId && row.creativeId === req.creativeId && row.hasThumbnail)
+      const image = ad && data.previews?.[ad.adId + '/' + ad.creativeId]
+      if (image) return { status: 'observed', asOf: snapshot.asOf, image }
+    }
+  }
   if (section === 'overview') {
     const daily = months.flatMap(m => (m.days ?? []).map(d => ({ ...d, spend: currency ? d.spend : null, asOf: m.asOf })))
-    let objective = first.objective
+    let objective = first.objective ?? snapshot?.data.objective ?? null
     if (!objective && read) {
       try {
         const rows = await read('insights', { ...insightsQuery(req), level: 'campaign',
