@@ -214,16 +214,16 @@ export async function syncCampaignBreakdowns(mediaSpendId: string): Promise<Brea
     try {
       await execute(
         `UPDATE media_spend SET
-          frequency = $2, reach = $3, landing_page_views = $4,
-          video_views = $5, video_thruplay = $6,
-          impression_share = $7, lost_impression_share_budget = $8, lost_impression_share_rank = $9,
-          quality_ranking = $10, engagement_rate_ranking = $11, conversion_rate_ranking = $12,
-          engagements = $13, interactions = $14, interaction_rate = $15,
-          post_reactions = $16, post_comments = $17, post_shares = $18,
-          link_clicks = $19, post_saves = $20,
-          video_p25_rate = $21, video_p50_rate = $22, video_p75_rate = $23, video_p100_rate = $24,
-          search_absolute_top_is = $25, search_click_share = $26,
-          cost_per_result = $27, result_type = $28
+          frequency = COALESCE($2, frequency), reach = COALESCE($3, reach), landing_page_views = COALESCE($4, landing_page_views),
+          video_views = COALESCE($5, video_views), video_thruplay = COALESCE($6, video_thruplay),
+          impression_share = COALESCE($7, impression_share), lost_impression_share_budget = COALESCE($8, lost_impression_share_budget), lost_impression_share_rank = COALESCE($9, lost_impression_share_rank),
+          quality_ranking = COALESCE($10, quality_ranking), engagement_rate_ranking = COALESCE($11, engagement_rate_ranking), conversion_rate_ranking = COALESCE($12, conversion_rate_ranking),
+          engagements = COALESCE($13, engagements), interactions = COALESCE($14, interactions), interaction_rate = COALESCE($15, interaction_rate),
+          post_reactions = COALESCE($16, post_reactions), post_comments = COALESCE($17, post_comments), post_shares = COALESCE($18, post_shares),
+          link_clicks = COALESCE($19, link_clicks), post_saves = COALESCE($20, post_saves),
+          video_p25_rate = COALESCE($21, video_p25_rate), video_p50_rate = COALESCE($22, video_p50_rate), video_p75_rate = COALESCE($23, video_p75_rate), video_p100_rate = COALESCE($24, video_p100_rate),
+          search_absolute_top_is = COALESCE($25, search_absolute_top_is), search_click_share = COALESCE($26, search_click_share),
+          cost_per_result = COALESCE($27, cost_per_result), result_type = COALESCE($28, result_type)
          WHERE id = $1`,
         [
           mediaSpendId,
@@ -735,12 +735,14 @@ async function fetchGoogleBreakdowns(
   const config = resolveGoogleAdsRuntimeConfig()
   const { since, until } = getMonthRange(month, year)
 
-  let mccId: string | undefined
-  try {
-    const accessibleIds = await listAccessibleCustomers(conn.access_token, config.googleDeveloperToken)
-    const cleanAccountId = conn.account_id.replace(/-/g, '')
-    mccId = accessibleIds.find((id: string) => id !== cleanAccountId) || undefined
-  } catch { /* ignore */ }
+  let mccId: string | undefined = conn.metadata?.managerCustomerId || config.googleAdsLoginCustomerId || undefined
+  if (!mccId) {
+    try {
+      const accessibleIds = await listAccessibleCustomers(conn.access_token, config.googleDeveloperToken)
+      const cleanAccountId = conn.account_id.replace(/-/g, '')
+      mccId = accessibleIds.find((id: string) => id !== cleanAccountId) || undefined
+    } catch { /* ignore */ }
+  }
 
   const cleanCampaignId = String(campaignId).replace(/[^0-9]/g, '')
   const dateFilter = `segments.date BETWEEN '${since}' AND '${until}'`
@@ -1134,12 +1136,14 @@ async function fetchGoogleScalarMetrics(
   const { since, until } = getMonthRange(month, year)
   const cleanCampaignId = String(campaignId).replace(/[^0-9]/g, '')
 
-  let mccId: string | undefined
-  try {
-    const accessibleIds = await listAccessibleCustomers(conn.access_token, config.googleDeveloperToken)
-    const cleanAccountId = conn.account_id.replace(/-/g, '')
-    mccId = accessibleIds.find((id: string) => id !== cleanAccountId) || undefined
-  } catch { /* ignore */ }
+  let mccId: string | undefined = conn.metadata?.managerCustomerId || config.googleAdsLoginCustomerId || undefined
+  if (!mccId) {
+    try {
+      const accessibleIds = await listAccessibleCustomers(conn.access_token, config.googleDeveloperToken)
+      const cleanAccountId = conn.account_id.replace(/-/g, '')
+      mccId = accessibleIds.find((id: string) => id !== cleanAccountId) || undefined
+    } catch { /* ignore */ }
+  }
 
   // Split scalar metrics into separate queries — mixing search-specific metrics
   // (impression_share) with video-specific metrics (quartile rates) causes 400 in v23.
