@@ -327,6 +327,7 @@ const CRM_SERVICE_SURFACES = [
 // compared against.
 const CRM_TOOL_SURFACES = [
   "tool:draft_followup",
+  "tool:get_client_default_report",
   "tool:get_crm_pipeline",
   "tool:log_crm_activity",
   "tool:propose_opportunity",
