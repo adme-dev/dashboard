@@ -20,6 +20,8 @@ interface ReportRow {
   start: string
   end: string
   level: 'Total' | 'Campaign' | 'Day'
+  accountId: string | null
+  campaignId: string | null
   campaign: string | null
   day: string | null
   currency: string | null
@@ -48,7 +50,7 @@ export default defineEventHandler(async (event) => {
         ('Previous period',
           ${previousReportStartSql('$1', '$2')}, $1::date - 1)
     ), facts AS (
-      SELECT ds.*, ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at,
+      SELECT ds.*, sc.account_id, ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at,
         upper(trim(coalesce(sc.metadata->>'currencyCode', sc.metadata->>'currency', sc.metadata->>'currency_code'))) AS currency
       FROM media_spend ms JOIN daily_spend ds ON ds.media_spend_id = ms.id
       LEFT JOIN social_connections sc ON sc.id = ms.connection_id
@@ -59,6 +61,8 @@ export default defineEventHandler(async (event) => {
       SELECT w.period, w.first_day::text AS start, w.last_day::text AS "end",
         CASE WHEN GROUPING(f.spend_date) = 0 THEN 'Day'
              WHEN GROUPING(f.campaign_id) = 0 THEN 'Campaign' ELSE 'Total' END AS level,
+        CASE WHEN GROUPING(f.campaign_id) = 0 THEN MAX(f.account_id) END AS "accountId",
+        CASE WHEN GROUPING(f.campaign_id) = 0 THEN f.campaign_id END AS "campaignId",
         CASE WHEN GROUPING(f.campaign_id) = 0 THEN (array_agg(f.campaign_name ORDER BY f.spend_date DESC))[1] END AS campaign,
         MAX(f.synced_at) AS "syncedAt", f.spend_date::text AS day, COUNT(DISTINCT f.spend_date)::int AS "observedDays",
         CASE WHEN bool_and(coalesce(f.currency ~ '^[A-Z]{3}$', false)) AND COUNT(DISTINCT f.currency) = 1
@@ -71,7 +75,7 @@ export default defineEventHandler(async (event) => {
     ), amounts AS (
       SELECT grouped.*, CASE WHEN currency IS NOT NULL THEN raw_spend END AS spend FROM grouped
     )
-    SELECT period, start, "end", level, campaign, day, "observedDays", "syncedAt",
+    SELECT period, start, "end", level, "accountId", "campaignId", campaign, day, "observedDays", "syncedAt",
       currency, spend::float8, clicks::float8, impressions::float8, conversions::float8,
       (spend / NULLIF(clicks, 0))::float8 AS cpc,
       (100.0 * clicks / NULLIF(impressions, 0))::float8 AS ctr,
