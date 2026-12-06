@@ -48,9 +48,10 @@ export type EvidenceMonth = {
 type GraphRow = Record<string, unknown>
 type GraphRead = (edge: string, params: Record<string, string>) => Promise<GraphRow[]>
 
-function graphReader(token: string, campaignId: string): GraphRead {
+function graphReader(token: string, req: CampaignRequest): GraphRead {
   return async (edge, params) => {
-    const url = new URL(`${META_GRAPH_BASE}/${campaignId}/${edge}`)
+    const node = edge === 'adimages' ? `act_${req.accountId}` : req.campaignId
+    const url = new URL(`${META_GRAPH_BASE}/${node}/${edge}`)
     url.search = new URLSearchParams({ ...params, limit: '500' }).toString()
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(8000) })
     if (!res.ok) throw new Error('Meta read unavailable')
@@ -119,14 +120,23 @@ function validCurrency(value: unknown) {
 async function campaignAds(req: CampaignRequest, read: GraphRead) {
   const [served, ads] = await Promise.all([
     read('insights', { ...insightsQuery(req), level: 'ad', fields: 'account_id,campaign_id,ad_id,impressions' }),
-    read('ads', { fields: 'id,name,campaign_id,account_id,creative{id,thumbnail_url}' }),
+    read('ads', { fields: 'id,name,campaign_id,account_id,creative{id,image_hash,object_story_spec}' }),
   ])
   if (!served.every(r => matchesPeriod(r, req)) || !ads.every(r => matches(r, req))) throw new Error('Scope mismatch')
   const ids = new Set(served.filter(r => (number(r.impressions) ?? 0) > 0).map(r => r.ad_id))
   return ads.filter(r => ids.has(r.id)).flatMap(r => {
-    const cr = r.creative as { id?: string, thumbnail_url?: string } | null
-    return typeof r.id === 'string' && cr?.id && id.safeParse(cr.id).success
-      ? [{ adId: r.id, name: typeof r.name === 'string' ? r.name : null, creativeId: cr.id, thumbnail: cr.thumbnail_url }] : []
+    const cr = r.creative as { id?: string, image_hash?: string, object_story_spec?: {
+      template_data?: unknown, video_data?: { image_hash?: string }, link_data?: { image_hash?: string },
+    } } | null
+    if (typeof r.id !== 'string' || !cr?.id || !id.safeParse(cr.id).success) return []
+    const story = cr.object_story_spec
+    // Creative thumbnail_url can be a generic catalogue icon or a black square. An ad image
+    // must trace to an uploaded asset on this account, including a video's actual poster.
+    const basis = story?.template_data ? 'catalogue_template' : story?.video_data ? 'video_poster'
+      : story?.link_data?.image_hash || cr.image_hash ? 'image' : 'unavailable'
+    const hash = basis === 'catalogue_template' ? null : story?.video_data?.image_hash ?? story?.link_data?.image_hash ?? cr.image_hash
+    return [{ adId: r.id, name: typeof r.name === 'string' ? r.name : null, creativeId: cr.id,
+      mediaBasis: basis, hash: typeof hash === 'string' && /^[a-f\d]{32}$/i.test(hash) ? hash : null }]
   })
 }
 
@@ -167,7 +177,7 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
     && months.every(m => m.connection === first.connection)
   const live = completeScope && req.platform === 'meta' && first.status === 'active' && first.token
     && (!first.expiry || Date.parse(first.expiry) > Date.now())
-  const read = live ? readOverride ?? graphReader(first.token!, req.campaignId) : null
+  const read = live ? readOverride ?? graphReader(first.token!, req) : null
   if (section === 'overview') {
     const daily = months.flatMap(m => (m.days ?? []).map(d => ({ ...d, spend: currency ? d.spend : null, asOf: m.asOf })))
     let objective = first.objective
@@ -202,10 +212,13 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
     const ads = await campaignAds(req, read)
     if (section === 'preview') {
       const selected = ads.find(a => a.adId === req.adId && a.creativeId === req.creativeId)
-      const image = await preview(selected?.thumbnail)
+      if (!selected?.hash) return unavailable()
+      const media = await read('adimages', { fields: 'hash,url_128', hashes: JSON.stringify([selected.hash]) })
+      if (media.length !== 1 || media[0]?.hash !== selected.hash || typeof media[0].url_128 !== 'string') return unavailable()
+      const image = await preview(media[0].url_128)
       return image ? { status: 'observed', image } : unavailable()
     }
     return { status: ads.length ? 'observed' : 'unavailable', source: 'current_creative_on_period_delivered_ad',
-      asOf: new Date().toISOString(), rows: ads.map(({ thumbnail, ...ad }) => ({ ...ad, hasThumbnail: Boolean(thumbnail) })) }
+      asOf: new Date().toISOString(), rows: ads.map(({ hash, ...ad }) => ({ ...ad, hasThumbnail: Boolean(hash) })) }
   } catch { return unavailable() }
 }

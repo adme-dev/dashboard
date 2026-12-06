@@ -37,8 +37,9 @@ it('isolates failed breakdowns and suppresses small or missing reach without inv
 })
 
 it('matches the current ad to period delivery and never returns a provider media URL', async () => {
-  const read = vi.fn(async (edge: string) => edge === 'ads'
-    ? ['33', '44'].map(id => ({ ...row, id, creative: { id: '55', thumbnail_url: 'https://example.test/signed' } }))
+  const hash = 'a'.repeat(32)
+  const read = vi.fn(async (edge: string) => edge === 'adimages' ? [{ hash, url_128: 'https://example.test/signed' }] : edge === 'ads'
+    ? ['33', '44'].map(id => ({ ...row, id, creative: { id: '55', image_hash: hash, thumbnail_url: 'https://example.test/signed' } }))
     : [{ ...row, ad_id: '33', impressions: '200' }])
   const report = await campaignEvidence({ ...request, campaignSection: 'creatives' }, [month], read)
   expect(report).toMatchObject({ rows: [{ adId: '33', creativeId: '55', hasThumbnail: true }] })
@@ -64,4 +65,15 @@ it('aggregates only additive Google location rows and retains unknown clicks', a
     source: 'google_ads_user_location_view', rows: [{ city: 'City', clicks: null, impressions: 10, currency: 'AUD', spend: 0.07 }],
   })
   expect(query.mock.calls[0]![0]).toContain('FROM user_location_view')
+})
+
+it('keeps catalogue templates and bare provider thumbnails out of the artwork card', async () => {
+  const read = vi.fn(async (edge: string) => edge === 'ads' ? [{ ...row, id: '33',
+    creative: { id: '55', image_hash: 'f'.repeat(32), object_story_spec: { template_data: {} }, thumbnail_url: 'https://placeholder.fbcdn.net/icon.png' } }]
+    : [{ ...row, ad_id: '33', impressions: '20' }])
+  expect(await campaignEvidence({ ...request, campaignSection: 'creatives' }, [month], read))
+    .toMatchObject({ rows: [{ hasThumbnail: false, mediaBasis: 'catalogue_template' }] })
+  expect(await campaignEvidence({ ...request, campaignSection: 'preview', adId: '33', creativeId: '55' }, [month], read))
+    .toMatchObject({ status: 'unavailable' })
+  expect(read.mock.calls.some(([edge]) => edge === 'adimages')).toBe(false)
 })
