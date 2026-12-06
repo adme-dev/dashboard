@@ -320,7 +320,6 @@ NUXT_PUBLIC_PAGE_STUDIO_EDITOR_URL = "https://studio.xeroflow.io"
 EMAIL_FROM = "notification@adme.net.au"
 NUXT_SEARCH_AUTHORITY_ENABLED = "true"
 NUXT_PUBLIC_SEARCH_AUTHORITY_ENABLED = "true"
-GOOGLE_BUSINESS_PERFORMANCE_ENABLED = "true"
 CRM_EMAIL_CONVERSATIONS_ENABLED = "true"
 CRM_EMAIL_REPLY_CURRENT_VERSION = "1"
 CRM_EMAIL_LEAD_ROUTE_DOMAIN = "xeroflow.io"
@@ -336,7 +335,7 @@ AGENCY_WORKFLOWS_ENABLED = "true"
 SITE_INTELLIGENCE_ENABLED = "true"
 AGENCY_WORKFLOWS_SMOKE_SHARED_SECRET_SHA256 = "8aa2f98fd3d621bb0ac8f0157622d86cae347e14cdb35f32375b9467778462f2"
 # Reviewed provider execution switches share one binding; explicit legacy kill switches still win.
-MARKETING_PROVIDER_CONFIG = '{"pmaxProviderWrites":true,"pmaxActivation":true,"metaAdPublish":true,"emailSending":true}'
+MARKETING_PROVIDER_CONFIG = '{"pmaxProviderWrites":true,"pmaxActivation":true,"metaAdPublish":true,"emailSending":true,"googleBusinessPerformance":true}'
 MCP_SERVER_ENABLED = "true"
 MCP_WORKER_ORIGIN = "https://mcp-server.adme-dev.workers.dev"
 # Compact suite flags replace three legacy production variables, saving two binding slots.

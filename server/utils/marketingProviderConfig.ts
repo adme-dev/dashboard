@@ -3,12 +3,14 @@ export interface MarketingProviderConfig {
   pmaxActivation: boolean
   metaAdPublish: boolean
   emailSending: boolean
+  googleBusinessPerformance: boolean
 }
 const bindings = {
   pmaxProviderWrites: 'GOOGLE_PMAX_PROVIDER_WRITES_ENABLED',
   pmaxActivation: 'GOOGLE_PMAX_ACTIVATION_ENABLED',
   metaAdPublish: 'META_AD_PUBLISH_ENABLED',
-  emailSending: 'EMAIL_SENDING_ENABLED'
+  emailSending: 'EMAIL_SENDING_ENABLED',
+  googleBusinessPerformance: 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED'
 } as const
 const owns = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key)
 function parseCompact(raw: unknown): Partial<MarketingProviderConfig> {
@@ -36,6 +38,7 @@ export function resolveMarketingProviderConfig(env: Record<string, unknown>): Ma
     pmaxProviderWrites,
     pmaxActivation: pmaxProviderWrites && enabled('pmaxActivation'),
     metaAdPublish: enabled('metaAdPublish'),
-    emailSending: enabled('emailSending')
+    emailSending: enabled('emailSending'),
+    googleBusinessPerformance: enabled('googleBusinessPerformance')
   }
 }

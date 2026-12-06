@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
 import { execute, queryRows } from '~~/server/utils/db'
+import { resolveMarketingProviderConfig } from '~~/server/utils/marketingProviderConfig'
 import { resolveSocialAccountAccessToken } from '~~/server/utils/socialInbox/tokenRefresh'
 
 const PERFORMANCE_API_ORIGIN = 'https://businessprofileperformance.googleapis.com'
@@ -365,9 +366,16 @@ async function recordSyncRun(
 }
 
 export function isGoogleBusinessPerformanceEnabled(event?: H3Event): boolean {
-  const cloudflareValue = (event?.context as {
+  const cloudflareEnv = (event?.context as {
     cloudflare?: { env?: Record<string, unknown> }
-  } | undefined)?.cloudflare?.env?.GOOGLE_BUSINESS_PERFORMANCE_ENABLED
-  return cloudflareValue === 'true'
-    || process.env.GOOGLE_BUSINESS_PERFORMANCE_ENABLED === 'true'
+  } | undefined)?.cloudflare?.env
+  const merged: Record<string, unknown> = {}
+  for (const key of ['MARKETING_PROVIDER_CONFIG', 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED'] as const) {
+    if (cloudflareEnv && Object.prototype.hasOwnProperty.call(cloudflareEnv, key) && cloudflareEnv[key] !== undefined) {
+      merged[key] = cloudflareEnv[key]
+    } else if (Object.prototype.hasOwnProperty.call(process.env, key) && process.env[key] !== undefined) {
+      merged[key] = process.env[key]
+    }
+  }
+  return resolveMarketingProviderConfig(merged).googleBusinessPerformance
 }
