@@ -125,11 +125,13 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
     })
 
   // Partial channel failures degrade to per-section errors.
+  const metaReport = fetcher('/api/portal/analytics/meta-campaign-report', dates)
+  const metaResult = Promise.allSettled([metaReport]).then(([result]) => result!)
   const channelCalls = [
     fetcher('/api/portal/analytics/dealer-report-context', dates),
     fetcher('/api/portal/analytics/google-campaign-report', { ...dates, channel: 'PERFORMANCE_MAX' }),
     fetcher('/api/portal/analytics/google-campaign-report', { ...dates, channel: 'SEARCH' }),
-    fetcher('/api/portal/analytics/meta-campaign-report', dates),
+    metaReport,
     fetcher('/api/portal/analytics/ga4-report', { ...ga4Query, scope: 'all' }),
     fetcher('/api/portal/analytics/gbp-report', dates),
     fetcher('/api/portal/analytics/tiktok-campaign-report', dates),
@@ -141,15 +143,14 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
 
   const core = await corePromise
   if (!isCurrent()) return null
-  const settled = await channelPromise
-  if (!isCurrent()) return null
-  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls] = settled
-  const audience = visual ? (settled[9] ?? NOT_NEEDED) : NOT_NEEDED
-
   const metaActive = Boolean(core.channelSummaries?.some(ch => ch.key === 'meta' && (ch.observedDays ?? 0) > 0))
   const fetchMetaDetail = (q: Record<string, unknown>) => fetcher('/api/portal/analytics/meta-campaign-detail', q)
   const optionalMetaDetail = (q: Record<string, unknown>) => fetchMetaDetail(q).then(v => v as MetaDetailPayload, () => null)
-  const windows = metaReportWindows(meta!.status === 'fulfilled' ? meta!.value : null)
+  // Only the Meta report and core determine these reads. Audience and first-party
+  // activity can finish independently without delaying the provider requests.
+  const metaChannel = await metaResult
+  if (!isCurrent()) return null
+  const windows = metaReportWindows(metaChannel.status === 'fulfilled' ? metaChannel.value : null)
   let selectedAccountRaw: MetaDetailPayload | null = null
   let previousAccountRaw: MetaDetailPayload | null = null
   const [metaActions, metaEngagement] = await Promise.all([
@@ -180,6 +181,11 @@ export async function loadClientReportPrintSources<TCore extends PrintCoreSignal
         : Promise.resolve()
     ])
   }
+  const settled = await channelPromise
+  if (!isCurrent()) return null
+  const [dealerContext, googlePmax, googleSearch, meta, ga4All, gbp, tiktok, firstPartyActivity, googleCalls] = settled
+  const audience = visual ? (settled[9] ?? NOT_NEEDED) : NOT_NEEDED
+
   const needSearch = channelHasSearchRows(googleSearch!)
   const needGa4 = channelHasGa4(ga4All!)
   const [previousRes, searchRes, ga4Res] = await Promise.all([

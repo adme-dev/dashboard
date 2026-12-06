@@ -13,6 +13,27 @@ const ctx = {
 } as ToolContext
 
 describe('get_capabilities', () => {
+  it('projects only current reporting reads and skips unrelated diagnostics', async () => {
+    const deps = {
+      inspect: vi.fn().mockResolvedValueOnce({ tools: [
+        { name: 'get_campaign_breakdown', mode: 'read' },
+        { name: 'get_client_default_report', mode: 'inspection' },
+        { name: 'other', mode: 'read' }
+      ] }).mockRejectedValue(new Error('unavailable')),
+      retryDelay: async () => {},
+      inspectGenerationSpend: vi.fn(),
+      inspectDataSyncRuns: vi.fn()
+    }
+    const args = { projection: 'reportNavigation' as const }
+    expect(await getCapabilities(args, ctx, deps)).toEqual({
+      ok: true,
+      data: { identity: { id: ctx.userId }, tools: [{ name: 'get_campaign_breakdown', mode: 'read' }] }
+    })
+    expect(await getCapabilities(args, ctx, deps)).toMatchObject({ data: { tools: [] } })
+    expect(deps.inspectGenerationSpend).not.toHaveBeenCalled()
+    expect(deps.inspectDataSyncRuns).not.toHaveBeenCalled()
+  })
+
   it('returns identity, scopes, classified tools, suites and rate limits', async () => {
     const deps: CapabilitiesDeps = {
       inspect: vi.fn().mockResolvedValue({
