@@ -45,13 +45,14 @@ import {
 } from '~~/server/utils/portalClientReport'
 
 import { enquiryKeys, getEnquiryActivity } from '~~/server/utils/reporting/enquiryActivity'
+import { readPlatformSource } from '~~/server/utils/reporting/platformSources'
 
 const querySchema = z.object({
   ...enquiryKeys,
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   format: z.enum(['json', 'csv']).default('json'),
-  section: z.enum(['summary', 'conversionActions', 'glossary', 'enquiries', 'firstFigures']).default('summary')
+  section: z.enum(['summary', 'conversionActions', 'glossary', 'enquiries', 'platformSignals', 'microsoft', 'firstFigures']).default('summary')
 }).refine(
   q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86_400_000,
   'Choose a valid date range of up to one year'
@@ -421,6 +422,10 @@ export default defineEventHandler(async (event) => {
     const { enquiryWeekday, enquiryHour, enquiryModel } = parsed.data
     return getEnquiryActivity(client.clientId, startDate, endDate, await resolveClientTimezone(client.clientId),
       client.leadCaptureMode === 'full_crm', { enquiryWeekday, enquiryHour, enquiryModel })
+  }
+  if (section === 'platformSignals' || section === 'microsoft') {
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    return readPlatformSource(section, client.clientId, startDate, endDate, await resolveClientTimezone(client.clientId))
   }
   const period = formatPeriodLabel(startDate, endDate)
   const expectedDays = enumerateDates(startDate, endDate).length

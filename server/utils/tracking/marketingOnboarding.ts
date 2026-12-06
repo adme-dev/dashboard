@@ -13,7 +13,8 @@ export const MARKETING_TRACKING_ONBOARDING_GUIDE = `New client tracking setup
 4. For an unbound site, use propose_gtm_container_binding with initialMapping: true, siteId, ownershipEvidenceId, the operator-provided connectionId and exact containerPath. This creates a local request only, without Google reads or tag changes. A different owner/admin must review and execute the exact hash. This explicit path is required even if a sibling site uses the same identity; containers declaring unrelated domains are rejected. Use get_gtm_change_status; mapping verification proves only the local connection and provider host match.
 5. Once mapped, inspect list_gtm_site_inventory and existing tags. Propose_gtm_xeroflow_installation prepares the installation request; it needs independent approval and execution to compile an isolated version. Do not use arbitrary custom HTML or bypass ownership/consent checks.
 6. When installation is versioned, propose_gtm_publish for that exact sourceProposalId, then obtain separate independent approval and execution. Authorised reviewers use marketing_get_gtm_review, marketing_review_gtm_proposal and marketing_execute_gtm_proposal, or /agency/marketing/reviews/gtm. Requesters cannot approve themselves.
-7. Read the recorded outcome and verify the exact live host, GTM tag and consent behaviour. Stored GTM read-back is not browser execution or customer conversion delivery. Report connection needed, awaiting approval, compiled, published and tag verified separately; actual event receipt/provider reporting remain unverified without evidence. Never fabricate an enquiry. Executing or unknown outcomes require inspection, never blind retry.`
+7. Read the recorded outcome and verify the exact live host, GTM tag and consent behaviour. Stored GTM read-back is not browser execution or customer conversion delivery. Report connection needed, awaiting approval, compiled, published and tag verified separately; actual event receipt/provider reporting remain unverified without evidence. Never fabricate an enquiry. Executing or unknown outcomes require inspection, never blind retry.
+8. Reconcile the exact Microsoft Advertising account and UET tag, standalone or UET-integrated Clarity project, and verified Bing Webmaster site for the dealer host. Check consent and masking before any installation. Use verified provider grants to read dated aggregates.`
 
 interface SiteRow {
   id: string
@@ -92,6 +93,11 @@ export async function getClientTrackingOnboarding(ctx: ToolContext, rawClientId:
   return {
     clientId, stage: sites.length ? 'site_assessment' : 'site_setup_needed',
     guide: MARKETING_TRACKING_ONBOARDING_GUIDE,
+    microsoftAssessment: {
+      hostStage: sites.length ? 'verify_exact_host' : 'site_setup_needed',
+      advertising: 'verify_account_and_uet', clarity: 'verify_existing_project_consent_and_masking',
+      bingWebmaster: 'verify_site_grant', providerDataRead: false
+    },
     setupHref: '/agency/tracking', reviewHref: '/agency/marketing/reviews/gtm',
     evidence: 'stored_configuration_and_proposal_status_only', conversionDelivery: 'not_verified',
     truncated: sites.length > 100,
