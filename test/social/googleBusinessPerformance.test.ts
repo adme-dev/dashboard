@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   GOOGLE_BUSINESS_DAILY_METRICS,
   fetchGoogleBusinessDailyMetrics,
+  isGoogleBusinessPerformanceEnabled,
   normalizeGoogleBusinessDailyMetrics,
   syncGoogleBusinessPerformance
 } from '~~/server/utils/social-providers/google-business-performance'
@@ -130,5 +131,21 @@ describe('Google Business Profile performance evidence', () => {
     ]))
     expect(JSON.stringify(executeSql.mock.calls)).not.toContain('FRESH_TOKEN')
     expect(JSON.stringify(executeSql.mock.calls)).not.toContain('REFRESH_TOKEN')
+  })
+
+  it('honors compact MARKETING_PROVIDER_CONFIG while keeping GOOGLE_BUSINESS_PERFORMANCE_ENABLED as explicit override', () => {
+    const ev = (env: Record<string, unknown>) => ({ context: { cloudflare: { env } } }) as never
+    expect(isGoogleBusinessPerformanceEnabled(ev({}))).toBe(false)
+    expect(isGoogleBusinessPerformanceEnabled(ev({
+      MARKETING_PROVIDER_CONFIG: JSON.stringify({ googleBusinessPerformance: true })
+    }))).toBe(true)
+    expect(isGoogleBusinessPerformanceEnabled(ev({
+      MARKETING_PROVIDER_CONFIG: JSON.stringify({ googleBusinessPerformance: true }),
+      GOOGLE_BUSINESS_PERFORMANCE_ENABLED: 'false'
+    }))).toBe(false)
+    expect(isGoogleBusinessPerformanceEnabled(ev({
+      MARKETING_PROVIDER_CONFIG: 'invalid',
+      GOOGLE_BUSINESS_PERFORMANCE_ENABLED: 'true'
+    }))).toBe(true)
   })
 })

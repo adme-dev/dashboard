@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
 import { execute, queryRows } from '~~/server/utils/db'
+import { resolveMarketingProviderConfig } from '~~/server/utils/marketingProviderConfig'
 import { resolveSocialAccountAccessToken } from '~~/server/utils/socialInbox/tokenRefresh'
 
 const PERFORMANCE_API_ORIGIN = 'https://businessprofileperformance.googleapis.com'
@@ -365,9 +366,29 @@ async function recordSyncRun(
 }
 
 export function isGoogleBusinessPerformanceEnabled(event?: H3Event): boolean {
-  const cloudflareValue = (event?.context as {
+  const cloudflareEnv = (event?.context as {
     cloudflare?: { env?: Record<string, unknown> }
-  } | undefined)?.cloudflare?.env?.GOOGLE_BUSINESS_PERFORMANCE_ENABLED
+  } | undefined)?.cloudflare?.env
+  const cloudflareValue = cloudflareEnv?.GOOGLE_BUSINESS_PERFORMANCE_ENABLED
+  const hasCloudflareOverride = Boolean(
+    cloudflareEnv
+    && Object.prototype.hasOwnProperty.call(cloudflareEnv, 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED')
+    && cloudflareValue !== undefined
+  )
+  const hasProcessOverride = Object.prototype.hasOwnProperty.call(process.env, 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED')
+    && process.env['GOOGLE_BUSINESS_PERFORMANCE_ENABLED'] !== undefined
+
+  if (hasCloudflareOverride) return cloudflareValue === 'true'
+  if (!hasProcessOverride) {
+    const rawCompact = (
+      cloudflareEnv
+      && Object.prototype.hasOwnProperty.call(cloudflareEnv, 'MARKETING_PROVIDER_CONFIG')
+      && cloudflareEnv.MARKETING_PROVIDER_CONFIG !== undefined
+    )
+      ? cloudflareEnv.MARKETING_PROVIDER_CONFIG
+      : process.env['MARKETING_PROVIDER_CONFIG']
+    return resolveMarketingProviderConfig({ MARKETING_PROVIDER_CONFIG: rawCompact }).googleBusinessPerformance
+  }
   return cloudflareValue === 'true'
     || process.env.GOOGLE_BUSINESS_PERFORMANCE_ENABLED === 'true'
 }

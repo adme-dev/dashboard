@@ -47,10 +47,10 @@ describe('marketing management MCP production configuration', () => {
 })
 
 it('packs reviewed provider write switches into one production binding and leaves preview off', () => {
-  const expected = { pmaxProviderWrites: true, pmaxActivation: true, metaAdPublish: true, emailSending: true }
+  const expected = { pmaxProviderWrites: true, pmaxActivation: true, metaAdPublish: true, emailSending: true, googleBusinessPerformance: true }
   expect(resolveMarketingProviderConfig(config.env.production.vars)).toEqual(expected)
   expect(JSON.parse(config.env.production.vars.MARKETING_PROVIDER_CONFIG)).toEqual(expected)
   expect(config.env.preview.vars).not.toHaveProperty('MARKETING_PROVIDER_CONFIG')
-  expect(resolveMarketingProviderConfig(config.env.preview.vars)).toEqual({ pmaxProviderWrites: false, pmaxActivation: false, metaAdPublish: false, emailSending: false })
-  for (const key of ['GOOGLE_PMAX_PROVIDER_WRITES_ENABLED', 'GOOGLE_PMAX_ACTIVATION_ENABLED', 'META_AD_PUBLISH_ENABLED', 'EMAIL_SENDING_ENABLED']) expect(config.env.production.vars).not.toHaveProperty(key)
+  expect(resolveMarketingProviderConfig(config.env.preview.vars)).toEqual({ pmaxProviderWrites: false, pmaxActivation: false, metaAdPublish: false, emailSending: false, googleBusinessPerformance: false })
+  for (const key of ['GOOGLE_PMAX_PROVIDER_WRITES_ENABLED', 'GOOGLE_PMAX_ACTIVATION_ENABLED', 'META_AD_PUBLISH_ENABLED', 'EMAIL_SENDING_ENABLED', 'GOOGLE_BUSINESS_PERFORMANCE_ENABLED']) expect(config.env.production.vars).not.toHaveProperty(key)
 })
