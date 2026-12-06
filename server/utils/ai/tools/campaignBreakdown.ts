@@ -360,14 +360,11 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
     const request = { clientId, platform: args.platform, clientName: args.clientName, startDate: period.start, endDate: period.end }
     const matchesRequestedClient = (row: BreakdownCampaign) => scope.ownerVerified ? (!args.clientName || row.clientName.toLowerCase().includes(args.clientName.toLowerCase())) : !requestedClientMatch || (row.clientId != null ? row.clientId === requestedClientMatch.id : row.clientName === requestedClientMatch.name)
     let current = await deps.breakdown(ctx, request)
-    const refreshTargets = (scope.ownerRefreshAllowed ? current.campaigns : [])
+    const refreshTargets = (args.refresh && scope.ownerRefreshAllowed ? current.campaigns : [])
       .filter(row => {
         if (!row.mediaSpendId || !matchesRequestedClient(row)) return false
         if (args.platform && row.platform !== args.platform) return false
-        if (args.status && args.status !== 'all' && row.effectiveStatus !== args.status) return false
-        return args.refresh
-          || row.servingStatusAsOf == null
-          || (row.platform === 'google' && row.impressionShareAsOf == null)
+        return !args.status || args.status === 'all' || row.effectiveStatus === args.status
       })
       .slice(0, 20)
       .map(row => row.mediaSpendId as string)
