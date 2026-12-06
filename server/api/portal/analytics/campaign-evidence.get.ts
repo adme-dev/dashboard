@@ -16,6 +16,6 @@ export default defineEventHandler(async (event) => {
   const q = parsed.data
   setResponseHeader(event, 'Cache-Control', 'private, no-store')
   const months = await queryRowsFresh<EvidenceMonth>(campaignEvidenceSql, [q.startDate, q.endDate, client.clientId,
-    q.platform === 'google' ? 'google_ads' : 'meta', q.accountId, q.campaignId])
+    q.platform === 'google' ? 'google_ads' : 'meta', q.accountId, q.campaignId, q.campaignSection ?? 'overview', [q.adId, q.creativeId].join('/')])
   return { clientId: client.clientId, ...q, ...await campaignEvidence(q, months, undefined, connection => googleCampaignAudience(event, q, connection)) }
 })
