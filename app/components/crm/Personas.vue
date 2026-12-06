@@ -44,16 +44,17 @@ interface PersonaTimeline {
 }
 
 interface PersonaResponse {
+  truncated?: boolean
   enabled: boolean
   generatedAt: string
   personas: PersonaTimeline[]
 }
 
-defineProps<{ clientId: string }>()
+const props = defineProps<{ clientId: string, enquiryFilters?: Record<string, unknown> }>()
 
 const { data, status, error, refresh } = useFetch<PersonaResponse>(
   '/api/client-portal/crm/personas',
-  { key: 'portal-crm-personas' }
+  { key: computed(() => `portal-crm-personas:${props.clientId}:${JSON.stringify(props.enquiryFilters ?? {})}`), query: computed(() => props.enquiryFilters) }
 )
 const selectedId = ref<string | null>(null)
 const selected = computed(() => {
@@ -88,6 +89,10 @@ function productLabel(product: PersonaTimeline['products'][number]): string {
 
 <template>
   <div class="space-y-4">
+    <p v-if="props.enquiryFilters" class="text-sm text-muted">
+      Customer profiles linked to enquiries matching the selected report filters.
+      <span v-if="data?.truncated">Showing the 250 most recently active matches.</span>
+    </p>
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <div class="flex items-center gap-2">

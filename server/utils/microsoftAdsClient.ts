@@ -170,13 +170,13 @@ export async function getMicrosoftAdAccounts(
       account_id: extractXmlValue(xml, 'Id') || '',
       account_name: extractXmlValue(xml, 'Name') || '',
       account_number: extractXmlValue(xml, 'Number') || '',
-      currency: extractXmlValue(xml, 'CurrencyCode') || 'USD',
+      currency: extractXmlValue(xml, 'CurrencyCode') || '',
       status: extractXmlValue(xml, 'AccountLifeCycleStatus') || 'Active',
       customer_id: customerId || extractXmlValue(xml, 'ParentCustomerId') || '',
     })
   }
 
-  return accounts
+  return accounts.filter(account => /^\d+$/.test(account.account_id))
 }
 
 /**

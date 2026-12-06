@@ -77,3 +77,17 @@ it('keeps catalogue templates and bare provider thumbnails out of the artwork ca
     .toMatchObject({ status: 'unavailable' })
   expect(read.mock.calls.some(([edge]) => edge === 'adimages')).toBe(false)
 })
+
+it('serves exact preview evidence only for a matched creative with a current connection', async () => {
+  const image = { mime: 'image/jpeg', base64: '/9j/' }
+  const saved = { ...month, snapshot: { asOf: '2026-12-05T02:00:00Z', data: {
+    creatives: { status: 'observed', rows: [{ adId: '33', creativeId: '55', hasThumbnail: true }] },
+    previews: { '33/55': image }
+  } } }
+  const read = vi.fn().mockRejectedValue(new Error('unavailable'))
+  const preview = { ...request, campaignSection: 'preview' as const, adId: '33', creativeId: '55' }
+  expect(await campaignEvidence(preview, [saved], read)).toMatchObject({ status: 'observed', image })
+  expect(read).not.toHaveBeenCalled()
+  expect(await campaignEvidence(preview, [{ ...saved, token: null }], read)).toMatchObject({ status: 'unavailable' })
+  expect(await campaignEvidence({ ...preview, adId: '34' }, [saved], read)).toMatchObject({ status: 'unavailable' })
+})

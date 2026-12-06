@@ -69,17 +69,7 @@ export default eventHandler(async (event) => {
       }
     }
 
-    // If no accounts found, create a placeholder using customerId
-    if (accounts.length === 0 && customerId) {
-      accounts = [{
-        account_id: customerId,
-        account_name: `Microsoft Ads Customer ${customerId}`,
-        account_number: '',
-        currency: 'USD',
-        status: 'Active',
-        customer_id: customerId,
-      }]
-    }
+    if (!accounts.length) throw createError({ statusCode: 400, statusMessage: 'No verified Microsoft Advertising accounts returned' })
 
     const expiresAt = new Date(Date.now() + tokenResult.expires_in * 1000)
 
@@ -111,7 +101,8 @@ export default eventHandler(async (event) => {
           JSON.stringify({
             customerId: acct.customer_id,
             accountNumber: acct.account_number,
-            currency: acct.currency,
+            currency: acct.currency || null,
+            currencyVerified: /^[A-Z]{3}$/.test(acct.currency),
             accountStatus: acct.status,
           }),
           user.id

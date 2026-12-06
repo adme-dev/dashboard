@@ -65,6 +65,16 @@ function deps(): ClientDefaultReportDeps {
 }
 
 describe('getClientDefaultReport', () => {
+  it('uses the scoped enquiries read on demand and verifies the returned filter', async () => {
+    const dependencies = deps()
+    const request = { ...args, detail: 'enquiries' as const, enquiryHour: 9 }
+    const response = { ...args, filters: { enquiryHour: 9 }, current: { total: 3 } }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce(response).mockResolvedValueOnce({ ...response, filters: {} })
+    expect((await getClientDefaultReport(request, ctx, dependencies)).ok).toBe(true)
+    expect((await getClientDefaultReport(request, ctx, dependencies)).ok).toBe(false)
+    expect(dependencies.loadSources).not.toHaveBeenCalled()
+  })
+
   it('reads just the exact selected campaign through the authorised portal', async () => {
     const dependencies = deps()
     const query = { ...args, detail: 'campaign' as const, platform: 'meta' as const, accountId: '10', campaignId: '22' }
@@ -374,4 +384,18 @@ it('uses the admitted actor for the report identity projection without loading u
   expect(deps.inspect).not.toHaveBeenCalled()
   expect(deps.inspectGenerationSpend).not.toHaveBeenCalled()
   expect(deps.inspectDataSyncRuns).not.toHaveBeenCalled()
+})
+
+it('reads a dated SEO eligibility decision only after a fresh scope check', async () => {
+  const d = deps()
+  const input = { ...args, detail: 'seoEditionEligibility' as const }
+  const gate = { clientId: args.clientId, startDate: args.startDate, endDate: args.endDate, template: 'six-month-seo' }
+  d.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+  d.fetch = vi.fn().mockResolvedValueOnce({ ...gate, eligibility: 'eligible' }).mockResolvedValueOnce(gate)
+    .mockResolvedValueOnce({ ...gate, clientId: 'different' })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { eligibility: 'eligible' } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { eligibility: 'withheld' } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
+  expect(d.checkFigureScope).toHaveBeenCalledTimes(3)
+  expect(d.loadSources).not.toHaveBeenCalled()
 })
