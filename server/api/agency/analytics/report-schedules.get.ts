@@ -16,6 +16,7 @@ export default defineEventHandler(async (event) => {
            (SELECT r.report_url FROM report_runs r WHERE r.schedule_id = s.id ORDER BY r.created_at DESC LIMIT 1) AS last_report_url
     FROM report_schedules s
     LEFT JOIN agency_clients c ON c.id = s.client_id
+    WHERE NOT s.dealer_delivery
     ORDER BY s.created_at DESC
   `)
   return { schedules: rows }

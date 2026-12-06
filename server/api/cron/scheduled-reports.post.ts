@@ -1,4 +1,5 @@
-import { defineEventHandler, getHeader, createError } from 'h3'
+import { defineEventHandler, getHeader, getQuery, createError } from 'h3'
+import { z } from 'zod'
 import { runDueReports } from '~~/server/utils/reports/runReports'
 
 /**
@@ -9,9 +10,11 @@ import { runDueReports } from '~~/server/utils/reports/runReports'
  */
 export default defineEventHandler(async (event) => {
   const cronSecret = getHeader(event, 'x-cron-secret')
-  if (!import.meta.dev && cronSecret !== process.env.CRON_SECRET) {
+  if (!import.meta.dev && (!cronSecret || cronSecret !== process.env.CRON_SECRET)) {
     throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   }
-  const result = await runDueReports(event)
+  const filter = z.object({ dealerScheduleId: z.string().uuid().optional() }).strict().safeParse(getQuery(event))
+  if (!filter.success) throw createError({ statusCode: 400, statusMessage: 'Invalid schedule filter' })
+  const result = await runDueReports(event, filter.data)
   return { ok: true, ...result }
 })

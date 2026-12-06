@@ -670,6 +670,24 @@ export async function sendAnalyticsReportEmail(data: {
   }
 }
 
+export async function sendDealerReportEmail(event: H3Event, to: string,
+  packet: { subject: string, text: string, csv: string }, idempotencyKey: string
+): Promise<{ state: 'sent', id: string } | { state: 'failed' | 'uncertain' }> {
+  const client = getResendClient(event)
+  if (!client) return { state: 'failed' }
+  try {
+    const response = await client.emails.send({
+      from: getFromHeader(event), to: [to], subject: packet.subject, text: packet.text,
+      attachments: [{ filename: 'dealer-report.csv', content: Buffer.from(packet.csv).toString('base64') }]
+    }, { idempotencyKey })
+    if (response.data?.id) return { state: 'sent', id: response.data.id }
+    if ([400, 401, 403, 422, 429].includes(response.error?.statusCode ?? 0)) return { state: 'failed' }
+    return { state: 'uncertain' }
+  } catch {
+    return { state: 'uncertain' }
+  }
+}
+
 /**
  * Customer-facing dunning reminder for an outstanding sales invoice.
  * Sent from the agency to the client, chasing payment with a one-click

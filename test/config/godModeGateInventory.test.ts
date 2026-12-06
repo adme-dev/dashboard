@@ -594,7 +594,12 @@ describe('God mode gate inventory', () => {
     const keyGate = "server/utils/tokenCrypto.ts\tconst keyB64 = getCachedCfBinding('REPO_TOKEN_ENCRYPTION_KEY') || process.env.REPO_TOKEN_ENCRYPTION_KEY\tprovider_infrastructure_availability"
     const priorKeyGate = 'server/utils/tokenCrypto.ts\tconst keyB64 = process.env.REPO_TOKEN_ENCRYPTION_KEY\tprovider_infrastructure_availability'
     expect(inventory.rows.filter(row => row.startsWith('server/utils/tokenCrypto.ts\t'))).toEqual([keyGate])
-    const historicalRows = inventory.rows.map(row => row === keyGate ? priorKeyGate : row)
+    // Scheduled delivery rejects an absent cron header even when the binding is missing.
+    const cronGate = 'server/api/cron/scheduled-reports.post.ts\tif (!import.meta.dev && (!cronSecret || cronSecret !== process.env.CRON_SECRET)) {\tprovider_infrastructure_availability'
+    const priorCronGate = 'server/api/cron/scheduled-reports.post.ts\tif (!import.meta.dev && cronSecret !== process.env.CRON_SECRET) {\tprovider_infrastructure_availability'
+    expect(inventory.rows.filter(row => row.startsWith('server/api/cron/scheduled-reports.post.ts\t'))).toEqual([cronGate])
+    const historicalGates = new Map([[keyGate, priorKeyGate], [cronGate, priorCronGate]])
+    const historicalRows = inventory.rows.map(row => historicalGates.get(row) ?? row)
     const previousRows = historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate)
     expect(previousRows).toHaveLength(1870)
     expect(inventory.rows).toHaveLength(1889)
