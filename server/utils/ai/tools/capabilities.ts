@@ -1,3 +1,4 @@
+import { measureReportStage } from '~~/shared/utils/reportTiming'
 import { GLOBAL_VIDEO_GENERATION_LIABILITY_SUM_SQL } from '~~/shared/video/generationLiability'
 import { z } from 'zod'
 import type { AiTool } from '../toolRegistry'
@@ -364,9 +365,9 @@ export async function getCapabilities(args: Args, ctx: ToolContext, deps: Capabi
   // MCP admission and the verified ToolContext are identical for both shapes.
   // Report navigation only needs the actor ID, before its dealer/source reads.
   if (args.projection === 'identity' && !args.actionLog) return ok({ identity: { id: ctx.userId } })
-  const { inspection, degraded } = await inspectWithDegradedFallback(ctx, deps)
-  const generationSpend = await deps.inspectGenerationSpend?.().catch(() => null) ?? null
-  const dataSyncRuns = await deps.inspectDataSyncRuns?.().catch(() => null) ?? null
+  const { inspection, degraded } = await measureReportStage(ctx.event?.context?.reportTimingId, 'catalog', () => inspectWithDegradedFallback(ctx, deps))
+  const generationSpend = await measureReportStage(ctx.event?.context?.reportTimingId, 'generationSpend', async () => await deps.inspectGenerationSpend?.().catch(() => null) ?? null)
+  const dataSyncRuns = await measureReportStage(ctx.event?.context?.reportTimingId, 'syncStatus', async () => await deps.inspectDataSyncRuns?.().catch(() => null) ?? null)
   let actions: unknown[] | undefined
   let actionLogUnavailable = false
   if (args.actionLog && deps.inspectActions) {
