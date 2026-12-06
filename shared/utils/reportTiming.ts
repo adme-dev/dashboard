@@ -7,7 +7,18 @@ export function reportTimingId(value: unknown): string | undefined {
     : undefined
 }
 
-type ReportStage = 'pagesCall' | 'claim' | 'authority' | 'catalog' | 'generationSpend' | 'syncStatus'
+const portalSources = [
+  'client-report', 'dealer-report-context', 'google-campaign-report', 'meta-campaign-report',
+  'ga4-report', 'gbp-report', 'tiktok-campaign-report', 'first-party-activity', 'google-call-metrics',
+  'client-report-audience', 'google-campaign-detail', 'ga4-dimensions', 'ga4-events', 'meta-campaign-detail'
+] as const
+
+/** Never copy query strings, provider IDs or unknown routes into timing records. */
+export function reportSourceStage(path: string) {
+  return portalSources.find(source => path === `/api/portal/analytics/${source}`) ?? 'otherSource'
+}
+
+type ReportStage = typeof portalSources[number] | 'otherSource' | 'pagesCall' | 'claim' | 'authority' | 'catalog' | 'generationSpend' | 'syncStatus'
   | 'directory' | 'figureScope' | 'portalGrant' | 'portalAuth' | 'spendCoverage' | 'ownership'
 
 export async function measureReportStage<T>(id: string | undefined, stage: ReportStage, run: () => Promise<T>): Promise<T> {

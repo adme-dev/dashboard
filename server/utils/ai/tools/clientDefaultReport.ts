@@ -1,4 +1,4 @@
-import { measureReportStage, reportTimingHeader } from '~~/shared/utils/reportTiming'
+import { measureReportStage, reportSourceStage, reportTimingHeader } from '~~/shared/utils/reportTiming'
 import { enquiryKeys } from '~~/server/utils/reporting/enquiryActivity'
 import { z } from 'zod'
 import { campaignKeys } from '~~/server/utils/reporting/campaignEvidence'
@@ -237,7 +237,7 @@ export async function getClientDefaultReport(
   deps: ClientDefaultReportDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
-    const timingId = args.detail === 'firstFigures' ? ctx.event?.context?.reportTimingId : undefined
+    const timingId = args.detail === 'firstFigures' || args.detail === 'full' ? ctx.event?.context?.reportTimingId : undefined
     if (args.detail === 'firstFigures' || args.detail === 'seoEditionEligibility') {
       await measureReportStage(timingId, 'figureScope', () => (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx))
     }
@@ -305,8 +305,11 @@ export async function getClientDefaultReport(
       return ok({ state: 'hit', actorId: ctx.userId, client: access.client, ...dates, asOf: snapshot.asOf,
         detail: 'firstFigures', core: { channelSummaries: snapshot.channelSummaries }, sources: {} })
     }
+    const fetchSource = (url: string, query: Record<string, unknown>) => timingId
+      ? measureReportStage(timingId, reportSourceStage(url), () => deps.fetch(access.sessionToken, url, query))
+      : deps.fetch(access.sessionToken, url, query)
     const sources = await deps.loadSources(
-      (url, query) => deps.fetch(access.sessionToken, url, query),
+      fetchSource,
       dates,
       dates,
       { visual: args.detail === 'full' }
@@ -315,7 +318,7 @@ export async function getClientDefaultReport(
     if (args.detail === 'full' && sources.ga4PaidSearchPages.status === 'fulfilled') {
       const completed = await completeGa4PaidSearchPages(
         sources.ga4PaidSearchPages.value,
-        page => deps.fetch(access.sessionToken, '/api/portal/analytics/ga4-dimensions', {
+        page => fetchSource('/api/portal/analytics/ga4-dimensions', {
           startDate: args.startDate,
           endDate: args.endDate,
           scope: 'paid_search',
