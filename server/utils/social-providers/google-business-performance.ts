@@ -1,4 +1,5 @@
 import type { H3Event } from 'h3'
+import { mapWithConcurrency } from '~~/server/utils/concurrency'
 import { execute, queryRows } from '~~/server/utils/db'
 import { resolveMarketingProviderConfig } from '~~/server/utils/marketingProviderConfig'
 import { resolveSocialAccountAccessToken } from '~~/server/utils/socialInbox/tokenRefresh'
@@ -8,6 +9,7 @@ const LOCATION_ID = /^[0-9]{1,40}$/
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const REQUEST_TIMEOUT_MS = 15_000
 const TRAILING_DAYS = 90
+export const GBP_SYNC_CONCURRENCY = 6
 
 export const GOOGLE_BUSINESS_DAILY_METRICS = [
   'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
@@ -274,31 +276,57 @@ export async function syncGoogleBusinessPerformance(input: {
   let failedAccounts = 0
   let rowsUpserted = 0
 
-  for (const account of accounts) {
-    const locationId = googleBusinessLocationId(account)
-    if (!locationId) {
+  type FetchOutcome
+    = | { ok: true, account: GoogleBusinessPerformanceAccount, locationId: string, rows: GoogleBusinessMetricRow[], fetchedAt: string }
+      | { ok: false, account: GoogleBusinessPerformanceAccount, code: string }
+
+  const outcomes = await mapWithConcurrency<GoogleBusinessPerformanceAccount, FetchOutcome>(
+    accounts,
+    GBP_SYNC_CONCURRENCY,
+    async (account) => {
+      const locationId = googleBusinessLocationId(account)
+      if (!locationId) {
+        return { ok: false, account, code: 'invalid_location' }
+      }
+      try {
+        const accessToken = await (input.resolveAccessToken ?? resolveSocialAccountAccessToken)({
+          event: input.event,
+          db: { execute: executeSql },
+          account: {
+            id: account.id,
+            platform: 'google-business',
+            access_token: account.access_token,
+            refresh_token: account.refresh_token,
+            token_expires_at: account.token_expires_at
+          }
+        })
+        const result = await (input.fetchMetrics ?? fetchGoogleBusinessDailyMetrics)({
+          locationId,
+          accessToken,
+          ...window
+        })
+        return { ok: true, account, locationId, rows: result.rows, fetchedAt: result.fetchedAt }
+      } catch (error: unknown) {
+        return { ok: false, account, code: reasonCode(error) }
+      }
+    }
+  )
+
+  for (const outcome of outcomes) {
+    if (!outcome.ok) {
       failedAccounts++
-      await recordSyncRun(executeSql, account, window, 'failed', 'invalid_location', 0, null)
+      if (outcome.code !== 'invalid_location') {
+        console.warn('google-business-performance.sync_failed', {
+          clientId: outcome.account.client_id,
+          accountId: outcome.account.id,
+          reasonCode: outcome.code
+        })
+      }
+      await recordSyncRun(executeSql, outcome.account, window, 'failed', outcome.code, 0, null)
       continue
     }
     try {
-      const accessToken = await (input.resolveAccessToken ?? resolveSocialAccountAccessToken)({
-        event: input.event,
-        db: { execute: executeSql },
-        account: {
-          id: account.id,
-          platform: 'google-business',
-          access_token: account.access_token,
-          refresh_token: account.refresh_token,
-          token_expires_at: account.token_expires_at
-        }
-      })
-      const result = await (input.fetchMetrics ?? fetchGoogleBusinessDailyMetrics)({
-        locationId,
-        accessToken,
-        ...window
-      })
-      if (result.rows.length > 0) {
+      if (outcome.rows.length > 0) {
         await executeSql(
           `INSERT INTO search_authority_google_business_metrics
              (client_id, social_account_id, location_id, metric_name, metric_date,
@@ -312,30 +340,30 @@ export async function syncGoogleBusinessPerformance(input: {
              provider_fetched_at = EXCLUDED.provider_fetched_at,
              synced_at = NOW()`,
           [
-            account.client_id,
-            account.id,
-            locationId,
-            JSON.stringify(result.rows.map(row => ({
+            outcome.account.client_id,
+            outcome.account.id,
+            outcome.locationId,
+            JSON.stringify(outcome.rows.map(row => ({
               metric_name: row.metricName,
               metric_date: row.metricDate,
               metric_value: row.value
             }))),
-            result.fetchedAt
+            outcome.fetchedAt
           ]
         )
       }
-      rowsUpserted += result.rows.length
+      rowsUpserted += outcome.rows.length
       syncedAccounts++
-      await recordSyncRun(executeSql, account, window, 'succeeded', null, result.rows.length, result.fetchedAt)
+      await recordSyncRun(executeSql, outcome.account, window, 'succeeded', null, outcome.rows.length, outcome.fetchedAt)
     } catch (error: unknown) {
       failedAccounts++
       const code = reasonCode(error)
       console.warn('google-business-performance.sync_failed', {
-        clientId: account.client_id,
-        accountId: account.id,
+        clientId: outcome.account.client_id,
+        accountId: outcome.account.id,
         reasonCode: code
       })
-      await recordSyncRun(executeSql, account, window, 'failed', code, 0, null)
+      await recordSyncRun(executeSql, outcome.account, window, 'failed', code, 0, null)
     }
   }
 
