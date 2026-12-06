@@ -1,3 +1,4 @@
+import { measureReportStage, reportTimingHeader } from '~~/shared/utils/reportTiming'
 import { enquiryKeys } from '~~/server/utils/reporting/enquiryActivity'
 import { z } from 'zod'
 import { campaignKeys } from '~~/server/utils/reporting/campaignEvidence'
@@ -36,10 +37,10 @@ export interface ClientDefaultReportDeps {
     ga4Query: Record<string, unknown>,
     options?: { visual?: boolean }
   ) => Promise<ClientReportPrintSources<unknown> | null>
-  fetch: (sessionToken: string, url: string, query: Record<string, unknown>) => Promise<unknown>
+  fetch: (sessionToken: string, url: string, query: Record<string, unknown>, timingId?: string) => Promise<unknown>
 }
 
-async function defaultFetch(sessionToken: string, url: string, query: Record<string, unknown>) {
+async function defaultFetch(sessionToken: string, url: string, query: Record<string, unknown>, timingId?: string) {
   const internalFetch = (globalThis as {
     $fetch?: (request: string, options: {
       query: Record<string, unknown>
@@ -50,7 +51,7 @@ async function defaultFetch(sessionToken: string, url: string, query: Record<str
   if (!internalFetch) throw new Error('Nitro internal fetch is unavailable')
   return await internalFetch(url, {
     query,
-    headers: { cookie: `client_session_token=${sessionToken}` },
+    headers: { cookie: `client_session_token=${sessionToken}`, ...(timingId ? { [reportTimingHeader]: timingId } : {}) },
     signal: AbortSignal.timeout(45_000)
   })
 }
@@ -236,8 +237,11 @@ export async function getClientDefaultReport(
   deps: ClientDefaultReportDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
-    if (args.detail === 'firstFigures' || args.detail === 'seoEditionEligibility') await (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx)
-    const access = await deps.createAccess(args, ctx)
+    const timingId = args.detail === 'firstFigures' ? ctx.event?.context?.reportTimingId : undefined
+    if (args.detail === 'firstFigures' || args.detail === 'seoEditionEligibility') {
+      await measureReportStage(timingId, 'figureScope', () => (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx))
+    }
+    const access = await measureReportStage(timingId, 'portalGrant', () => deps.createAccess(args, ctx))
     const dates = { startDate: args.startDate, endDate: args.endDate }
     if (args.detail === 'enquiries') {
       const { enquiryWeekday, enquiryHour, enquiryModel } = args
@@ -285,7 +289,7 @@ export async function getClientDefaultReport(
     if (args.detail === 'firstFigures') {
       const snapshot = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
         ...dates, section: 'firstFigures'
-      }) as {
+      }, timingId) as {
         state?: string
         clientId?: string
         startDate?: string

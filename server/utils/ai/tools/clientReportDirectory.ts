@@ -1,3 +1,4 @@
+import { measureReportStage } from '~~/shared/utils/reportTiming'
 import { z } from 'zod'
 import { queryRowsFresh } from '~~/server/utils/db'
 import { clientScopeSql, requireMarketingReadPermission, resolveMarketingReadScope } from '../marketing/readScope'
@@ -41,7 +42,7 @@ export async function listReportClients(
   deps: ClientReportDirectoryDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
-    const rows = await deps.listClients(args, ctx)
+    const rows = await measureReportStage(ctx.event?.context?.reportTimingId, 'directory', () => deps.listClients(args, ctx))
     const clients = rows.slice(0, args.limit).map(client => ({ clientId: client.id, name: client.name }))
     const hasMore = rows.length > args.limit
     const offset = args.cursor ? Number.parseInt(args.cursor, 10) : 0

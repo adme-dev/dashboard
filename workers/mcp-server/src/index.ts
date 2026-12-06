@@ -1,3 +1,4 @@
+import { measureReportStage, reportTimingHeader, reportTimingId } from '../../../shared/utils/reportTiming'
 import { parseMcpPageStudioLogin, type McpPageStudioLoginProof } from '../../../shared/utils/mcpPageStudioLogin'
 // workers/mcp-server/src/index.ts
 //
@@ -91,7 +92,8 @@ async function appFetch(
   path: McpRequestPath,
   body: unknown,
   props: Props,
-  toolName?: string
+  toolName?: string,
+  timingId?: string
 ): Promise<Response> {
   if (!env.MCP_REQUEST_SIGNING_SECRET) throw new Error('MCP request signing is not configured')
   const assertion = await signMcpRequestClaim({
@@ -111,6 +113,7 @@ async function appFetch(
       'content-type': 'application/json',
       'x-mcp-secret': env.MCP_INTERNAL_SECRET,
       'x-mcp-assertion': assertion,
+      ...(timingId ? { [reportTimingHeader]: timingId } : {})
     },
     body: JSON.stringify(body),
   })
@@ -194,13 +197,16 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
         args,
         idempotencyKey
       }
-      const callRes = await appFetch(
+      const reportRead = ['get_capabilities', 'list_report_clients', 'get_client_default_report'].includes(req.params.name)
+      const timingId = reportRead ? reportTimingId(req.params._meta?.['io.xeroflow/report-timing-id']) : undefined
+      const callRes = await measureReportStage(timingId, 'pagesCall', () => appFetch(
         this.env,
         '/api/internal/mcp/call',
         callBody,
         props,
-        req.params.name
-      )
+        req.params.name,
+        timingId
+      ))
       const outcome = await callRes.json().catch(() => null) as {
         ok: boolean
         data?: unknown

@@ -1,3 +1,4 @@
+import { measureReportStage, reportTimingHeader, reportTimingId } from '~~/shared/utils/reportTiming'
 import { confirmedGoogleDeliverySql } from '~~/server/utils/googleCampaignReportCoverage'
 /**
  * Portal Cohesive Full Client Report — dealer-scoped
@@ -14,7 +15,7 @@ import { confirmedGoogleDeliverySql } from '~~/server/utils/googleCampaignReport
  *  4. About Google Ads All Conversions / Local Conversions (live dealer-scoped
  *     Google Ads conversion actions + XeroFlow server-side routing + Garrix checklist)
  */
-import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
+import { createError, defineEventHandler, getHeader, getQuery, setResponseHeader } from 'h3'
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { queryOne, queryRows, queryRowsFresh, queryOneFresh } from '~~/server/utils/db'
@@ -403,7 +404,8 @@ function readMetaOwnership(clientId: string) {
 }
 
 export default defineEventHandler(async (event) => {
-  const client = await requireClientAuth(event)
+  const timingId = reportTimingId(getHeader(event, reportTimingHeader))
+  const client = await measureReportStage(timingId, 'portalAuth', () => requireClientAuth(event))
   if (!client.permissions.canViewAnalytics) {
     throw createError({ statusCode: 403, statusMessage: 'Analytics access required' })
   }
@@ -449,8 +451,8 @@ export default defineEventHandler(async (event) => {
     // Never cache portal authority. Both report shapes use the same scoped
     // materialised spend, currency rules, and current connection ownership.
     const [rows, meta] = await Promise.all([
-      readSpendCoverage(client.clientId, startDate, endDate),
-      readMetaOwnership(client.clientId)
+      measureReportStage(timingId, 'spendCoverage', () => readSpendCoverage(client.clientId, startDate, endDate)),
+      measureReportStage(timingId, 'ownership', () => readMetaOwnership(client.clientId))
     ])
     // The November Knox Ford ownership review also withholds Meta in Riley's
     // standard report. A mapped connection alone does not clear that hold.

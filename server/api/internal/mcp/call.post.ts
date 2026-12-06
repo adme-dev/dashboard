@@ -1,3 +1,4 @@
+import { measureReportStage, reportTimingHeader, reportTimingId } from '~~/shared/utils/reportTiming'
 import { departmentAudit } from '~~/server/utils/ai/mcp/departmentAudit'
 import { isTask4StaffTool, isLegacyAdsMutation } from '~~/server/utils/ai/mcp/marketingTask4Names'
 import { executeTask4StaffTool } from '~~/server/utils/ai/mcp/marketingTask4Tools'
@@ -118,11 +119,13 @@ export default defineEventHandler(async (event) => {
 
   // Consume the one-time exact-request claim before role projection, rate checks, proposal lookup, or
   // execution. The stable logical idempotency key is separately bound inside the signed body.
-  const claim = await consumeMcpRequestClaim(
+  const timingId = reportTimingId(getHeader(event, reportTimingHeader))
+  const claim = await measureReportStage(timingId, 'claim', () => consumeMcpRequestClaim(
     event,
     getHeader(event, 'x-mcp-assertion') ?? '',
     userId
-  )
+  ))
+  event.context.reportTimingId = timingId
 
   // Count before branching into ordinary vs God-mode execution so owner authority never bypasses
   // billing/inspection traffic controls. God-mode attempts live in their immutable audit table;
@@ -179,7 +182,7 @@ export default defineEventHandler(async (event) => {
 
   // Fresh identity, role policy, assignments and marketing grants (403 inactive / 503 unavailable).
   // The context stamps source='mcp' (write proposals persist with conv_id NULL).
-  const ctx = await resolveMcpStaffContext(event, userId, claim.scope, { runtimeConfig: runtime })
+  const ctx = await measureReportStage(timingId, 'authority', () => resolveMcpStaffContext(event, userId, claim.scope, { runtimeConfig: runtime }))
   const args = (body?.args ?? {}) as Record<string, unknown>
   const grantedScopes = new Set(claim.scope)
   const managementStaff = isMcpManagementStaff(ctx)

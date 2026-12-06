@@ -148,6 +148,23 @@ describe('standalone MCP Worker request authority', () => {
     expect(String(init.body)).not.toContain(proof.tokenHash)
   })
 
+  it('forwards only an opaque timing ID on report reads, outside the signed arguments', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => responseJson({ ok: true, data: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    const agent = new XeroFlowMcpAgent() as unknown as { env: unknown, props: unknown, init: () => Promise<void> }
+    agent.env = env()
+    agent.props = props()
+    await agent.init()
+    const call = mocks.handlers.get(mocks.callSchema)!
+    const id = crypto.randomUUID()
+    for (const [name, value] of [['get_capabilities', id], ['get_capabilities', 'invalid'], ['get_tasks', id]]) {
+      await call({ params: { name, arguments: {}, _meta: { 'io.xeroflow/report-timing-id': value } } }, { requestId: 1 })
+    }
+    const requests = fetchMock.mock.calls.map(([, init]) => init as RequestInit)
+    expect(requests.map(init => new Headers(init.headers).get('x-report-timing-id'))).toEqual([id, null, null])
+    expect(requests.every(init => !String(init.body).includes(id))).toBe(true)
+  })
+
   it('uses OAuth session plus SDK requestId for stable logical call idempotency while rotating JTI', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => responseJson({ ok: true, data: { count: 1 } }))
     vi.stubGlobal('fetch', fetchMock)
