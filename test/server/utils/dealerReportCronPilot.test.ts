@@ -20,7 +20,7 @@ it('posts only the empty dealer scope on five-minute ticks and records the trigg
   const dealerRequests = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('scheduled-reports'))
   expect(dealerRequests).toEqual([[
     'https://2342dfc8.agency-dashboard-6cm.pages.dev/api/cron/scheduled-reports?dealerScheduleId=00000000-0000-0000-0000-000000000000',
-    { method: 'POST', headers: { 'x-cron-secret': 'test-only' }, redirect: 'error' }
+    { method: 'POST', headers: { 'x-cron-secret': 'test-only' }, redirect: 'manual' }
   ]])
   expect(log).toHaveBeenCalledWith('dealer-report-pilot', { scheduledTime: 1800000, status: 200, processed: 0 })
 })
@@ -31,4 +31,12 @@ it('rejects missing credentials and a response from a nonempty schedule', async 
   await expect(runEmptyDealerReportPilot(0, '')).rejects.toThrow('credential')
   expect(fetcher).not.toHaveBeenCalled()
   await expect(runEmptyDealerReportPilot(0, 'test-only')).rejects.toThrow('empty scope')
+})
+
+it('rejects a redirect without forwarding the cron credential', async () => {
+  const fetcher = vi.fn(async () => Response.redirect('https://example.invalid/other', 302))
+  vi.stubGlobal('fetch', fetcher)
+  await expect(runEmptyDealerReportPilot(0, 'test-only')).rejects.toThrow('HTTP 302')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'manual' }))
 })

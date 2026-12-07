@@ -7,7 +7,7 @@ export async function runEmptyDealerReportPilot(scheduledTime: number, cronSecre
   const response = await fetch(emptyDealerPilotUrl, {
     method: 'POST',
     headers: { 'x-cron-secret': cronSecret },
-    redirect: 'error'
+    redirect: 'manual'
   })
   if (!response.ok) throw new Error('Dealer report pilot HTTP ' + response.status)
   const result = await response.json() as { ok?: boolean, processed?: number, results?: unknown[] }
