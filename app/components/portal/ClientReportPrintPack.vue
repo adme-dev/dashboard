@@ -327,6 +327,9 @@ export interface ClientReportPrintPackData {
         allConversions: number
         nonPrimaryDelta: number
         isLocalOrGoogleHosted: boolean
+        primaryForGoal?: boolean | null
+        includeInConversionsMetric?: boolean | null
+        configuredRoleLabel?: string
       }>
       serverRouting: Array<{
         platform: string
@@ -2670,6 +2673,9 @@ const audienceModel = computed(() => {
               Source
             </th>
             <th>
+              Goal role
+            </th>
+            <th>
               Local / hosted
             </th>
             <th>
@@ -2696,6 +2702,9 @@ const audienceModel = computed(() => {
             </td>
             <td>
               {{ a.externalSourceLabel }}
+            </td>
+            <td>
+              {{ a.configuredRoleLabel || '—' }}
             </td>
             <td>
               {{ a.isLocalOrGoogleHosted ? 'Yes' : 'No' }}
