@@ -54,6 +54,9 @@ export interface ConversionActionSummary {
   allConversions: number
   nonPrimaryDelta: number
   isLocalOrGoogleHosted: boolean
+  primaryForGoal?: boolean | null
+  includeInConversionsMetric?: boolean | null
+  configuredRoleLabel?: string
 }
 
 export interface OwnImpressionShareRow {
@@ -133,9 +136,45 @@ export function labelConversionCategory(raw?: string | null): string {
   return CONVERSION_CATEGORY_LABELS[raw] || raw.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())
 }
 
-export function labelExternalConversionSource(raw?: string | null): string {
+export interface ExternalConversionSourceMeta {
+  actionType?: string | null
+  actionOrigin?: string | null
+  actionName?: string | null
+}
+
+export function labelExternalConversionSource(raw?: string | null, meta?: ExternalConversionSourceMeta): string {
+  if (raw && raw !== 'UNKNOWN' && raw !== 'UNSPECIFIED') {
+    return EXTERNAL_CONVERSION_SOURCE_LABELS[raw] || raw.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())
+  }
+  const type = String(meta?.actionType || '').toUpperCase()
+  const origin = String(meta?.actionOrigin || '').toUpperCase()
+  if (type.startsWith('GOOGLE_ANALYTICS_4') || origin === 'GOOGLE_ANALYTICS') return 'Google Analytics (GA4)'
+  if (type === 'WEBPAGE') return 'Website tag'
+  if (type === 'UPLOAD_CLICKS') return 'Offline / CRM upload'
+  if (type === 'UPLOAD_CALLS') return 'Offline call upload'
+  if (type === 'AD_CALL') return 'Calls from ads'
+  if (type === 'GOOGLE_HOSTED' || origin === 'GOOGLE_HOSTED') return 'Google hosted / Local actions'
+  if (meta?.actionName && /\bGA4\b/i.test(meta.actionName)) return 'Google Analytics (GA4)'
   if (!raw) return 'Unspecified'
   return EXTERNAL_CONVERSION_SOURCE_LABELS[raw] || raw.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())
+}
+
+export function labelConfiguredConversionRole(input: {
+  primaryForGoal?: boolean | null
+  includeInConversionsMetric?: boolean | null
+  conversions: number
+  allConversions: number
+}): string {
+  if (input.primaryForGoal === true || input.includeInConversionsMetric === true) {
+    if (input.conversions === 0 && input.allConversions > 0) {
+      return 'Primary (All conv. only)'
+    }
+    return 'Primary'
+  }
+  if (input.primaryForGoal === false || input.includeInConversionsMetric === false) {
+    return 'Secondary'
+  }
+  return 'Not verified'
 }
 
 export function isLocalOrGoogleHostedAction(category?: string | null, externalSource?: string | null): boolean {

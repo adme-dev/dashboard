@@ -325,6 +325,103 @@ describe('GET /api/portal/analytics/client-report', () => {
     })
   })
 
+  it('enriches conversion actions with configured primary_for_goal role and labels UNKNOWN GA4 imports cleanly', async () => {
+    mockBaselineDb({
+      googleScopes: [{
+        id: 'conn-1',
+        account_id: '8978410270',
+        metadata: { currencyCode: 'AUD' },
+        status: 'active',
+        windows: [{ start: '2026-12-01', end: '2026-12-06', ids: ['23363941649'] }]
+      }]
+    })
+
+    mocks.googleQuery
+      .mockResolvedValueOnce({
+        more: 0,
+        rows: [
+          {
+            campaign: { id: '23363941649', name: 'PMax Inventory', advertisingChannelType: 'PERFORMANCE_MAX' },
+            segments: {
+              conversionAction: 'customers/8978410270/conversionActions/7471518931',
+              conversionActionName: 'Contact Us Form Submit',
+              conversionActionCategory: 'SUBMIT_LEAD_FORM',
+              externalConversionSource: 'WEBPAGE'
+            },
+            metrics: { conversions: 0, allConversions: 1 }
+          },
+          {
+            campaign: { id: '23363941649', name: 'PMax Inventory', advertisingChannelType: 'PERFORMANCE_MAX' },
+            segments: {
+              conversionAction: 'customers/8978410270/conversionActions/7924840499',
+              conversionActionName: 'Northern KIA - GA4 (web) generate_lead',
+              conversionActionCategory: 'SUBMIT_LEAD_FORM',
+              externalConversionSource: 'UNKNOWN'
+            },
+            metrics: { conversions: 0, allConversions: 1 }
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ more: 0, rows: [] })
+      .mockResolvedValueOnce({
+        more: 0,
+        rows: [
+          {
+            conversionAction: {
+              resourceName: 'customers/8978410270/conversionActions/7471518931',
+              name: 'Contact Us Form Submit',
+              type: 'WEBPAGE',
+              origin: 'WEBSITE',
+              primaryForGoal: true,
+              includeInConversionsMetric: true
+            }
+          },
+          {
+            conversionAction: {
+              resourceName: 'customers/8978410270/conversionActions/7924840499',
+              name: 'Northern KIA - GA4 (web) generate_lead',
+              type: 'GOOGLE_ANALYTICS_4_CUSTOM',
+              origin: 'GOOGLE_ANALYTICS',
+              primaryForGoal: false,
+              includeInConversionsMetric: false
+            }
+          }
+        ]
+      })
+
+    const res = await clientReportHandler(makeEvent('startDate=2026-12-01&endDate=2026-12-06')) as {
+      conversionDefinitions: {
+        liveStatus: string
+        actions: Array<Record<string, unknown>>
+      }
+    }
+
+    expect(res.conversionDefinitions.liveStatus).toBe('live')
+    expect(res.conversionDefinitions.actions).toEqual([
+      expect.objectContaining({
+        actionName: 'Contact Us Form Submit',
+        externalSourceLabel: 'Website tag',
+        primaryForGoal: true,
+        includeInConversionsMetric: true,
+        configuredRoleLabel: 'Primary (All conv. only)',
+        conversions: 0,
+        allConversions: 1,
+        nonPrimaryDelta: 1
+      }),
+      expect.objectContaining({
+        actionName: 'Northern KIA - GA4 (web) generate_lead',
+        externalSource: 'UNKNOWN',
+        externalSourceLabel: 'Google Analytics (GA4)',
+        primaryForGoal: false,
+        includeInConversionsMetric: false,
+        configuredRoleLabel: 'Secondary',
+        conversions: 0,
+        allConversions: 1,
+        nonPrimaryDelta: 1
+      })
+    ])
+  })
+
   it('rejects out-of-scope Google Ads campaigns and refuses incomplete conversion-actions CSV with 409', async () => {
     mockBaselineDb({
       googleScopes: [{

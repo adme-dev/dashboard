@@ -221,6 +221,9 @@ interface ClientReportResponse {
       allConversions: number
       nonPrimaryDelta: number
       isLocalOrGoogleHosted: boolean
+      primaryForGoal?: boolean | null
+      includeInConversionsMetric?: boolean | null
+      configuredRoleLabel?: string
     }>
     serverRouting: Array<{
       platform: string

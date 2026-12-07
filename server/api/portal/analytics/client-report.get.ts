@@ -38,6 +38,7 @@ import {
   buildVerifiedWebsites,
   formatPeriodLabel,
   isLocalOrGoogleHostedAction,
+  labelConfiguredConversionRole,
   labelConversionCategory,
   labelExternalConversionSource,
   type ConversionActionSummary,
@@ -126,11 +127,30 @@ interface ScopedGoogleConnection extends GoogleAiMaxConnectionRow {
 interface GoogleActionProviderRow {
   campaign?: { id?: string | number, name?: string, advertisingChannelType?: string }
   segments?: {
+    conversionAction?: string
     conversionActionName?: string
     conversionActionCategory?: string
     externalConversionSource?: string
   }
   metrics?: Record<string, number | string>
+}
+
+interface GoogleConversionActionMetaRow {
+  conversionAction?: {
+    resourceName?: string
+    name?: string
+    type?: string
+    origin?: string
+    primaryForGoal?: boolean
+    includeInConversionsMetric?: boolean
+  }
+}
+
+interface GoogleConversionActionMeta {
+  type: string | null
+  origin: string | null
+  primaryForGoal: boolean | null
+  includeInConversionsMetric: boolean | null
 }
 
 interface GoogleImpressionShareProviderRow {
@@ -647,14 +667,18 @@ export default defineEventHandler(async (event) => {
   if (googleScopes.length > 0) {
     const config = resolveGoogleAdsRuntimeConfig(undefined, event)
     const actionAgg = new Map<string, {
+      accountId: string
       actionName: string
       category: string
       externalSource: string
+      resourceNames: Set<string>
       channels: Set<string>
       campaigns: Set<string>
       conversions: number
       allConversions: number
     }>()
+    const actionMetaByResource = new Map<string, GoogleConversionActionMeta>()
+    const actionMetaByAccountName = new Map<string, GoogleConversionActionMeta>()
     const isByCampaign = new Map<string, OwnImpressionShareRow>()
     let queriedAny = false
 
@@ -671,6 +695,7 @@ export default defineEventHandler(async (event) => {
         const auth = await resolveGoogleReportAccountAuth(source, config)
         const currencyCode = String(source.metadata?.currencyCode ?? source.metadata?.currency ?? source.metadata?.currency_code ?? '').trim().toUpperCase()
         const currency = /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : null
+        let sourceObservedActions = false
         for (const w of merged.windows) {
           queriedAny = true
           const [actionsRes, isRes] = await Promise.all([
@@ -680,7 +705,7 @@ export default defineEventHandler(async (event) => {
               maxRows: 10000,
               retries: 1,
               query: `SELECT campaign.id, campaign.name, campaign.advertising_channel_type,
-                segments.conversion_action_name, segments.conversion_action_category,
+                segments.conversion_action, segments.conversion_action_name, segments.conversion_action_category,
                 segments.external_conversion_source, metrics.conversions, metrics.all_conversions
                 FROM campaign
                 WHERE campaign.id IN (${w.ids.join(',')})
@@ -707,19 +732,24 @@ export default defineEventHandler(async (event) => {
           for (const row of actionsRes.rows) {
             const campId = String(row.campaign?.id ?? '')
             if (!w.ids.includes(campId)) throw new Error('Campaign outside dealer report scope')
+            sourceObservedActions = true
             const actionName = row.segments?.conversionActionName || '(Unnamed conversion action)'
             const category = row.segments?.conversionActionCategory || 'UNSPECIFIED'
             const externalSource = row.segments?.externalConversionSource || 'UNSPECIFIED'
+            const resourceName = row.segments?.conversionAction || null
             const key = `${actionName}::${category}::${externalSource}`
             const existing = actionAgg.get(key) || {
+              accountId: source.account_id,
               actionName,
               category,
               externalSource,
+              resourceNames: new Set<string>(),
               channels: new Set<string>(),
               campaigns: new Set<string>(),
               conversions: 0,
               allConversions: 0
             }
+            if (resourceName) existing.resourceNames.add(resourceName)
             existing.channels.add(formatChannelTypeLabel(row.campaign?.advertisingChannelType))
             existing.campaigns.add(campId)
             existing.conversions += numMetric(row.metrics, 'conversions')
@@ -762,21 +792,78 @@ export default defineEventHandler(async (event) => {
             }
           }
         }
+
+        // Best-effort account-level conversion_action metadata read so Primary vs Secondary
+        // configuration and GA4 import sources are never misread from metrics alone (e.g. during
+        // Google's 14-day multi-source / Data Manager additional-source bidding trial).
+        if (sourceObservedActions) {
+          try {
+            const metaRes = await executeGoogleAdsQuery<GoogleConversionActionMetaRow>({
+              auth: { ...auth, developerToken: config.googleDeveloperToken },
+              customerId: source.account_id,
+              maxRows: 500,
+              retries: 1,
+              query: `SELECT conversion_action.resource_name, conversion_action.name,
+                conversion_action.type, conversion_action.origin,
+                conversion_action.primary_for_goal, conversion_action.include_in_conversions_metric
+                FROM conversion_action
+                WHERE conversion_action.status != 'REMOVED'`
+            })
+            for (const row of metaRes?.rows || []) {
+              const ca = row.conversionAction
+              if (!ca) continue
+              const meta: GoogleConversionActionMeta = {
+                type: ca.type ?? null,
+                origin: ca.origin ?? null,
+                primaryForGoal: typeof ca.primaryForGoal === 'boolean' ? ca.primaryForGoal : null,
+                includeInConversionsMetric: typeof ca.includeInConversionsMetric === 'boolean' ? ca.includeInConversionsMetric : null
+              }
+              if (ca.resourceName) actionMetaByResource.set(ca.resourceName, meta)
+              if (ca.name) actionMetaByAccountName.set(`${source.account_id}::${ca.name}`, meta)
+            }
+          } catch {
+            // Non-fatal: keep observed campaign actions even if metadata lookup is unavailable.
+          }
+        }
       }
 
       for (const agg of actionAgg.values()) {
+        let meta: GoogleConversionActionMeta | undefined
+        for (const rn of agg.resourceNames) {
+          meta = actionMetaByResource.get(rn)
+          if (meta) break
+        }
+        if (!meta) {
+          meta = actionMetaByAccountName.get(`${agg.accountId}::${agg.actionName}`)
+        }
+        const conversions = Number(agg.conversions.toFixed(2))
+        const allConversions = Number(agg.allConversions.toFixed(2))
+        const primaryForGoal = meta?.primaryForGoal ?? null
+        const includeInConversionsMetric = meta?.includeInConversionsMetric ?? null
         conversionActions.push({
           actionName: agg.actionName,
           category: agg.category,
           categoryLabel: labelConversionCategory(agg.category),
           externalSource: agg.externalSource,
-          externalSourceLabel: labelExternalConversionSource(agg.externalSource),
+          externalSourceLabel: labelExternalConversionSource(agg.externalSource, {
+            actionType: meta?.type,
+            actionOrigin: meta?.origin,
+            actionName: agg.actionName
+          }),
           channels: [...agg.channels].sort(),
           campaignCount: agg.campaigns.size,
-          conversions: Number(agg.conversions.toFixed(2)),
-          allConversions: Number(agg.allConversions.toFixed(2)),
+          conversions,
+          allConversions,
           nonPrimaryDelta: Number((agg.allConversions - agg.conversions).toFixed(2)),
-          isLocalOrGoogleHosted: isLocalOrGoogleHostedAction(agg.category, agg.externalSource)
+          isLocalOrGoogleHosted: isLocalOrGoogleHostedAction(agg.category, agg.externalSource),
+          primaryForGoal,
+          includeInConversionsMetric,
+          configuredRoleLabel: labelConfiguredConversionRole({
+            primaryForGoal,
+            includeInConversionsMetric,
+            conversions,
+            allConversions
+          })
         })
       }
       conversionActions.sort((a, b) =>
@@ -1086,7 +1173,7 @@ export default defineEventHandler(async (event) => {
       return serializeSafeCsv(
         [
           'Dealer', 'Start date', 'End date', 'Conversion action', 'Category',
-          'External source', 'Local / Google hosted', 'Channels', 'Campaigns',
+          'External source', 'Configured goal role', 'Local / Google hosted', 'Channels', 'Campaigns',
           'Primary conversions', 'All conversions', 'Non-primary / local delta'
         ],
         conversionActions.map(a => [
@@ -1096,6 +1183,7 @@ export default defineEventHandler(async (event) => {
           a.actionName,
           a.categoryLabel,
           a.externalSourceLabel,
+          a.configuredRoleLabel || 'Not verified',
           a.isLocalOrGoogleHosted ? 'Yes' : 'No',
           a.channels.join('; '),
           a.campaignCount,
