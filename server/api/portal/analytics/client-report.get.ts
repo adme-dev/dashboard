@@ -72,6 +72,9 @@ interface ClientIdentityRow {
 }
 
 interface ChannelCoverageRow {
+  allMonthsClosed?: boolean
+  observedMonths?: number
+  lastMonthOldestSync?: string | null
   oldestSyncedAt?: string | null
   receiptOnlyDays?: number
   platform: string
@@ -323,7 +326,7 @@ function mergeContiguousWindows(
   return { windows: merged, incomplete }
 }
 
-function readSpendCoverage(clientId: string, startDate: string, endDate: string) {
+function readSpendCoverage(clientId: string, startDate: string, endDate: string, checkMonthlySync = false) {
   return queryRowsFresh<ChannelCoverageRow>(
     `WITH scoped_spend AS (
          SELECT ms.platform,
@@ -380,6 +383,10 @@ function readSpendCoverage(clientId: string, startDate: string, endDate: string)
               COALESCE(SUM(conversions), 0)::float8 AS conversions,
               CASE WHEN COUNT(synced_at) = COUNT(*) THEN MIN(synced_at)::text END AS "oldestSyncedAt",
               MAX(synced_at)::text AS "latestSyncedAt",
+              ${checkMonthlySync ? `BOOL_AND(synced_at IS NOT NULL AND synced_at >=
+                ((date_trunc('month', spend_date::timestamp) + interval '1 month 1 day') AT TIME ZONE 'UTC')) AS "allMonthsClosed",
+              COUNT(DISTINCT date_trunc('month', spend_date::timestamp))::int AS "observedMonths",
+              (MIN(synced_at) FILTER (WHERE spend_date >= date_trunc('month', $2::date::timestamp)::date))::text AS "lastMonthOldestSync",` : ''}
               COALESCE(
                 array_agg(DISTINCT spend_date::text ORDER BY spend_date::text)
                   FILTER (WHERE COALESCE(spend, 0) > 0 OR COALESCE(impressions, 0) > 0),
@@ -451,12 +458,13 @@ export default defineEventHandler(async (event) => {
     // Never cache portal authority. Both report shapes use the same scoped
     // materialised spend, currency rules, and current connection ownership.
     const [rows, meta] = await Promise.all([
-      measureReportStage(timingId, 'spendCoverage', () => readSpendCoverage(client.clientId, startDate, endDate)),
+      measureReportStage(timingId, 'spendCoverage', () => readSpendCoverage(client.clientId, startDate, endDate, true)),
       measureReportStage(timingId, 'ownership', () => readMetaOwnership(client.clientId))
     ])
     // The November Knox Ford ownership review also withholds Meta in Riley's
     // standard report. A mapped connection alone does not clear that hold.
     const metaVerified = meta?.verified === true && client.clientId !== '4ec4a3ba-c670-4e84-8ff5-7afa8415874d'
+    const observedRows: ChannelCoverageRow[] = []
     const channels = ([
       ['google_pmax', 'Google Performance Max', 'google_ads', 'PERFORMANCE_MAX'],
       ['google_search', 'Google Search', 'google_ads', 'SEARCH'],
@@ -465,6 +473,7 @@ export default defineEventHandler(async (event) => {
     ] as const).map(([key, label, platform, campaignType]) => {
       const row = rows.find(r => r.platform === platform && r.campaignType === campaignType)
       const unverified = key === 'meta' && !metaVerified
+      if (!unverified && row && row.observedDays > 0) observedRows.push(row)
       const monetary = resolveChannelMonetary(unverified ? null : row ?? null)
       return {
         key, label, available: !unverified && !!row && row.observedDays > 0,
@@ -474,15 +483,21 @@ export default defineEventHandler(async (event) => {
         oldestSyncedAt: unverified ? null : row?.oldestSyncedAt ?? null
       }
     })
-    // Closed-period samples may have partial delivery coverage. A recent sync
-    // after period close verifies the stored observations, including actual zero.
-    const observed = channels.filter(c => c.available)
-    const synced = observed.map(c => Date.parse(c.oldestSyncedAt ?? ''))
+    // Each observed channel must have post-close evidence for every month. Partial
+    // day coverage is retained. Only the final month's evidence needs a recent sync.
+    const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
+    const monthCount = monthNumber(endDate) - monthNumber(startDate) + 1
     const now = Date.now()
-    const asOf = Math.min(...synced)
-    const periodClosed = Date.parse(endDate + 'T00:00:00Z') + 2 * 86400000
-    if (!observed.length || synced.some(t => !Number.isFinite(t) || t > now)
-      || asOf < periodClosed || now - asOf > 7 * 86400000) return { state: 'miss' }
+    const valid = observedRows.every(row => {
+      const latest = Date.parse(row.latestSyncedAt ?? '')
+      const lastMonth = Date.parse(row.lastMonthOldestSync ?? '')
+      return row.allMonthsClosed === true && row.observedMonths === monthCount
+        && Number.isFinite(Date.parse(row.oldestSyncedAt ?? ''))
+        && Number.isFinite(latest) && latest <= now
+        && Number.isFinite(lastMonth) && lastMonth >= now - 7 * 86400000
+    })
+    if (!observedRows.length || !valid) return { state: 'miss' }
+    const asOf = Math.min(...observedRows.map(row => Date.parse(row.oldestSyncedAt!)))
     return { state: 'hit', clientId: client.clientId, startDate, endDate,
       asOf: new Date(asOf).toISOString(), channelSummaries: channels }
   }

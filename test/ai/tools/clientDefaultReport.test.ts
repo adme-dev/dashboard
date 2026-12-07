@@ -399,3 +399,24 @@ it('reads a dated SEO eligibility decision only after a fresh scope check', asyn
   expect(d.checkFigureScope).toHaveBeenCalledTimes(3)
   expect(d.loadSources).not.toHaveBeenCalled()
 })
+
+it('reads only scoped overview sources, preserves partial results and rechecks permission', async () => {
+  const d = deps()
+  d.checkFigureScope = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+  const core = { cover: { clientId: args.clientId, period: { startDate: args.startDate, endDate: args.endDate } }, channelSummaries: [] }
+  d.fetch = vi.fn(async (_token, url) => {
+    if (url.endsWith('/client-report')) return core
+    if (url.endsWith('/ga4-report')) return { mapped: true }
+    if (url.endsWith('/gbp-report')) throw new Error('unavailable')
+    return { rows: [] }
+  })
+  const input = { ...args, detail: 'overview' as const }
+  const result = await getClientDefaultReport(input, ctx, d)
+  expect(result).toMatchObject({ ok: true, data: { client: access.client, actorId: ctx.userId, detail: 'overview', core,
+    sources: { gbp: { available: false, data: null }, ga4Events: { available: true, data: { rows: [] } } } } })
+  expect(Object.keys((result.data as { sources: object }).sources).sort()).toEqual(
+    ['dealerContext', 'googlePmax', 'googleSearch', 'meta', 'gbp', 'googleCalls', 'ga4All', 'ga4Events', 'tiktok'].sort())
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
+  expect(d.fetch).toHaveBeenCalledTimes(10)
+  expect(d.loadSources).not.toHaveBeenCalled()
+})

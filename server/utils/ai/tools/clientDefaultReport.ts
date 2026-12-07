@@ -5,7 +5,7 @@ import { campaignKeys } from '~~/server/utils/reporting/campaignEvidence'
 import { getHeader } from 'h3'
 import { requireMarketingReadPermission, requireScopedClient, resolveMarketingReadScope } from '../marketing/readScope'
 import { executeClientPortalAccess, type ClientPortalAccessResult } from '~~/server/utils/clientPortal/access'
-import { loadClientReportPrintSources, type ClientReportPrintSources, type PrintFetcher } from '~~/app/utils/clientReportPrintLoader'
+import { channelHasGa4, loadClientReportPrintSources, type ClientReportPrintSources, type PrintFetcher } from '~~/app/utils/clientReportPrintLoader'
 import type { AiTool } from '~~/server/utils/ai/toolRegistry'
 import { ok, fail, type ToolContext, type ToolResult } from '~~/server/utils/ai/toolContext'
 
@@ -15,7 +15,7 @@ const params = campaignKeys.partial().extend({
   clientId: z.string().uuid(),
   startDate: isoDate,
   endDate: isoDate,
-  detail: z.enum(['summary', 'full', 'seoEditionEligibility', 'firstFigures', 'campaign', 'enquiries', 'platformSignals', 'microsoft']).default('summary')
+  detail: z.enum(['summary', 'full', 'overview', 'seoEditionEligibility', 'firstFigures', 'campaign', 'enquiries', 'platformSignals', 'microsoft']).default('summary')
 }).superRefine((value, issue) => {
   if (value.detail === 'campaign' && (!value.accountId || !value.campaignId || !value.platform
     || (value.campaignSection === 'preview' && (!value.adId || !value.creativeId)))) {
@@ -237,8 +237,8 @@ export async function getClientDefaultReport(
   deps: ClientDefaultReportDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
-    const timingId = args.detail === 'firstFigures' || args.detail === 'full' ? ctx.event?.context?.reportTimingId : undefined
-    if (args.detail === 'firstFigures' || args.detail === 'seoEditionEligibility') {
+    const timingId = ['firstFigures', 'full', 'overview'].includes(args.detail) ? ctx.event?.context?.reportTimingId : undefined
+    if (['overview', 'firstFigures', 'seoEditionEligibility'].includes(args.detail)) {
       await measureReportStage(timingId, 'figureScope', () => (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx))
     }
     const access = await measureReportStage(timingId, 'portalGrant', () => deps.createAccess(args, ctx))
@@ -308,6 +308,33 @@ export async function getClientDefaultReport(
     const fetchSource = (url: string, query: Record<string, unknown>) => timingId
       ? measureReportStage(timingId, reportSourceStage(url), () => deps.fetch(access.sessionToken, url, query))
       : deps.fetch(access.sessionToken, url, query)
+    if (args.detail === 'overview') {
+      if (access.client.id !== args.clientId) return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+      const read = (route: string, query = {}) => fetchSource('/api/portal/analytics/' + route, { ...dates, ...query })
+      const coreRead = read('client-report')
+      const sections = {
+        dealerContext: read('dealer-report-context'),
+        googlePmax: read('google-campaign-report', { channel: 'PERFORMANCE_MAX' }),
+        googleSearch: read('google-campaign-report', { channel: 'SEARCH' }),
+        meta: read('meta-campaign-report'),
+        tiktok: read('tiktok-campaign-report'),
+        gbp: read('gbp-report'),
+        googleCalls: read('google-call-metrics'),
+        ga4All: read('ga4-report', { scope: 'all' })
+      }
+      const ga4Events = sections.ga4All.then(data =>
+        channelHasGa4({ status: 'fulfilled', value: data }) ? read('ga4-events', { scope: 'all' }) : null,
+      () => null)
+      const entries = Object.entries({ ...sections, ga4Events })
+      const [core, results] = await Promise.all([coreRead, Promise.allSettled(entries.map(([, read]) => read))])
+      const cover = (core as { cover?: { clientId?: string, period?: typeof dates } } | null)?.cover
+      if (cover?.clientId !== args.clientId || cover.period?.startDate !== dates.startDate || cover.period.endDate !== dates.endDate) {
+        return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+      }
+      return ok({ client: access.client, actorId: ctx.userId, ...dates, detail: args.detail,
+        source: 'xeroflow_standard_client_report_overview', core,
+        sources: Object.fromEntries(entries.map(([key], index) => [key, sourceValue(results[index])])) })
+    }
     const sources = await deps.loadSources(
       fetchSource,
       dates,
@@ -343,7 +370,7 @@ export async function getClientDefaultReport(
 
 export const clientDefaultReportTool: AiTool<Args> = {
   name: 'get_client_default_report',
-  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=campaign loads an exact platform, accountId and campaignId for campaignSection overview, audience, creatives or preview. Preview requires adId and creativeId. detail=platformSignals reads first-party receiver aggregates. detail=microsoft reads paid and connection coverage. detail=enquiries reads distinct accepted CRM enquiries for the dealer, including local dates, time, recorded interests, status and response. Optional enquiryWeekday, enquiryHour and enquiryModel filter both periods. detail=seoEditionEligibility checks current access and ownership for a dated six-month SEO edition. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, audience demand/attribution, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
+  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=campaign loads an exact platform, accountId and campaignId for campaignSection overview, audience, creatives or preview. Preview requires adId and creativeId. detail=platformSignals reads first-party receiver aggregates. detail=microsoft reads paid and connection coverage. detail=enquiries reads distinct accepted CRM enquiries for the dealer, including local dates, time, recorded interests, status and response. Optional enquiryWeekday, enquiryHour and enquiryModel filter both periods. detail=seoEditionEligibility checks current access and ownership for a dated six-month SEO edition. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=overview loads the current core, channel reports and GA4 touchpoints for the dashboard. Request full for appendices or print. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, audience demand/attribution, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   returnsUntrusted: true,
