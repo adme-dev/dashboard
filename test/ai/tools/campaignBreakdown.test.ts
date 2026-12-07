@@ -65,11 +65,11 @@ describe('getCampaignBreakdown', () => {
       leadCount: 10,
       costPerLead: 40,
       frequency: 3.2,
-      conversions: null,
+      conversions: 20,
     })
-    // Unfiltered: per-platform contract, not a blanket Meta suppression.
-    expect(d.conversionMetric).toMatchObject({ dataStatus: 'partial', definition: 'per_platform' })
-    expect(d.conversionMetric.byPlatform.meta).toMatchObject({ dataStatus: 'unavailable', definition: 'suppressed_pending_historical_resync' })
+    // Unfiltered: per-platform contract with both Google and Meta conversions available.
+    expect(d.conversionMetric).toMatchObject({ dataStatus: 'available', definition: 'per_platform' })
+    expect(d.conversionMetric.byPlatform.meta).toMatchObject({ dataStatus: 'available', definition: 'meta_insights_deduplicated_outcomes' })
     expect(d.conversionMetric.byPlatform.google).toMatchObject({ dataStatus: 'available', definition: 'google_ads_metrics_conversions' })
     // Round-7 A-1: mediaSpendId must survive to the projected rows so the budget
     // allocation write tools are addressable from this read alone.
@@ -207,11 +207,11 @@ describe('getCampaignBreakdown', () => {
     const metaRow = { ...rows[0]!, roas: 2.0, conversions: 40, providerConversionValue: 0 }
     const lineageDeps = () => deps({ breakdown: vi.fn().mockResolvedValue({ campaigns: [googleRow, metaRow], total: 2 }) })
 
-    it('scopes the conversion suppression to Meta only', async () => {
+    it('serves Meta de-duplicated primary outcomes when platform=meta', async () => {
       const d = data(await getCampaignBreakdown({ platform: 'meta', sortBy: 'spend' }, ctx, lineageDeps()))
-      expect(d.conversionMetric).toMatchObject({ dataStatus: 'unavailable', definition: 'suppressed_pending_historical_resync' })
+      expect(d.conversionMetric).toMatchObject({ dataStatus: 'available', definition: 'meta_insights_deduplicated_outcomes', source: 'meta_insights_actions' })
       expect(d.conversionMetric.note).toMatch(/Meta/)
-      expect(d.campaigns[0]).toMatchObject({ platform: 'meta', conversions: null, conversionsDataStatus: 'unavailable', conversionsUnavailableReason: 'suppressed_pending_historical_resync' })
+      expect(d.campaigns[0]).toMatchObject({ platform: 'meta', conversions: 40, conversionsDataStatus: 'available', conversionsUnavailableReason: null })
     })
 
     it('serves Google conversions from metrics.conversions when platform=google', async () => {
@@ -221,13 +221,13 @@ describe('getCampaignBreakdown', () => {
       expect(d.campaigns[0]).toMatchObject({ platform: 'google', conversions: 7.5, conversionsDataStatus: 'available', conversionsUnavailableReason: null })
     })
 
-    it('mixed results keep per-campaign conversion status (Google numeric, Meta null — never zero)', async () => {
+    it('mixed results keep per-campaign conversion status for both Google and Meta', async () => {
       const d = data(await getCampaignBreakdown({ sortBy: 'spend' }, ctx, lineageDeps()))
       const google = d.campaigns.find((c: any) => c.platform === 'google')
       const meta = d.campaigns.find((c: any) => c.platform === 'meta')
       expect(google.conversions).toBe(7.5)
-      expect(meta.conversions).toBeNull()
-      expect(meta.conversions).not.toBe(0)
+      expect(meta.conversions).toBe(40)
+      expect(meta.conversionsDataStatus).toBe('available')
     })
 
     it('returns ROAS as null with an explicit per-platform unavailable reason, even when upstream computed one', async () => {

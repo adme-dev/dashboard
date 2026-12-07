@@ -126,12 +126,11 @@ export type ProviderConversionMetric = {
 /**
  * Provider conversion contract per platform.
  *
- * Meta: before 2026-08-19 (commit 2f5038c13) `extractConversions` summed every
- * overlapping action family (`lead` + `onsite_conversion.lead_grouped` +
- * `offsite_conversion.*` + `purchase` …), so one outcome was counted 2–3x.
- * The extractor is fixed, but daily_spend rows for periods last synced before the
- * fix still hold the inflated sums (Feb–Jul 2026 ≈ 1 "conversion" per $1 spent).
- * Meta stays suppressed until those periods are resynced.
+ * Meta: `extractConversions` selects one primary leaf outcome family (lead or
+ * purchase) and takes its maximum attributed count so overlapping action
+ * families are never double-counted. All pre-2026-08-19 historical Meta rows
+ * (`media_spend` and `daily_spend`) were resynced on 2026-12-07 with the
+ * non-overlapping extractor (0 stale rows remaining).
  *
  * Google: daily_spend.conversions is the single scalar `metrics.conversions`
  * from GAQL (`getDailySpend` → `processGoogleConnection`). Google de-duplicates it
@@ -141,10 +140,10 @@ export type ProviderConversionMetric = {
  */
 export const PROVIDER_CONVERSION_METRICS: Record<'meta' | 'google', ProviderConversionMetric> = {
   meta: {
-    dataStatus: 'unavailable',
-    definition: 'suppressed_pending_historical_resync',
+    dataStatus: 'available',
+    definition: 'meta_insights_deduplicated_outcomes',
     source: 'meta_insights_actions',
-    note: 'Meta conversion totals are hidden: rows synced before 2026-08-19 summed overlapping lead/purchase action families (double/triple counting). They stay null until historical Meta periods are resynced with the non-overlapping extractor.',
+    note: 'Meta Ads primary outcomes extracted with non-overlapping lead/purchase family de-duplication (`extractConversions`). Historical Feb–Jul 2026 periods have been resynced.',
   },
   google: {
     dataStatus: 'available',
@@ -469,9 +468,9 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
     const conversionMetric = args.platform
       ? PROVIDER_CONVERSION_METRICS[args.platform]
       : {
-          dataStatus: 'partial' as const,
+          dataStatus: 'available' as const,
           definition: 'per_platform',
-          note: 'Google conversions are available; Meta conversions are suppressed pending historical resync. See byPlatform and each campaign\'s conversionsDataStatus.',
+          note: 'Google and Meta conversions are both available (de-duplicated per platform). See byPlatform and each campaign\'s conversionsDataStatus.',
           byPlatform: conversionMetricsByPlatform,
         }
     const freshness = buildSyncFreshness(scopedHalt.rows.map(row => row.lastSyncedAt), { now: deps.now?.() })
@@ -554,7 +553,7 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
 
 export const campaignBreakdownTool: AiTool<Args> = {
   name: 'get_campaign_breakdown',
-  description: 'Campaign delivery and performance for a requested date range across Meta and Google: live/effective and provider serving status, normalized plus exact limitation reasons, Google Search impression-share/budget-loss/rank-loss evidence, delivery dates, spend, ROAS, CPC, frequency, submitted leads and CPL. Serving and impression-share families each include their own asOf/dataStatus/unavailableReason, and unsupported campaign types are absent rather than zero-filled. Ordinary staff read stored diagnostics only; a verified owner may refresh up to 20 authorized campaigns. Provider conversions: Google returns Google Ads metrics.conversions (de-duplicated primary conversions); Meta conversions are null pending historical resync (overlapping action families). ROAS is always null with roasUnavailableReason — Meta revenue is unresynced and Google conversions_value is advertiser-assigned, not verified revenue (raw value in providerConversionValue, Google only). CPL = spend ÷ submitted non-test leads from the leads table. Unavailable values are null, never zero. Pagination, comparison and lead-attribution coverage retain their existing contracts. Freshness/coverage halts are platform-scoped: in a combined request an untrusted platform is withheld and listed in `unavailablePlatforms` (reason, asOf, affectedScope) while healthy platforms\' campaigns still return — unavailable is unassessed, never zero.',
+  description: 'Campaign delivery and performance for a requested date range across Meta and Google: live/effective and provider serving status, normalized plus exact limitation reasons, Google Search impression-share/budget-loss/rank-loss evidence, delivery dates, spend, ROAS, CPC, frequency, submitted leads and CPL. Serving and impression-share families each include their own asOf/dataStatus/unavailableReason, and unsupported campaign types are absent rather than zero-filled. Ordinary staff read stored diagnostics only; a verified owner may refresh up to 20 authorized campaigns. Provider conversions: Google returns Google Ads metrics.conversions (de-duplicated primary conversions); Meta returns de-duplicated primary lead/purchase outcomes from Meta Insights actions (`extractConversions`, historical periods resynced). ROAS is always null with roasUnavailableReason — Meta purchase revenue is not verified vehicle sale revenue and Google conversions_value is advertiser-assigned, not verified revenue (raw value in providerConversionValue, Google only). CPL = spend ÷ submitted non-test leads from the leads table. Unavailable values are null, never zero. Pagination, comparison and lead-attribution coverage retain their existing contracts. Freshness/coverage halts are platform-scoped: in a combined request an untrusted platform is withheld and listed in `unavailablePlatforms` (reason, asOf, affectedScope) while healthy platforms\' campaigns still return — unavailable is unassessed, never zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   handler: (a, c) => getCampaignBreakdown(a, c),
