@@ -11,6 +11,7 @@ import type { ArtboardState } from '~~/app/types/banner-studio'
 import type { ExportCustomFont } from '~~/app/utils/banner-html-builder'
 import { enforceRateLimit } from '~~/server/utils/rateLimit'
 import { loadPublicBannerShare } from '~~/server/utils/banner/publicShare'
+import { bannerGoogleFontRevision } from '~~/shared/banner/fonts'
 
 /** Recheck the live link before reading even a previously cached artwork image. */
 export async function bannerShareImage(event: H3Event, load = () => loadPublicBannerShare(event), gallery = false, slideExport?: { index: number, scale: number, quality: number, time?: number }): Promise<Response> {
@@ -39,7 +40,8 @@ export async function bannerShareImage(event: H3Event, load = () => loadPublicBa
   const env = event.context.cloudflare?.env
   const bucket = env?.MEDIA_BUCKET
   if (!bucket?.get || !bucket.put) throw createError({ statusCode: 503, statusMessage: 'Artwork preview storage unavailable' })
-  const revision = createHash('sha256').update(JSON.stringify({ key, canvas: board, fonts, slideExport, version: galleryFirstSlide ? 6 : 5 })).digest('hex')
+  const fontRevision = bannerGoogleFontRevision(board.layers ?? [], new Set(fonts.map(font => font.name)))
+  const revision = createHash('sha256').update(JSON.stringify({ key, canvas: board, fonts, slideExport, version: galleryFirstSlide ? 6 : 5, fontRevision })).digest('hex')
   const proofKey = `banner-share-previews/${project.id}/${revision}.jpg`
   const imageKey = slideExport ? `banner-slide-images/${project.id}/${revision}.jpg` : gallery ? `banner-gallery-posters/${project.id}/${revision}.jpg` : proofKey
   const headers = { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }

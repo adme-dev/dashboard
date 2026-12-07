@@ -8,7 +8,7 @@ import { addBannerTextMotion } from '~~/shared/bannerTextMotion.mjs'
 import { bannerSlideGroups } from '~~/shared/bannerSlideFade'
 import { mediaMaskCss, revealCommands, safeWordEntrance, wordEntranceSteps, REVEAL_WRAPPER_STYLE, REVEAL_GLOW_STYLE, revealContentStyle } from '~~/shared/bannerImportedMotion'
 import { bannerAnimationTiming } from '~/utils/banner-animation-timing'
-import { bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
+import { bannerFontFamily, bannerFontTargets, bannerGoogleFontWeights } from '~~/shared/banner/fonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
 import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
@@ -61,7 +61,7 @@ function buildFontLink(layers: Layer[], customFontFamilies: Set<string>): string
   const families = Array.from(fonts.entries())
     .map(([family, weights]) => {
       const fam = family.replace(/ /g, '+')
-      const wts = Array.from(weights).sort((a, b) => a - b).join(';')
+      const wts = bannerGoogleFontWeights(family, Array.from(weights).sort((a, b) => a - b)).join(';')
       return `family=${fam}:wght@${wts}`
     })
     .join('&')

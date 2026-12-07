@@ -12,6 +12,23 @@ export function bannerFontTargets(layers: readonly BannerFontLayer[]) {
   return layers.flatMap(layer => [layer, ...layer.textRuns ?? []])
 }
 
+export const ANTON_GOOGLE_FONT = { family: 'Anton', category: 'sans-serif', weights: [400] } as const
+
+function isGoogleAnton(family: string): boolean {
+  return family.toLowerCase() === ANTON_GOOGLE_FONT.family.toLowerCase()
+}
+
+export function bannerGoogleFontWeights(family: string, weights: readonly number[]): readonly number[] {
+  // Existing artwork can retain Bold. CSS can synthesize it from Anton's sole face.
+  return isGoogleAnton(family) ? ANTON_GOOGLE_FONT.weights : weights
+}
+
+export function bannerGoogleFontRevision(layers: readonly BannerFontLayer[], customFamilies: ReadonlySet<string>): number | undefined {
+  if (bannerFontTargets(layers).some(({ fontFamily, fontAssetId }) =>
+    fontFamily && !fontAssetId && !customFamilies.has(fontFamily) && isGoogleAnton(fontFamily)
+  )) return 1
+}
+
 /** Stable CSS identity keeps equal family names from different uploads independent. */
 export function bannerFontFamily(family?: string, fontAssetId?: string): string {
   if (fontAssetId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fontAssetId)) {

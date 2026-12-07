@@ -1,5 +1,5 @@
 import { computed, readonly, ref } from 'vue'
-import { bannerFontTargets, type BannerFontLayer, bannerFontFamily, matchingBannerFontWeight, parseBannerFontTags as parseFontTags } from '~~/shared/banner/fonts'
+import { ANTON_GOOGLE_FONT, bannerFontTargets, type BannerFontLayer, bannerFontFamily, bannerGoogleFontWeights, matchingBannerFontWeight, parseBannerFontTags as parseFontTags } from '~~/shared/banner/fonts'
 
 // Google Fonts + Custom Font integration for Banner Studio
 // Embeds curated list of 120+ popular fonts with on-demand loading
@@ -122,7 +122,7 @@ const GOOGLE_FONTS: GoogleFont[] = [
   { family: 'IBM Plex Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700] },
   { family: 'Roboto Condensed', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
   { family: 'Bebas Neue', category: 'sans-serif', weights: [400] },
-  { family: 'Anton', category: 'sans-serif', weights: [400] },
+  { ...ANTON_GOOGLE_FONT, weights: [...ANTON_GOOGLE_FONT.weights] },
   { family: 'Kanit', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
   // Serif
   { family: 'Playfair Display', category: 'serif', weights: [400, 500, 600, 700, 800, 900] },
@@ -302,11 +302,11 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     if (custom.length) return Promise.all(custom.map(loadCustomFont)).then(() => {})
     if (SYSTEM_FONT_FAMILIES.has(family)) return Promise.resolve()
 
-    const key = JSON.stringify([family, weights?.length ? weights : [400, 700]])
+    const wts = bannerGoogleFontWeights(family, weights?.length ? weights : [400, 700])
+    const key = JSON.stringify([family, wts])
     if (loadedFonts.has(key)) return Promise.resolve()
     loadedFonts.add(key)
 
-    const wts = weights?.length ? weights : [400, 700]
     const familyParam = family.replace(/ /g, '+')
     const wgts = wts.join(';')
     const url = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${wgts}&display=swap`
@@ -486,7 +486,7 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     const families = Array.from(fonts.entries())
       .map(([family, weights]) => {
         const fam = family.replace(/ /g, '+')
-        const wts = Array.from(weights).sort((a, b) => a - b).join(';')
+        const wts = bannerGoogleFontWeights(family, Array.from(weights).sort((a, b) => a - b)).join(';')
         return `family=${fam}:wght@${wts}`
       })
       .join('&')

@@ -10,6 +10,23 @@ import { buildBannerHTML as serverBuilder } from '~~/server/utils/banner/htmlBui
 import { DEFAULT_TEXT_DEPTH } from '~~/shared/bannerEffects'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('loads Anton Regular for saved Bold text in browser and server renders', () => {
+  const headline = { id: 1, type: 'text', text: 'HAVAL H6 PHEV', fontFamily: 'Anton', fontWeight: 700, x: 0, y: 0, w: 300, h: 80, zIndex: 1 } as Layer
+  const offer = { ...headline, id: 2, text: 'Offer', fontFamily: 'Inter', fontWeight: 400 }
+  for (const build of [buildBannerHTML, serverBuilder]) {
+    const html = build('mrec', [headline, offer], { includeAnimations: false })
+    expect(html).toContain('family=Anton:wght@400&family=Inter:wght@400;700')
+    expect(html).toContain('font-weight:700')
+    expect(build('mrec', [{ ...headline, fontWeight: 400 }])).toContain('family=Anton:wght@400&display=swap')
+    const uploaded = build('mrec', [headline], {
+      customFonts: [{ family: 'Anton', weight: 700, format: 'woff2', url: 'https://media.example.com/anton-bold.woff2' }]
+    })
+    expect(uploaded).not.toContain('family=Anton:wght')
+    expect(uploaded).toContain('https://media.example.com/anton-bold.woff2')
+  }
+})
+
 it('keeps textured 3D lettering editable and its decorative glyphs aligned inside padding', async () => {
   vi.stubGlobal('computed', computed)
   vi.stubGlobal('ref', ref)
