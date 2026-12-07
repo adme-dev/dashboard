@@ -45,6 +45,7 @@ function mockBaselineDb(opts: {
   spendCoverage?: Array<Record<string, unknown>>
   ga4Coverage?: Record<string, unknown>
   leads?: number
+  firstReceiptOn?: string | null
   leadReceiptAt?: string | null
   metaAccountVerified?: boolean
   serverRouting?: Array<Record<string, unknown>>
@@ -72,7 +73,7 @@ function mockBaselineDb(opts: {
       gbpObservedDays: 0,
       gbpLatestSyncedAt: null
     })
-    .mockResolvedValueOnce({ leads: opts.leads ?? 14 })
+    .mockResolvedValueOnce({ leads: opts.leads ?? 14, firstReceiptOn: opts.firstReceiptOn === undefined ? '2026-10-01' : opts.firstReceiptOn })
     .mockResolvedValueOnce({ last_receipt_at: opts.leadReceiptAt === undefined ? '2026-10-20T01:00:00Z' : opts.leadReceiptAt })
     .mockResolvedValueOnce({ verified: opts.metaAccountVerified !== false })
 
@@ -164,6 +165,13 @@ describe('GET /api/portal/analytics/client-report', () => {
     }
     expect(res.cover.metaAccountUnverified).toBe(true)
     expect(res.channelSummaries.find(ch => ch.key === 'meta')?.statusNote).toBe('Meta unavailable (account unverified)')
+  })
+
+  it.each(['2026-11-01', null])('withholds pre-intake or unknown period counts despite a later receipt', async (firstReceiptOn) => {
+    mockBaselineDb({ leads: 0, firstReceiptOn, leadReceiptAt: '2026-11-03T12:00:00Z' })
+    expect(await clientReportHandler(makeEvent(octRange))).toMatchObject({
+      cover: { crmLeadsSelected: null, crmLeadSource: { connected: true, firstReceiptOn } }
+    })
   })
 
   it('keeps a genuine zero once a lead source has delivered', async () => {
@@ -548,7 +556,8 @@ describe('GET /api/portal/analytics/client-report', () => {
 describe('first figures from stored daily delivery', () => {
   const url = octRange + '&section=firstFigures&clientId=ignored'
   const row = { platform: 'google_ads', campaignType: 'PERFORMANCE_MAX', observedDays: 11,
-    spend: 1984.9, currency: 'AUD', currencies: ['AUD'], oldestSyncedAt: '2026-12-03T04:00:00Z' }
+    spend: 1984.9, currency: 'AUD', currencies: ['AUD'], oldestSyncedAt: '2026-12-03T04:00:00Z',
+    latestSyncedAt: '2026-12-03T04:00:00Z', lastMonthOldestSync: '2026-12-03T04:00:00Z', allMonthsClosed: true, observedMonths: 1 }
   it('uses current portal scope, original source time, partial days and ownership on each read', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
     try {
@@ -577,11 +586,40 @@ describe('first figures from stored daily delivery', () => {
       expect(JSON.stringify(hit)).not.toContain('999')
     } finally { vi.restoreAllMocks() }
   })
+  it('accepts separately verified closed months and preserves the oldest contributing source time', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    const historical = { ...row, observedMonths: 6, oldestSyncedAt: '2026-07-02T00:00:00Z' }
+    const range = 'startDate=2026-06-01&endDate=2026-11-30&section=firstFigures'
+    try {
+      mocks.queryOne.mockResolvedValue({ verified: true })
+      mocks.queryRows.mockResolvedValueOnce([historical])
+      expect(await clientReportHandler(makeEvent(range))).toMatchObject({ state: 'hit', asOf: '2026-07-02T00:00:00.000Z',
+        freshnessAsOf: '2026-12-03T04:00:00.000Z', channelSummaries: expect.arrayContaining([expect.objectContaining({
+          key: 'google_pmax', freshnessAsOf: '2026-12-03T04:00:00.000Z', finalMonthOldestSyncedAt: '2026-12-03T04:00:00.000Z' })]) })
+      for (const override of [{ observedMonths: 5 }, { allMonthsClosed: false }, { lastMonthOldestSync: null },
+        { latestSyncedAt: '2026-12-12T00:00:00Z' }]) {
+        mocks.queryRows.mockResolvedValueOnce([{ ...historical, ...override }])
+        expect(await clientReportHandler(makeEvent(range))).toEqual({ state: 'miss' })
+      }
+    } finally { vi.restoreAllMocks() }
+  })
+  it('preserves globally refreshed sparse coverage but misses when a contributor is stale', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    const range = 'startDate=2026-06-01&endDate=2026-11-30&section=firstFigures'
+    try {
+      mocks.queryOne.mockResolvedValue({ verified: false })
+      mocks.queryRows.mockResolvedValueOnce([row])
+      expect(await clientReportHandler(makeEvent(range))).toMatchObject({ state: 'hit', asOf: '2026-12-03T04:00:00.000Z',
+        channelSummaries: expect.arrayContaining([expect.objectContaining({ observedDays: 11, expectedDays: 183 })]) })
+      mocks.queryRows.mockResolvedValueOnce([{ ...row, oldestSyncedAt: '2026-11-28T00:00:00Z' }])
+      expect(await clientReportHandler(makeEvent(range))).toEqual({ state: 'miss' })
+    } finally { vi.restoreAllMocks() }
+  })
   it('misses for absent, expired or unknown source time and propagates a failed query', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
     try {
       mocks.queryOne.mockResolvedValue({ verified: true })
-      for (const rows of [[], [{ ...row, oldestSyncedAt: null }], [{ ...row, oldestSyncedAt: '2026-11-09T03:00:00Z' }]]) {
+      for (const rows of [[], [{ ...row, oldestSyncedAt: null }], [{ ...row, oldestSyncedAt: '2026-11-09T03:00:00Z', lastMonthOldestSync: '2026-11-09T03:00:00Z' }]]) {
         mocks.queryRows.mockResolvedValueOnce(rows)
         expect(await clientReportHandler(makeEvent(url))).toEqual({ state: 'miss' })
       }

@@ -367,14 +367,22 @@ it('rechecks current dealer access on every snapshot and never returns a mismatc
   const input = { ...args, detail: 'firstFigures' as const }
   d.checkFigureScope = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('revoked'))
   const snapshot = { state: 'hit', clientId: args.clientId, startDate: args.startDate, endDate: args.endDate,
-    asOf: '2026-12-03T04:00:00Z', channelSummaries: [{ key: 'google_pmax', spend: 1984.9 }] }
+    asOf: '2026-12-03T04:00:00Z', freshnessAsOf: '2026-12-03T04:00:00Z', channelSummaries: [{ key: 'google_pmax', spend: 1984.9 }] }
   d.fetch = vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, endDate: '2026-12-02' })
-  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { state: 'hit', asOf: snapshot.asOf } })
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { state: 'hit', asOf: snapshot.asOf, freshnessAsOf: snapshot.freshnessAsOf } })
   expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ data: { state: 'miss' } })
   expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
   expect(d.fetch).toHaveBeenCalledTimes(2)
   expect(d.createAccess).toHaveBeenCalledTimes(2)
   expect(d.loadSources).not.toHaveBeenCalled()
+})
+
+it('misses a first-figures response lacking independent freshness evidence', async () => {
+  const d = deps()
+  d.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+  d.fetch = vi.fn().mockResolvedValue({ state: 'hit', clientId: args.clientId, startDate: args.startDate,
+    endDate: args.endDate, asOf: '2026-07-02T00:00:00Z', channelSummaries: [] })
+  expect(await getClientDefaultReport({ ...args, detail: 'firstFigures' }, ctx, d)).toMatchObject({ data: { state: 'miss' } })
 })
 
 it('uses the admitted actor for the report identity projection without loading unrelated diagnostics', async () => {
@@ -397,5 +405,26 @@ it('reads a dated SEO eligibility decision only after a fresh scope check', asyn
   expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: true, data: { eligibility: 'withheld' } })
   expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
   expect(d.checkFigureScope).toHaveBeenCalledTimes(3)
+  expect(d.loadSources).not.toHaveBeenCalled()
+})
+
+it('reads only scoped overview sources, preserves partial results and rechecks permission', async () => {
+  const d = deps()
+  d.checkFigureScope = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+  const core = { cover: { clientId: args.clientId, period: { startDate: args.startDate, endDate: args.endDate } }, channelSummaries: [] }
+  d.fetch = vi.fn(async (_token, url) => {
+    if (url.endsWith('/client-report')) return core
+    if (url.endsWith('/ga4-report')) return { mapped: true }
+    if (url.endsWith('/gbp-report')) throw new Error('unavailable')
+    return { rows: [] }
+  })
+  const input = { ...args, detail: 'overview' as const }
+  const result = await getClientDefaultReport(input, ctx, d)
+  expect(result).toMatchObject({ ok: true, data: { client: access.client, actorId: ctx.userId, detail: 'overview', core,
+    sources: { gbp: { available: false, data: null }, ga4Events: { available: true, data: { rows: [] } } } } })
+  expect(Object.keys((result.data as { sources: object }).sources).sort()).toEqual(
+    ['dealerContext', 'googlePmax', 'googleSearch', 'meta', 'gbp', 'googleCalls', 'ga4All', 'ga4Events', 'tiktok'].sort())
+  expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
+  expect(d.fetch).toHaveBeenCalledTimes(10)
   expect(d.loadSources).not.toHaveBeenCalled()
 })
