@@ -295,6 +295,7 @@ export async function getClientDefaultReport(
         startDate?: string
         endDate?: string
         asOf?: string
+        freshnessAsOf?: string
         channelSummaries?: unknown[]
       } | null
       if (snapshot?.state !== 'hit' || snapshot.clientId !== args.clientId
@@ -302,7 +303,7 @@ export async function getClientDefaultReport(
         || !snapshot.asOf || !Array.isArray(snapshot.channelSummaries)) {
         return ok({ state: 'miss' })
       }
-      return ok({ state: 'hit', actorId: ctx.userId, client: access.client, ...dates, asOf: snapshot.asOf,
+      return ok({ state: 'hit', actorId: ctx.userId, client: access.client, ...dates, asOf: snapshot.asOf, freshnessAsOf: snapshot.freshnessAsOf,
         detail: 'firstFigures', core: { channelSummaries: snapshot.channelSummaries }, sources: {} })
     }
     const fetchSource = (url: string, query: Record<string, unknown>) => timingId

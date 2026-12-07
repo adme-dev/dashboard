@@ -477,11 +477,13 @@ export default defineEventHandler(async (event) => {
       const unverified = key === 'meta' && !metaVerified
       if (!unverified && row && row.observedDays > 0) observedRows.push(row)
       const monetary = resolveChannelMonetary(unverified ? null : row ?? null)
+      const finalMonthSync = Date.parse(row?.lastMonthOldestSync ?? '')
       return {
         key, label, available: !unverified && !!row && row.observedDays > 0,
         observedDays: unverified ? null : row?.observedDays ?? 0, expectedDays,
         spend: monetary.spend, currency: monetary.currency,
         spendWithheldReason: unverified ? 'Meta account ownership is unverified.' : monetary.spendWithheldReason,
+        finalMonthOldestSyncedAt: unverified || !Number.isFinite(finalMonthSync) ? null : new Date(finalMonthSync).toISOString(),
         oldestSyncedAt: unverified ? null : row?.oldestSyncedAt ?? null
       }
     })
@@ -498,7 +500,8 @@ export default defineEventHandler(async (event) => {
     })
     if (!validTimes) return { state: 'miss' }
     const asOf = Math.min(...stamps)
-    if (asOf < periodClosed || asOf < recentCutoff) {
+    const monthly = asOf < periodClosed || asOf < recentCutoff
+    if (monthly) {
       // Older syncs require independent post-close evidence from every requested
       // month of each reported channel, including a recent final-month sync.
       const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
@@ -508,7 +511,11 @@ export default defineEventHandler(async (event) => {
       if (!verified) return { state: 'miss' }
     }
     return { state: 'hit', clientId: client.clientId, startDate, endDate,
-      asOf: new Date(asOf).toISOString(), channelSummaries: channels }
+      asOf: new Date(asOf).toISOString(),
+      freshnessAsOf: new Date(monthly ? Math.min(...observedRows.map(row => Date.parse(row.lastMonthOldestSync!))) : asOf).toISOString(),
+      channelSummaries: channels.map(channel => ({ ...channel, freshnessAsOf: channel.available && channel.oldestSyncedAt
+        ? (monthly ? channel.finalMonthOldestSyncedAt : new Date(channel.oldestSyncedAt).toISOString())
+        : null })) }
   }
   const timezone = await resolveClientTimezone(client.clientId)
   const today = formatTodayInTimezone(timezone)
@@ -565,8 +572,10 @@ export default defineEventHandler(async (event) => {
                )) AS "tiktokConnectedAccounts"`,
       [client.clientId, startDate, endDate]
     ),
-    queryOne<{ leads: number }>(
-      `SELECT COUNT(*)::int AS leads
+    queryOne<{ leads: number, firstReceiptOn: string | null }>(
+      `SELECT COUNT(*)::int AS leads,
+              (SELECT (MIN(r.created_at) AT TIME ZONE $4)::date::text FROM leads r
+                WHERE r.client_id = $1 AND r.deleted_at IS NULL) AS "firstReceiptOn"
        FROM leads l
        WHERE l.client_id = $1
          AND l.deleted_at IS NULL
@@ -1167,8 +1176,11 @@ export default defineEventHandler(async (event) => {
       period,
       expectedDays,
       // Unavailable (null), not zero, until a trusted lead source has delivered.
-      crmLeadsSelected: leadSource.connected ? (crmLeadsRow?.leads ?? 0) : null,
-      crmLeadSource: leadSource,
+      crmLeadsSelected: leadSource.connected && leadSource.lastReceiptAt && crmLeadsRow?.firstReceiptOn
+        && crmLeadsRow.firstReceiptOn <= endDate
+        ? crmLeadsRow.leads
+        : null,
+      crmLeadSource: { ...leadSource, firstReceiptOn: crmLeadsRow?.firstReceiptOn ?? null },
       ga4MappedProperties: mappedGa4Count,
       ga4PropertyNames: ga4Coverage?.propertyNames || [],
       metaAccountUnverified

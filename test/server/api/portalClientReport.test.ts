@@ -45,6 +45,7 @@ function mockBaselineDb(opts: {
   spendCoverage?: Array<Record<string, unknown>>
   ga4Coverage?: Record<string, unknown>
   leads?: number
+  firstReceiptOn?: string | null
   leadReceiptAt?: string | null
   metaAccountVerified?: boolean
   serverRouting?: Array<Record<string, unknown>>
@@ -72,7 +73,7 @@ function mockBaselineDb(opts: {
       gbpObservedDays: 0,
       gbpLatestSyncedAt: null
     })
-    .mockResolvedValueOnce({ leads: opts.leads ?? 14 })
+    .mockResolvedValueOnce({ leads: opts.leads ?? 14, firstReceiptOn: opts.firstReceiptOn === undefined ? '2026-10-01' : opts.firstReceiptOn })
     .mockResolvedValueOnce({ last_receipt_at: opts.leadReceiptAt === undefined ? '2026-10-20T01:00:00Z' : opts.leadReceiptAt })
     .mockResolvedValueOnce({ verified: opts.metaAccountVerified !== false })
 
@@ -164,6 +165,13 @@ describe('GET /api/portal/analytics/client-report', () => {
     }
     expect(res.cover.metaAccountUnverified).toBe(true)
     expect(res.channelSummaries.find(ch => ch.key === 'meta')?.statusNote).toBe('Meta unavailable (account unverified)')
+  })
+
+  it.each(['2026-11-01', null])('withholds pre-intake or unknown period counts despite a later receipt', async (firstReceiptOn) => {
+    mockBaselineDb({ leads: 0, firstReceiptOn, leadReceiptAt: '2026-11-03T12:00:00Z' })
+    expect(await clientReportHandler(makeEvent(octRange))).toMatchObject({
+      cover: { crmLeadsSelected: null, crmLeadSource: { connected: true, firstReceiptOn } }
+    })
   })
 
   it('keeps a genuine zero once a lead source has delivered', async () => {
@@ -585,7 +593,9 @@ describe('first figures from stored daily delivery', () => {
     try {
       mocks.queryOne.mockResolvedValue({ verified: true })
       mocks.queryRows.mockResolvedValueOnce([historical])
-      expect(await clientReportHandler(makeEvent(range))).toMatchObject({ state: 'hit', asOf: '2026-07-02T00:00:00.000Z' })
+      expect(await clientReportHandler(makeEvent(range))).toMatchObject({ state: 'hit', asOf: '2026-07-02T00:00:00.000Z',
+        freshnessAsOf: '2026-12-03T04:00:00.000Z', channelSummaries: expect.arrayContaining([expect.objectContaining({
+          key: 'google_pmax', freshnessAsOf: '2026-12-03T04:00:00.000Z', finalMonthOldestSyncedAt: '2026-12-03T04:00:00.000Z' })]) })
       for (const override of [{ observedMonths: 5 }, { allMonthsClosed: false }, { lastMonthOldestSync: null },
         { latestSyncedAt: '2026-12-12T00:00:00Z' }]) {
         mocks.queryRows.mockResolvedValueOnce([{ ...historical, ...override }])
