@@ -20,6 +20,21 @@ beforeEach(() => {
 })
 
 describe('designer slide workflow', () => {
+  it('saves a slide change across layouts that carry different obsolete slide IDs', async () => {
+    studio.state.sets.custom_300x250!.layers[0]!.slideId = 'old-square-slide'
+    studio.state.sets.custom_1080x1920!.layers[1]!.slideId = 'old-portrait-slide'
+    studio.changeSlides({ type: 'add', after: 1, id: 'new-slide' })
+    studio.changeSlides({ type: 'duration', index: 2, duration: 2 })
+    const canvas = studio.getCanvasData()
+    vi.stubGlobal('$fetch', vi.fn(async () => ({})))
+    await studio.saveProject()
+    studio.loadProject({ id: 'slides', name: 'Reloaded', canvasData: canvas } as BannerProject)
+    expect(studio.activeSlides.value.map(slide => slide.duration)).toEqual([6, 4, 2])
+    expect(canvas.custom_300x250!.layers[0]!.slideId).toBe('slide-1')
+    expect(canvas.custom_1080x1920!.layers[1]!.slideId).toBe('slide-2')
+    expect(studio.state.isDirty).toBe(false)
+  })
+
   it('applies all-layout slide edits atomically with one undo and redo, including save/reload', async () => {
     const original = studio.getCanvasData()
     studio.changeSlides({ type: 'duplicate', index: 0, id: 'new-copy' })

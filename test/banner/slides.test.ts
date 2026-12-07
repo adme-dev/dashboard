@@ -8,6 +8,30 @@ const layer = (id: number, startTime: number, endTime: number, extra: Partial<La
 const source = (): ArtboardState => ({ bgColor: '#ffffff', playback: { duration: 10, loopCount: 0 }, layers: [layer(1, 0, 6), layer(2, 6, 10), layer(3, 0, 10, { type: 'bg', clipToPresence: false }), layer(4, 0, 10, { type: 'audio', clipToPresence: false })] })
 
 describe('slide structure and retiming', () => {
+  it('recovers a stale slide reference when adding or adjusting slides on saved artwork', () => {
+    const board: ArtboardState = {
+      playback: { duration: 3.1, loopCount: 1 },
+      layers: [layer(1, 0, 3.1, { slideId: 'source-layout-slide' })]
+    }
+    expect(layerSlideId(board, board.layers[0]!)).toBe('slide-1')
+    const added = edit(board, { type: 'add', after: 0, id: 'new' })
+    expect(added.slides!.map(slide => slide.duration)).toEqual([3.1, 3])
+    expect(added.layers[0]).toMatchObject({ slideId: 'slide-1', startTime: 0, endTime: 3.1 })
+    expect(edit(added, { type: 'duration', index: 0, duration: 4 }).layers[0]!.endTime).toBe(4)
+    expect(board.layers[0]!.slideId).toBe('source-layout-slide')
+  })
+
+  it('keeps stale references that cross a cut shared and puts contained layers back on their slide', () => {
+    const board = source()
+    board.slides = resolveSlides(board)
+    board.layers[1]!.slideId = 'stale'
+    board.layers.push(layer(5, 5, 7, { slideId: 'stale' }))
+    expect(slidePoster(board, 'slide-2').layers.map(layer => layer.id)).toContain(2)
+    const moved = edit(board, { type: 'move', index: 1, to: 0 })
+    expect(moved.layers.find(layer => layer.id === 2)).toMatchObject({ slideId: 'slide-2', startTime: 0, endTime: 4 })
+    expect(moved.layers.find(layer => layer.id === 5)).toMatchObject({ slideId: undefined, startTime: 5, endTime: 7 })
+  })
+
   it('recovers a hard cut behind transparent import pre-roll and keeps the incoming artwork with its scene', () => {
     const board = source()
     const incoming = board.layers[1]!

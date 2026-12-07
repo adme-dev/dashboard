@@ -51,15 +51,20 @@ const isAudio = computed(() => props.layer.type === 'audio')
 const isKeyframe = computed(() => hasKeyframes(props.layer) && !props.phase?.nativeEntrance)
 const title = computed(() => isAudio.value ? 'Audio' : isMiddle.value ? 'Middle' : props.addAtEnd ? 'Build Out' : isKeyframe.value ? 'Animation' : selectedDirection.value === 'in' ? 'Build In' : 'Build Out')
 const directionLabel = computed(() => isMiddle.value ? 'middle' : selectedDirection.value === 'in' ? 'entrance' : 'exit')
-const presets = computed(() => (isMiddle.value ? MIDDLE_ANIMATIONS.filter(preset => !props.layer.motionPath?.length || !preset.properties.some(property => property === 'x' || property === 'y')) : selectedDirection.value === 'in' ? ANIM_IN : ANIM_OUT).filter(p => !(selectedDirection.value === 'out' && (props.addAtEnd || isKeyframe.value || placement.value === 'out') && p.id === 'none')).filter(p => p.label.toLowerCase().includes(search.value.trim().toLowerCase())))
+const directionPresets = computed(() => selectedDirection.value === 'in' ? ANIM_IN : ANIM_OUT)
+const presets = computed(() => (isMiddle.value ? MIDDLE_ANIMATIONS.filter(preset => !props.layer.motionPath?.length || !preset.properties.some(property => property === 'x' || property === 'y')) : directionPresets.value).filter(p => !(selectedDirection.value === 'out' && (props.addAtEnd || isKeyframe.value || placement.value === 'out') && p.id === 'none')).filter(p => p.label.toLowerCase().includes(search.value.trim().toLowerCase())))
 const selectedId = computed(() => selectedDirection.value === 'in' && props.layer.wordPop ? 'wordPop' : selectedDirection.value === 'in' ? props.layer.animIn : (props.layer.animOut ?? 'fadeOut'))
-const selectedLabel = computed(() => isAudio.value ? 'Sound' : isKeyframe.value ? describeKeyframeMotion(props.layer) : props.layer.reveal && selectedDirection.value === 'in' ? revealLabel(props.layer.reveal.type) : selectedId.value === 'wordPop' ? wordEntranceLabel(props.layer.wordPop?.variant) : ([...ANIM_IN, ...ANIM_OUT].find(p => p.id === selectedId.value)?.label ?? 'None'))
+const selectedLabel = computed(() => isAudio.value ? 'Sound' : isKeyframe.value ? describeKeyframeMotion(props.layer) : props.layer.reveal && selectedDirection.value === 'in' ? revealLabel(props.layer.reveal.type) : selectedId.value === 'wordPop' ? wordEntranceLabel(props.layer.wordPop?.variant) : (directionPresets.value.find(p => p.id === selectedId.value)?.label ?? 'None'))
 const stillHold = computed(() => props.phase?.kind === 'hold' && props.phase.label === 'Hold')
 const blockLabel = computed(() => stillHold.value ? 'On screen' : props.phase?.label ?? selectedLabel.value)
 const photoThumbnail = computed(() => stillHold.value && (props.layer.type === 'image' || (props.layer.type === 'bg' && props.layer.srcType !== 'video')) ? props.layer.src : undefined)
 const blockDescription = computed(() => props.phase ? `${blockLabel.value} · ${props.phase.start.toFixed(2)}–${props.phase.end.toFixed(2)}s` : blockLabel.value)
 const foreground = computed(() => props.phase?.kind === 'hold' ? 'var(--ui-text)' : '#ffffff')
-const iconFor = (id: string) => ({ none: 'circle-slash', fadeIn: 'blend', fadeOut: 'blend', slideL: 'arrow-left', slideR: 'arrow-right', slideU: 'arrow-up', slideD: 'arrow-down', zoomIn: 'zoom-in', zoomOut: 'zoom-out', spinIn: 'rotate-cw', spinOut: 'rotate-cw', bounceIn: 'corner-right-up', elastic: 'move-horizontal', kenBurns: 'scan', wordPop: 'whole-word' }[id] || 'sparkles')
+function iconFor(id: string) {
+  const arrow = directionPresets.value.find(preset => preset.id === id)?.icon
+  const directionIcons: Record<string, string> = { '←': 'arrow-left', '→': 'arrow-right', '↑': 'arrow-up', '↓': 'arrow-down' }
+  return directionIcons[arrow ?? ''] || ({ none: 'circle-slash', fadeIn: 'blend', fadeOut: 'blend', zoomIn: 'zoom-in', zoomOut: 'zoom-out', spinIn: 'rotate-cw', spinOut: 'rotate-cw', bounceIn: 'corner-right-up', elastic: 'move-horizontal', kenBurns: 'scan', wordPop: 'whole-word' }[id] || 'sparkles')
+}
 const propLabels: Record<KeyframeProperty, string> = { opacity: 'Opacity', x: 'Horizontal position', y: 'Vertical position', z: 'Depth', scaleX: 'Horizontal scale', scaleY: 'Vertical scale', rotation: 'Rotation', rotationX: 'X-axis rotation', rotationY: 'Y-axis rotation', blur: 'Blur radius', originY: 'Pivot Y' }
 const tracks = computed(() => (Object.keys(propLabels) as KeyframeProperty[]).filter(p => (p === 'originY' ? !!props.layer.textTilt : p === 'rotationX' ? !!(props.layer.textTilt || props.layer.imageFlipPerspective) : p !== 'z' || !!props.layer.imageFlipPerspective) && !(props.layer.motionPath?.length && ['x', 'y'].includes(p))).map(p => ({ label: propLabels[p], value: p })))
 const frames = computed(() => props.layer.keyframes?.[property.value] ?? [])
@@ -73,7 +78,7 @@ const easeOptions = computed(() => {
 })
 const canWordPop = computed(() => !isMiddle.value && selectedDirection.value === 'in' && props.layer.type === 'text' && !props.layer.textRuns?.length && 'words pop'.includes(search.value.trim().toLowerCase()))
 const duration = computed(() => state.sets[state.activeKey]?.playback?.duration ?? Math.max(3, props.layer.endTime ?? 3))
-const pendingLabel = computed(() => pending.value === 'wordPop' ? 'Words Pop' : [...ANIM_IN, ...ANIM_OUT].find(p => p.id === pending.value)?.label)
+const pendingLabel = computed(() => pending.value === 'wordPop' ? 'Words Pop' : directionPresets.value.find(p => p.id === pending.value)?.label)
 
 watch(open, async (value) => {
   if (!value) {
