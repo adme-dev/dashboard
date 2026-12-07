@@ -383,10 +383,12 @@ function readSpendCoverage(clientId: string, startDate: string, endDate: string,
               COALESCE(SUM(conversions), 0)::float8 AS conversions,
               CASE WHEN COUNT(synced_at) = COUNT(*) THEN MIN(synced_at)::text END AS "oldestSyncedAt",
               MAX(synced_at)::text AS "latestSyncedAt",
-              ${checkMonthlySync ? `BOOL_AND(synced_at IS NOT NULL AND synced_at >=
+              ${checkMonthlySync
+                ? `BOOL_AND(synced_at IS NOT NULL AND synced_at >=
                 ((date_trunc('month', spend_date::timestamp) + interval '1 month 1 day') AT TIME ZONE 'UTC')) AS "allMonthsClosed",
               COUNT(DISTINCT date_trunc('month', spend_date::timestamp))::int AS "observedMonths",
-              (MIN(synced_at) FILTER (WHERE spend_date >= date_trunc('month', $2::date::timestamp)::date))::text AS "lastMonthOldestSync",` : ''}
+              (MIN(synced_at) FILTER (WHERE spend_date >= date_trunc('month', $2::date::timestamp)::date))::text AS "lastMonthOldestSync",`
+                : ''}
               COALESCE(
                 array_agg(DISTINCT spend_date::text ORDER BY spend_date::text)
                   FILTER (WHERE COALESCE(spend, 0) > 0 OR COALESCE(impressions, 0) > 0),
@@ -483,21 +485,28 @@ export default defineEventHandler(async (event) => {
         oldestSyncedAt: unverified ? null : row?.oldestSyncedAt ?? null
       }
     })
-    // Each observed channel must have post-close evidence for every month. Partial
-    // day coverage is retained. Only the final month's evidence needs a recent sync.
-    const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
-    const monthCount = monthNumber(endDate) - monthNumber(startDate) + 1
+    // Sparse windows can still report their observed days if every contributing
+    // row was recently synced after the entire requested window closed.
     const now = Date.now()
-    const valid = observedRows.every(row => {
+    const recentCutoff = now - 7 * 86400000
+    const periodClosed = Date.parse(endDate + 'T00:00:00Z') + 2 * 86400000
+    if (!observedRows.length || now < periodClosed) return { state: 'miss' }
+    const stamps = observedRows.map(row => Date.parse(row.oldestSyncedAt ?? ''))
+    const validTimes = observedRows.every((row, i) => {
       const latest = Date.parse(row.latestSyncedAt ?? '')
-      const lastMonth = Date.parse(row.lastMonthOldestSync ?? '')
-      return row.allMonthsClosed === true && row.observedMonths === monthCount
-        && Number.isFinite(Date.parse(row.oldestSyncedAt ?? ''))
-        && Number.isFinite(latest) && latest <= now
-        && Number.isFinite(lastMonth) && lastMonth >= now - 7 * 86400000
+      return Number.isFinite(stamps[i]) && latest >= stamps[i]! && latest <= now
     })
-    if (!observedRows.length || !valid) return { state: 'miss' }
-    const asOf = Math.min(...observedRows.map(row => Date.parse(row.oldestSyncedAt!)))
+    if (!validTimes) return { state: 'miss' }
+    const asOf = Math.min(...stamps)
+    if (asOf < periodClosed || asOf < recentCutoff) {
+      // Older syncs require independent post-close evidence from every requested
+      // month of each reported channel, including a recent final-month sync.
+      const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
+      const monthCount = monthNumber(endDate) - monthNumber(startDate) + 1
+      const verified = observedRows.every(row => row.allMonthsClosed === true
+        && row.observedMonths === monthCount && Date.parse(row.lastMonthOldestSync ?? '') >= recentCutoff)
+      if (!verified) return { state: 'miss' }
+    }
     return { state: 'hit', clientId: client.clientId, startDate, endDate,
       asOf: new Date(asOf).toISOString(), channelSummaries: channels }
   }
@@ -942,8 +951,8 @@ export default defineEventHandler(async (event) => {
       statusNote: tiktok
         ? `${tiktok.observedDays}/${expectedDays} stored days`
         : (ga4Coverage?.tiktokConnectedAccounts ?? 0) > 0
-          ? 'No stored TikTok rows in period — open TikTok report to verify coverage'
-          : 'No TikTok Ads account connected for this dealer'
+            ? 'No stored TikTok rows in period — open TikTok report to verify coverage'
+            : 'No TikTok Ads account connected for this dealer'
     }
   ]
 

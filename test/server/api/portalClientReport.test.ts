@@ -593,11 +593,23 @@ describe('first figures from stored daily delivery', () => {
       }
     } finally { vi.restoreAllMocks() }
   })
+  it('preserves globally refreshed sparse coverage but misses when a contributor is stale', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
+    const range = 'startDate=2026-06-01&endDate=2026-11-30&section=firstFigures'
+    try {
+      mocks.queryOne.mockResolvedValue({ verified: false })
+      mocks.queryRows.mockResolvedValueOnce([row])
+      expect(await clientReportHandler(makeEvent(range))).toMatchObject({ state: 'hit', asOf: '2026-12-03T04:00:00.000Z',
+        channelSummaries: expect.arrayContaining([expect.objectContaining({ observedDays: 11, expectedDays: 183 })]) })
+      mocks.queryRows.mockResolvedValueOnce([{ ...row, oldestSyncedAt: '2026-11-28T00:00:00Z' }])
+      expect(await clientReportHandler(makeEvent(range))).toEqual({ state: 'miss' })
+    } finally { vi.restoreAllMocks() }
+  })
   it('misses for absent, expired or unknown source time and propagates a failed query', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-05T03:00:00Z'))
     try {
       mocks.queryOne.mockResolvedValue({ verified: true })
-      for (const rows of [[], [{ ...row, oldestSyncedAt: null }], [{ ...row, lastMonthOldestSync: '2026-11-09T03:00:00Z' }]]) {
+      for (const rows of [[], [{ ...row, oldestSyncedAt: null }], [{ ...row, oldestSyncedAt: '2026-11-09T03:00:00Z', lastMonthOldestSync: '2026-11-09T03:00:00Z' }]]) {
         mocks.queryRows.mockResolvedValueOnce(rows)
         expect(await clientReportHandler(makeEvent(url))).toEqual({ state: 'miss' })
       }
