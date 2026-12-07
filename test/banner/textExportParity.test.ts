@@ -11,12 +11,16 @@ import { DEFAULT_TEXT_DEPTH } from '~~/shared/bannerEffects'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('loads Anton Regular for saved Bold text in browser and server renders', () => {
+it('requests supported font weights separately in browser and server renders', () => {
   const headline = { id: 1, type: 'text', text: 'HAVAL H6 PHEV', fontFamily: 'Anton', fontWeight: 700, x: 0, y: 0, w: 300, h: 80, zIndex: 1 } as Layer
   const offer = { ...headline, id: 2, text: 'Offer', fontFamily: 'Inter', fontWeight: 400 }
+  const singleWeightRun = { ...offer, id: 3, textRuns: [{ text: 'Details', fontFamily: 'Bebas Neue', fontWeight: 600 }] }
+  const unlistedFont = { ...headline, id: 4, fontFamily: 'Special Elite', fontWeight: 700 }
+  const system = { ...headline, id: 5, fontFamily: 'Arial' }
   for (const build of [buildBannerHTML, serverBuilder]) {
-    const html = build('mrec', [headline, offer], { includeAnimations: false })
-    expect(html).toContain('family=Anton:wght@400&family=Inter:wght@400;700')
+    const html = build('mrec', [headline, offer, singleWeightRun, unlistedFont, system], { includeAnimations: false })
+    const links = Array.from(html.matchAll(/<link href="([^"]+)" rel="stylesheet">/g), ([, url]) => new URL(url!).searchParams.get('family'))
+    expect(links).toEqual(['Anton:wght@400', 'Inter:wght@400', 'Bebas Neue:wght@400', 'Special Elite', 'Special Elite:wght@700'])
     expect(html).toContain('font-weight:700')
     expect(build('mrec', [{ ...headline, fontWeight: 400 }])).toContain('family=Anton:wght@400&display=swap')
     const uploaded = build('mrec', [headline], {

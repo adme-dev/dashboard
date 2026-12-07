@@ -11,7 +11,7 @@ import type { ArtboardState } from '~~/app/types/banner-studio'
 import type { ExportCustomFont } from '~~/app/utils/banner-html-builder'
 import { enforceRateLimit } from '~~/server/utils/rateLimit'
 import { loadPublicBannerShare } from '~~/server/utils/banner/publicShare'
-import { bannerGoogleFontRevision } from '~~/shared/banner/fonts'
+import { bannerGoogleFontRevision } from '~~/shared/banner/googleFonts'
 
 /** Recheck the live link before reading even a previously cached artwork image. */
 export async function bannerShareImage(event: H3Event, load = () => loadPublicBannerShare(event), gallery = false, slideExport?: { index: number, scale: number, quality: number, time?: number }): Promise<Response> {

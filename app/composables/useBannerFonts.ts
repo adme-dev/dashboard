@@ -1,15 +1,12 @@
 import { computed, readonly, ref } from 'vue'
-import { ANTON_GOOGLE_FONT, bannerFontTargets, type BannerFontLayer, bannerFontFamily, bannerGoogleFontWeights, matchingBannerFontWeight, parseBannerFontTags as parseFontTags } from '~~/shared/banner/fonts'
+import { bannerFontTargets, type BannerFontLayer, bannerFontFamily, matchingBannerFontWeight, parseBannerFontTags as parseFontTags } from '~~/shared/banner/fonts'
+import { bannerGoogleFontUrls, collectBannerGoogleFonts, GOOGLE_FONTS, SYSTEM_FONTS, SYSTEM_FONT_FAMILIES, type GoogleFont } from '~~/shared/banner/googleFonts'
 
 // Google Fonts + Custom Font integration for Banner Studio
 // Embeds curated list of 120+ popular fonts with on-demand loading
 // Supports custom font uploads via R2 with @font-face injection
 
-export interface GoogleFont {
-  family: string
-  category: 'sans-serif' | 'serif' | 'display' | 'handwriting' | 'monospace' | 'custom'
-  weights: number[]
-}
+export type { GoogleFont } from '~~/shared/banner/googleFonts'
 
 export interface CustomFont {
   id: string
@@ -38,7 +35,7 @@ function isSafeUrl(url: string): boolean {
 }
 
 // Module-scope state (singleton)
-const loadedFonts = new Set<string>()
+const loadedFonts = new Map<string, Promise<void>>()
 const loadedCustomFonts = new Map<string, HTMLStyleElement>()
 
 function customFontKey(font: CustomFont): string {
@@ -77,126 +74,6 @@ function saveRecent() {
     // Storage may be unavailable; font selection still works in memory.
   }
 }
-
-// Top 120+ Google Fonts by popularity — compact embedded list
-const GOOGLE_FONTS: GoogleFont[] = [
-  // Sans-Serif
-  { family: 'Inter', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Roboto', category: 'sans-serif', weights: [300, 400, 500, 700, 900] },
-  { family: 'Open Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Montserrat', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Lato', category: 'sans-serif', weights: [300, 400, 700, 900] },
-  { family: 'Poppins', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Nunito', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Nunito Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Raleway', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Ubuntu', category: 'sans-serif', weights: [300, 400, 500, 700] },
-  { family: 'Rubik', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Work Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Manrope', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'DM Sans', category: 'sans-serif', weights: [400, 500, 700] },
-  { family: 'Barlow', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Barlow Condensed', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Barlow Semi Condensed', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Source Sans 3', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'PT Sans', category: 'sans-serif', weights: [400, 700] },
-  { family: 'Karla', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Cabin', category: 'sans-serif', weights: [400, 500, 600, 700] },
-  { family: 'Outfit', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Figtree', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Plus Jakarta Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Space Grotesk', category: 'sans-serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Archivo', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Archivo Black', category: 'sans-serif', weights: [400] },
-  { family: 'Oswald', category: 'sans-serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Titillium Web', category: 'sans-serif', weights: [300, 400, 600, 700, 900] },
-  { family: 'Mukta', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Quicksand', category: 'sans-serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Mulish', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Noto Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Fira Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Fira Sans Condensed', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Lexend', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Overpass', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Exo 2', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'IBM Plex Sans', category: 'sans-serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Roboto Condensed', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Bebas Neue', category: 'sans-serif', weights: [400] },
-  { ...ANTON_GOOGLE_FONT, weights: [...ANTON_GOOGLE_FONT.weights] },
-  { family: 'Kanit', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  // Serif
-  { family: 'Playfair Display', category: 'serif', weights: [400, 500, 600, 700, 800, 900] },
-  { family: 'Merriweather', category: 'serif', weights: [300, 400, 700, 900] },
-  { family: 'Lora', category: 'serif', weights: [400, 500, 600, 700] },
-  { family: 'PT Serif', category: 'serif', weights: [400, 700] },
-  { family: 'Noto Serif', category: 'serif', weights: [400, 700] },
-  { family: 'Libre Baskerville', category: 'serif', weights: [400, 700] },
-  { family: 'Cormorant Garamond', category: 'serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Crimson Text', category: 'serif', weights: [400, 600, 700] },
-  { family: 'EB Garamond', category: 'serif', weights: [400, 500, 600, 700, 800] },
-  { family: 'Bitter', category: 'serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'DM Serif Display', category: 'serif', weights: [400] },
-  { family: 'Josefin Slab', category: 'serif', weights: [300, 400, 500, 600, 700] },
-  { family: 'Spectral', category: 'serif', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Fraunces', category: 'serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Bodoni Moda', category: 'serif', weights: [400, 500, 600, 700, 800, 900] },
-  { family: 'Source Serif 4', category: 'serif', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'IBM Plex Serif', category: 'serif', weights: [300, 400, 500, 600, 700] },
-  // Display
-  { family: 'Abril Fatface', category: 'display', weights: [400] },
-  { family: 'Righteous', category: 'display', weights: [400] },
-  { family: 'Bungee', category: 'display', weights: [400] },
-  { family: 'Alfa Slab One', category: 'display', weights: [400] },
-  { family: 'Passion One', category: 'display', weights: [400, 700, 900] },
-  { family: 'Black Ops One', category: 'display', weights: [400] },
-  { family: 'Teko', category: 'display', weights: [300, 400, 500, 600, 700] },
-  { family: 'Fredoka', category: 'display', weights: [300, 400, 500, 600, 700] },
-  { family: 'Comfortaa', category: 'display', weights: [300, 400, 500, 600, 700] },
-  { family: 'Staatliches', category: 'display', weights: [400] },
-  { family: 'Russo One', category: 'display', weights: [400] },
-  { family: 'Permanent Marker', category: 'display', weights: [400] },
-  { family: 'Lilita One', category: 'display', weights: [400] },
-  { family: 'Lobster', category: 'display', weights: [400] },
-  { family: 'Pacifico', category: 'display', weights: [400] },
-  { family: 'Monoton', category: 'display', weights: [400] },
-  { family: 'Ultra', category: 'display', weights: [400] },
-  { family: 'Bowlby One SC', category: 'display', weights: [400] },
-  { family: 'Bungee Shade', category: 'display', weights: [400] },
-  { family: 'Audiowide', category: 'display', weights: [400] },
-  // Handwriting
-  { family: 'Dancing Script', category: 'handwriting', weights: [400, 500, 600, 700] },
-  { family: 'Caveat', category: 'handwriting', weights: [400, 500, 600, 700] },
-  { family: 'Great Vibes', category: 'handwriting', weights: [400] },
-  { family: 'Sacramento', category: 'handwriting', weights: [400] },
-  { family: 'Kalam', category: 'handwriting', weights: [300, 400, 700] },
-  { family: 'Indie Flower', category: 'handwriting', weights: [400] },
-  { family: 'Satisfy', category: 'handwriting', weights: [400] },
-  { family: 'Covered By Your Grace', category: 'handwriting', weights: [400] },
-  { family: 'Shadows Into Light', category: 'handwriting', weights: [400] },
-  { family: 'Alex Brush', category: 'handwriting', weights: [400] },
-  // Monospace
-  { family: 'Fira Code', category: 'monospace', weights: [300, 400, 500, 600, 700] },
-  { family: 'JetBrains Mono', category: 'monospace', weights: [300, 400, 500, 600, 700, 800] },
-  { family: 'Source Code Pro', category: 'monospace', weights: [300, 400, 500, 600, 700, 800, 900] },
-  { family: 'Roboto Mono', category: 'monospace', weights: [300, 400, 500, 600, 700] },
-  { family: 'Space Mono', category: 'monospace', weights: [400, 700] },
-  { family: 'IBM Plex Mono', category: 'monospace', weights: [300, 400, 500, 600, 700] },
-  { family: 'Inconsolata', category: 'monospace', weights: [300, 400, 500, 600, 700, 800, 900] }
-]
-
-// System fonts (always available, no loading needed)
-const SYSTEM_FONTS: GoogleFont[] = [
-  { family: 'Arial', category: 'sans-serif', weights: [400, 700] },
-  { family: 'Helvetica', category: 'sans-serif', weights: [400, 700] },
-  { family: 'Georgia', category: 'serif', weights: [400, 700] },
-  { family: 'Times New Roman', category: 'serif', weights: [400, 700] },
-  { family: 'Courier New', category: 'monospace', weights: [400, 700] },
-  { family: 'Verdana', category: 'sans-serif', weights: [400, 700] },
-  { family: 'Trebuchet MS', category: 'sans-serif', weights: [400, 700] },
-  { family: 'Impact', category: 'sans-serif', weights: [400] }
-]
-
-const SYSTEM_FONT_FAMILIES = new Set(SYSTEM_FONTS.map(f => f.family))
 
 export const FONT_CATEGORIES = [
   { label: 'All', value: 'all' },
@@ -302,23 +179,25 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     if (custom.length) return Promise.all(custom.map(loadCustomFont)).then(() => {})
     if (SYSTEM_FONT_FAMILIES.has(family)) return Promise.resolve()
 
-    const wts = bannerGoogleFontWeights(family, weights?.length ? weights : [400, 700])
-    const key = JSON.stringify([family, wts])
-    if (loadedFonts.has(key)) return Promise.resolve()
-    loadedFonts.add(key)
-
-    const familyParam = family.replace(/ /g, '+')
-    const wgts = wts.join(';')
-    const url = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${wgts}&display=swap`
-
-    return new Promise<void>((resolve) => {
-      const link = document.createElement('link')
-      link.rel = 'stylesheet'
-      link.href = url
-      link.onload = () => resolve()
-      link.onerror = () => resolve() // graceful degradation
-      document.head.appendChild(link)
-    })
+    const urls = bannerGoogleFontUrls(family, weights?.length ? weights : [400, 700])
+    return Promise.all(urls.map(url => {
+      const pending = loadedFonts.get(url)
+      if (pending) return pending
+      const load = new Promise<void>((resolve) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        link.onload = () => resolve()
+        link.onerror = () => {
+          loadedFonts.delete(url)
+          link.remove()
+          resolve()
+        }
+        document.head.appendChild(link)
+      })
+      loadedFonts.set(url, load)
+      return load
+    })).then(() => {})
   }
 
   /** Track recently used fonts */
@@ -415,19 +294,6 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     }
   }
 
-  /** Get unique Google font families from a layer set (excludes custom + system) */
-  function getUsedFonts(layers: BannerFontLayer[]): Map<string, Set<number>> {
-    const fonts = new Map<string, Set<number>>()
-    for (const l of bannerFontTargets(layers)) {
-      if (!l.fontFamily || l.fontAssetId) continue
-      if (SYSTEM_FONT_FAMILIES.has(l.fontFamily)) continue
-      if (isCustomFont(l.fontFamily)) continue // custom fonts handled separately
-      if (!fonts.has(l.fontFamily)) fonts.set(l.fontFamily, new Set())
-      fonts.get(l.fontFamily)!.add(l.fontWeight || 400)
-    }
-    return fonts
-  }
-
   /** Get custom fonts used in layers (for HTML export @font-face generation) */
   function getUsedCustomFonts(layers: BannerFontLayer[]): CustomFont[] {
     const targets = bannerFontTargets(layers)
@@ -478,25 +344,9 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     }).join('\n')
   }
 
-  /** Build Google Fonts CSS URL for HTML export */
-  function buildGoogleFontsUrl(layers: BannerFontLayer[]): string {
-    const fonts = getUsedFonts(layers)
-    if (fonts.size === 0) return ''
-
-    const families = Array.from(fonts.entries())
-      .map(([family, weights]) => {
-        const fam = family.replace(/ /g, '+')
-        const wts = bannerGoogleFontWeights(family, Array.from(weights).sort((a, b) => a - b)).join(';')
-        return `family=${fam}:wght@${wts}`
-      })
-      .join('&')
-
-    return `https://fonts.googleapis.com/css2?${families}&display=swap`
-  }
-
   /** Load all fonts used in layers (for editor preview) */
   function loadUsedFonts(layers: BannerFontLayer[]) {
-    const fonts = getUsedFonts(layers)
+    const fonts = collectBannerGoogleFonts(layers, new Set(visibleFonts.value.map(font => font.name)))
     for (const [family, weights] of fonts) {
       loadFont(family, Array.from(weights))
     }
@@ -523,11 +373,9 @@ export function useBannerFonts(clientScope?: () => string | null | undefined) {
     refreshCustomFonts,
     uploadCustomFont,
     deleteCustomFont,
-    getUsedFonts,
     getUsedCustomFonts,
     getExportCustomFonts,
     buildCustomFontsCss,
-    buildGoogleFontsUrl,
     loadUsedFonts
   }
 }

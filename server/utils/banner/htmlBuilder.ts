@@ -8,7 +8,8 @@ import { addBannerTextMotion } from '~~/shared/bannerTextMotion.mjs'
 import { bannerSlideGroups } from '~~/shared/bannerSlideFade'
 import { mediaMaskCss, revealCommands, safeWordEntrance, wordEntranceSteps, REVEAL_WRAPPER_STYLE, REVEAL_GLOW_STYLE, revealContentStyle } from '~~/shared/bannerImportedMotion'
 import { bannerAnimationTiming } from '~~/app/utils/banner-animation-timing'
-import { bannerFontFamily, bannerFontTargets, bannerGoogleFontWeights } from '~~/shared/banner/fonts'
+import { bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
+import { buildBannerGoogleFontLinks } from '~~/shared/banner/googleFonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
 import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerVideoMediaTimeScript } from '~~/shared/bannerVideoClock'
@@ -35,8 +36,6 @@ function usesCustomEase(layers: any[]): boolean {
 }
 
 
-const SYSTEM_FONTS = new Set(['Arial', 'Helvetica', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS', 'Impact'])
-
 /** Custom font data for HTML export */
 export interface ExportCustomFont {
   id?: string
@@ -44,28 +43,6 @@ export interface ExportCustomFont {
   url: string
   format: string // woff2, woff, truetype, opentype
   weight: number
-}
-
-/** Build dynamic Google Fonts <link> based on fonts actually used in layers (excludes custom fonts) */
-function buildFontLink(layers: Layer[], customFontFamilies: Set<string>): string {
-  const fonts = new Map<string, Set<number>>()
-  for (const l of bannerFontTargets(layers)) {
-    if (!l.fontFamily || l.fontAssetId || SYSTEM_FONTS.has(l.fontFamily)) continue
-    if (customFontFamilies.has(l.fontFamily)) continue // handled by @font-face
-    if (!fonts.has(l.fontFamily)) fonts.set(l.fontFamily, new Set())
-    fonts.get(l.fontFamily)!.add(l.fontWeight || 400)
-    // Also include common weights for flexibility
-    fonts.get(l.fontFamily)!.add(700)
-  }
-  if (fonts.size === 0) return ''
-  const families = Array.from(fonts.entries())
-    .map(([family, weights]) => {
-      const fam = family.replace(/ /g, '+')
-      const wts = bannerGoogleFontWeights(family, Array.from(weights).sort((a, b) => a - b)).join(';')
-      return `family=${fam}:wght@${wts}`
-    })
-    .join('&')
-  return `<link href="https://fonts.googleapis.com/css2?${families}&display=swap" rel="stylesheet">`
 }
 
 /** Validate URL is safe for CSS injection */
@@ -692,7 +669,7 @@ export function buildBannerHTML(
 <meta name="ad.size" content="width=${fmt.w},height=${fmt.h}">
 ${gsapScript}
 ${motionPathScript}${customEaseScript}
-${buildFontLink(layers, customFontFamilies)}
+${buildBannerGoogleFontLinks(layers, customFontFamilies)}
 <style>
 ${buildCustomFontFaces(layers, customFonts)}
 * { margin: 0; padding: 0; box-sizing: border-box; }

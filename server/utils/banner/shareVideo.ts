@@ -11,7 +11,7 @@ import { canRetryBannerJob, RESERVE_BANNER_RETRY_SQL } from '~~/server/utils/ban
 import { queryOneFresh } from '~~/server/utils/db'
 import { enforceRateLimit } from '~~/server/utils/rateLimit'
 import { deliverBannerVideo } from '~~/server/utils/banner/videoDelivery'
-import { bannerGoogleFontRevision } from '~~/shared/banner/fonts'
+import { bannerGoogleFontRevision } from '~~/shared/banner/googleFonts'
 
 type Share = Awaited<ReturnType<typeof loadPublicBannerShare>>
 export interface BannerPreviewAccess { load: () => Promise<Share>, basePath: string }
