@@ -527,6 +527,27 @@ describe('Live Meta detail endpoint (meta-campaign-detail.get)', () => {
     expect(res.coverageNotes.some(n => n.includes('split by historical scope window'))).toBe(true)
   })
 
+  it('overlaps two independent windows, preserves their scopes and stops on a failed pair', async () => {
+    const windows = ['07', '08', '09'].map((month, i) => ({
+      start: `2026-${month}-01`, end: `2026-${month}-28`, ids: [String(i + 1)]
+    }))
+    mocks.queryRows.mockResolvedValue([activeScope({ windows })])
+    const first = Promise.withResolvers<{ data: unknown[] }>()
+    const second = Promise.withResolvers<{ data: unknown[] }>()
+    mocks.ofetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const pending = detail(makeEvent('startDate=2026-07-01&endDate=2026-09-28&detail=campaign'))
+    const failed = expect(pending).rejects.toMatchObject({ statusCode: 502 })
+    await vi.waitFor(() => expect(mocks.ofetch).toHaveBeenCalledTimes(2))
+    for (const [i, call] of mocks.ofetch.mock.calls.entries()) {
+      expect(JSON.parse(call[1].query.filtering)[0].value).toEqual(windows[i]!.ids)
+      expect(JSON.parse(call[1].query.time_range)).toEqual({ since: windows[i]!.start, until: windows[i]!.end })
+    }
+    second.resolve({ data: [{ campaign_id: '2', spend: '10' }] })
+    first.reject(new Error('provider unavailable'))
+    await failed
+    expect(mocks.ofetch).toHaveBeenCalledTimes(2)
+  })
+
   it('flags an empty live read as unavailable (not zero) when stored Meta delivery exists for the window', async () => {
     mocks.queryRows.mockResolvedValue([activeScope({
       windows: [{ start: '2026-10-01', end: '2026-10-31', ids: ['111', '222'], storedSpend: 3951.6, storedImpressions: 98481 }]
