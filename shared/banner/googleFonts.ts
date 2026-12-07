@@ -170,4 +170,3 @@ export function buildBannerGoogleFontLinks(layers: readonly BannerFontLayer[], c
 export function bannerGoogleFontRevision(layers: readonly BannerFontLayer[], customFamilies: ReadonlySet<string>): number | undefined {
   return collectBannerGoogleFonts(layers, customFamilies).size ? 1 : undefined
 }
-
