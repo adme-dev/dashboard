@@ -79,6 +79,22 @@ describe('client report print loader', () => {
     expect(h.calls.filter(c => c === 'first-party-activity').length).toBe(1)
   })
 
+  it('starts Meta detail while unrelated first-party and audience reads are pending', async () => {
+    const h = harness()
+    const done = loadClientReportPrintSources(h.fetcher, dates, dates, () => true, { visual: true })
+    await h.settle('client-report', { channelSummaries: [{ key: 'meta', observedDays: 2 }] })
+    await h.settle('meta-campaign-report', { rows: [
+      { level: 'Total', period: 'Selected', observedDays: 2, start: dates.startDate, end: dates.endDate }
+    ] })
+    expect(h.calls).toEqual(expect.arrayContaining([
+      'meta-campaign-detail:actions', 'meta-campaign-detail:account', 'meta-campaign-detail:campaign'
+    ]))
+    for (const [key, request] of h.pending) {
+      if (key !== 'client-report' && key !== 'meta-campaign-report') request.resolve({})
+    }
+    expect((await done)?.audience.status).toBe('fulfilled')
+  })
+
   it('keeps the channel-report gates: early detail is discarded when channels show no rows', async () => {
     const h = harness()
     const done = loadClientReportPrintSources(h.fetcher, dates, dates)
