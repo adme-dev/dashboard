@@ -179,7 +179,7 @@ export async function loadMonthlyLandingPageViews(sources: ScopeSource[]): Promi
 
 export function applyLandingPageViews(rows: AudienceTrajectoryRow[], views: Map<string, number> | null): { rows: AudienceTrajectoryRow[], resolved: boolean } {
   if (!views) return { rows, resolved: false }
-  const next = rows.map(row => {
+  const next = rows.map((row) => {
     const needsMeta = row.metaSpend > 0 || row.metaClicks > 0
     if (!needsMeta) return { ...row, metaLandingPageViews: 0 }
     if (!views.has(row.month)) return { ...row, metaLandingPageViews: null }
@@ -280,7 +280,7 @@ export async function getClientReportAudience(input: {
      ORDER BY 1`
 
   const demandParams = [input.clientId, input.startDate, input.endDate, input.timezone]
-  const [modelRows, unitRows, sessionRows, spendRows, metaSources] = await Promise.all([
+  const [modelRows, unitRows, sessionRows, spendRows, views] = await Promise.all([
     queryRows<{ label: string, views: number }>(modelSql, demandParams),
     queryRows<{ stock_ref: string, views: number, vehicle_name: string | null, make: string | null, model: string | null }>(unitSql, demandParams),
     queryRows<{ bucket: string, device: string, sessions: number }>(sessionSql, demandParams),
@@ -338,10 +338,9 @@ export async function getClientReportAudience(input: {
        AND snap.campaign_ids_key = m.campaign_ids_key
       LEFT JOIN social_connections sc ON sc.id = m.connection_id AND sc.platform = 'meta'
       GROUP BY sc.id, sc.account_id, sc.metadata, sc.status, sc.access_token, sc.token_expires_at
-    `, [input.clientId, trendStart, input.endDate])
+    `, [input.clientId, trendStart, input.endDate]).then(loadMonthlyLandingPageViews)
   ])
 
-  const views = await loadMonthlyLandingPageViews(metaSources)
   const trajectory = applyLandingPageViews(mapTrajectoryRows(spendRows), views)
 
   return {

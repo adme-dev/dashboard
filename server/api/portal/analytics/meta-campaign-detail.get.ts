@@ -48,6 +48,22 @@ interface ScopedMetaConnection {
   windows: MetaScopeWindow[]
 }
 
+// A window can open three campaign fallback requests. Two windows keep the
+// per-request Graph concurrency bounded while preserving monthly ownership.
+async function* readScopedWindows(windows: MetaScopeWindow[], actId: string, accessToken: string, detail: MetaReportDetail) {
+  const batchSize = 2
+  for (let i = 0; i < windows.length; i += batchSize) {
+    const batch = windows.slice(i, i + batchSize)
+    const reads = await Promise.all(batch.map(async window => ({
+      window,
+      result: await fetchMetaReportInsights({
+        actId, accessToken, detail, since: window.start, until: window.end, campaignIds: window.ids
+      })
+    })))
+    yield* reads
+  }
+}
+
 const METRIC_COLUMNS = [
   'Spend',
   'Impressions',
@@ -347,16 +363,7 @@ export default defineEventHandler(async (event) => {
 
       const actId = formatMetaActId(source.account_id, source.metadata)
 
-      for (const w of windows) {
-        const result = await fetchMetaReportInsights({
-          actId,
-          accessToken: source.access_token,
-          detail,
-          since: w.start,
-          until: w.end,
-          campaignIds: w.ids
-        })
-
+      for await (const { window: w, result } of readScopedWindows(windows, actId, source.access_token, detail)) {
         if (result.rows.length === 0 && hasStoredMetaDelivery(w)) {
           const syncedFallback = resolveSyncedMetaDetailFallback(detail, w)
           if (syncedFallback) {

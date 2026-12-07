@@ -453,7 +453,11 @@ export async function getFirstPartyActivityReport(input: {
               AND ${buildClientCondition(1)}
             GROUP BY ms.period, ms.campaign_id HAVING COUNT(DISTINCT ms.campaign_name) = 1
          ), base AS MATERIALIZED (
-           SELECT e.id, e.anon_id, e.session_id, e.event_name, e.event_data,
+           SELECT e.id, e.anon_id, e.session_id, e.event_name,
+                  CASE WHEN e.event_name = 'engagement' THEN e.event_data->>'duration' END AS duration_text,
+                  CASE WHEN e.event_name = 'scroll' THEN e.event_data->>'depth' END AS depth_text,
+                  CASE WHEN e.event_name = 'form_submit' THEN e.event_data->>'capture_source' END AS capture_source,
+                  CASE WHEN e.event_name = 'form_submit' THEN e.event_data->>'lead_eligible' END AS lead_eligible,
                   COALESCE(e.occurred_at, e.received_at) AS at,
                   NULLIF(LEFT(TRIM(e.utm_source), 80), '') AS utm_source,
                   NULLIF(LEFT(TRIM(e.utm_medium), 80), '') AS utm_medium,
@@ -471,15 +475,15 @@ export async function getFirstPartyActivityReport(input: {
                   NOT (${clean}) AS is_noise
              FROM tracking_events e
              LEFT JOIN campaign_map cm ON cm.period = to_char(e.received_at AT TIME ZONE $4, 'YYYY-MM')
-               AND cm.campaign_id = substring(split_part(e.page_url, '#', 1) from '[?&]gad_campaignid=([0-9]+)(?:&|$)')
-               AND e.utm_campaign ~ '^[{][^{}]+[}]$'
-               AND (lower(e.utm_source) = 'google' OR e.gclid IS NOT NULL OR e.gbraid IS NOT NULL OR e.wbraid IS NOT NULL)
+               AND cm.campaign_id = CASE WHEN e.utm_campaign ~ '^[{][^{}]+[}]$'
+                 AND (lower(e.utm_source) = 'google' OR e.gclid IS NOT NULL OR e.gbraid IS NOT NULL OR e.wbraid IS NOT NULL)
+                 THEN substring(split_part(e.page_url, '#', 1) from '[?&]gad_campaignid=([0-9]+)(?:&|$)') END
             WHERE e.client_id = $1 AND ${eventWindow}
          ), c AS (
            SELECT * FROM base WHERE NOT is_noise
          ), session_engagement AS (
-           SELECT session_id, MAX(CASE WHEN event_data->>'duration' ~ '^[0-9]+(\\.[0-9]+)?$'
-                                       THEN (event_data->>'duration')::numeric END) AS max_duration
+           SELECT session_id, MAX(CASE WHEN duration_text ~ '^[0-9]+(\\.[0-9]+)?$'
+                                       THEN (duration_text)::numeric END) AS max_duration
              FROM c WHERE event_name = 'engagement' AND session_id IS NOT NULL
             GROUP BY session_id
          ), first_touch AS (
@@ -505,7 +509,7 @@ export async function getFirstPartyActivityReport(input: {
                   COUNT(*) FILTER (WHERE c.event_name = 'vehicle_view')::int AS "vehicleViews",
                   COUNT(DISTINCT se.session_id) FILTER (WHERE se.max_duration > 0)::int AS "engagedVisits",
                   COUNT(*) FILTER (WHERE c.event_name = 'phone_click')::int AS "phoneTaps",
-                  COUNT(*) FILTER (WHERE c.event_name = 'form_submit' AND COALESCE(c.event_data->>'capture_source', '') <> 'explicit_provider_bridge')::int AS "formSubmits"
+                  COUNT(*) FILTER (WHERE c.event_name = 'form_submit' AND COALESCE(c.capture_source, '') <> 'explicit_provider_bridge')::int AS "formSubmits"
              FROM assigned a JOIN c USING (session_id) LEFT JOIN session_engagement se USING (session_id)
             GROUP BY a.channel
          ), source_groups AS (
@@ -541,13 +545,13 @@ export async function getFirstPartyActivityReport(input: {
                 (SELECT COUNT(*)::int FROM session_engagement WHERE max_duration > 0) AS engaged_sessions,
                 (SELECT ROUND(AVG(max_duration))::int FROM session_engagement WHERE max_duration > 0) AS avg_engaged_seconds,
                 COUNT(DISTINCT session_id) FILTER (WHERE event_name = 'scroll'
-                  AND event_data->>'depth' ~ '^[0-9]+(\\.[0-9]+)?$' AND (event_data->>'depth')::numeric >= 75)::int AS sessions_scrolled_75,
+                  AND depth_text ~ '^[0-9]+(\\.[0-9]+)?$' AND (depth_text)::numeric >= 75)::int AS sessions_scrolled_75,
                 COUNT(*) FILTER (WHERE event_name = 'form_submit'
-                  AND COALESCE(event_data->>'capture_source', '') <> 'explicit_provider_bridge')::int AS form_submits,
-                COUNT(*) FILTER (WHERE event_name = 'form_submit' AND event_data->>'lead_eligible' = 'true'
-                  AND COALESCE(event_data->>'capture_source', '') <> 'explicit_provider_bridge')::int AS contact_form_submits,
+                  AND COALESCE(capture_source, '') <> 'explicit_provider_bridge')::int AS form_submits,
+                COUNT(*) FILTER (WHERE event_name = 'form_submit' AND lead_eligible = 'true'
+                  AND COALESCE(capture_source, '') <> 'explicit_provider_bridge')::int AS contact_form_submits,
                 COUNT(*) FILTER (WHERE event_name = 'generate_lead'
-                  OR (event_name = 'form_submit' AND event_data->>'capture_source' = 'explicit_provider_bridge'))::int AS browser_successes,
+                  OR (event_name = 'form_submit' AND capture_source = 'explicit_provider_bridge'))::int AS browser_successes,
                 COUNT(*) FILTER (WHERE event_name = 'page_view' AND has_utm)::int AS pv_utm,
                 COUNT(*) FILTER (WHERE event_name = 'page_view' AND has_click)::int AS pv_click,
                 COUNT(*) FILTER (WHERE event_name = 'page_view' AND has_utm AND has_click)::int AS pv_both,
