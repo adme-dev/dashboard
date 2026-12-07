@@ -11,6 +11,7 @@ import { canRetryBannerJob, RESERVE_BANNER_RETRY_SQL } from '~~/server/utils/ban
 import { queryOneFresh } from '~~/server/utils/db'
 import { enforceRateLimit } from '~~/server/utils/rateLimit'
 import { deliverBannerVideo } from '~~/server/utils/banner/videoDelivery'
+import { bannerGoogleFontRevision } from '~~/shared/banner/googleFonts'
 
 type Share = Awaited<ReturnType<typeof loadPublicBannerShare>>
 export interface BannerPreviewAccess { load: () => Promise<Share>, basePath: string }
@@ -27,14 +28,19 @@ function canonical(value: unknown): string {
 /** Content-addressed across links; changing saved artwork or fonts creates a new job. */
 export function bannerShareVideoPlans(share: Share) {
   const canvas: Record<string, ArtboardState> = typeof share.project.canvasData === 'string' ? JSON.parse(share.project.canvasData) : share.project.canvasData as Record<string, ArtboardState>
+  const customFamilies = new Set(share.fonts.map(font => font.name))
   return Object.entries(canvas || {}).map(([key, board]) => {
     const format = resolveBannerFormat(key)
     const duration = Math.max(board?.playback?.duration || 0, estimateBannerDuration(board?.layers || []))
-    const revision = createHash('sha256').update(canonical({ project: share.project.id, key, board, fonts: [...share.fonts].sort((a, b) => a.url.localeCompare(b.url)), profile: PROFILE })).digest('hex')
-    const id = `${revision.slice(0, 8)}-${revision.slice(8, 12)}-5${revision.slice(13, 16)}-a${revision.slice(17, 20)}-${revision.slice(20, 32)}`
     const invalidFormat = !format || !Array.isArray(board?.layers) || format.w > 2000 || format.h > 2000 || format.w % 2 !== 0 || format.h % 2 !== 0 || !Number.isFinite(duration)
     const unsupported = invalidFormat || duration > 30
     const canAttachVideo = !invalidFormat && duration > 30 && duration <= 90
+    const fontRevision = unsupported ? undefined : bannerGoogleFontRevision(board.layers, customFamilies)
+    const revision = createHash('sha256').update(canonical({
+      project: share.project.id, key, board, fonts: [...share.fonts].sort((a, b) => a.url.localeCompare(b.url)), profile: PROFILE,
+      ...(fontRevision === undefined ? {} : { fontRevision })
+    })).digest('hex')
+    const id = `${revision.slice(0, 8)}-${revision.slice(8, 12)}-5${revision.slice(13, 16)}-a${revision.slice(17, 20)}-${revision.slice(20, 32)}`
     return { key, board, revision, id, duration, width: format?.w || 0, height: format?.h || 0, unsupported, canAttachVideo }
   })
 }
