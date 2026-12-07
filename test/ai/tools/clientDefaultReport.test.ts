@@ -377,6 +377,14 @@ it('rechecks current dealer access on every snapshot and never returns a mismatc
   expect(d.loadSources).not.toHaveBeenCalled()
 })
 
+it('misses a first-figures response lacking independent freshness evidence', async () => {
+  const d = deps()
+  d.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+  d.fetch = vi.fn().mockResolvedValue({ state: 'hit', clientId: args.clientId, startDate: args.startDate,
+    endDate: args.endDate, asOf: '2026-07-02T00:00:00Z', channelSummaries: [] })
+  expect(await getClientDefaultReport({ ...args, detail: 'firstFigures' }, ctx, d)).toMatchObject({ data: { state: 'miss' } })
+})
+
 it('uses the admitted actor for the report identity projection without loading unrelated diagnostics', async () => {
   const deps = { inspect: vi.fn(), inspectGenerationSpend: vi.fn(), inspectDataSyncRuns: vi.fn() }
   const result = await getCapabilities({ projection: 'identity' }, ctx, deps)

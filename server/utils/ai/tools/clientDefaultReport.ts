@@ -300,7 +300,7 @@ export async function getClientDefaultReport(
       } | null
       if (snapshot?.state !== 'hit' || snapshot.clientId !== args.clientId
         || snapshot.startDate !== args.startDate || snapshot.endDate !== args.endDate
-        || !snapshot.asOf || !Array.isArray(snapshot.channelSummaries)) {
+        || !snapshot.asOf || !snapshot.freshnessAsOf || !Array.isArray(snapshot.channelSummaries)) {
         return ok({ state: 'miss' })
       }
       return ok({ state: 'hit', actorId: ctx.userId, client: access.client, ...dates, asOf: snapshot.asOf, freshnessAsOf: snapshot.freshnessAsOf,
