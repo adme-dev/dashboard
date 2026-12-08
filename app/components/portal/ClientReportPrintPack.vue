@@ -260,8 +260,8 @@ export interface ClientReportPrintPackData {
       period: {
         startDate: string
         endDate: string
-        prevStart: string
-        prevEnd: string
+        prevStart: string | null
+        prevEnd: string | null
         isFullCalendarMonth: boolean
       }
       expectedDays: number
@@ -1034,7 +1034,7 @@ const audienceModel = computed(() => {
           <div class="print-period-dates">
             {{ pack.core.cover.period.startDate }} – {{ pack.core.cover.period.endDate }}
           </div>
-          <div class="print-period-meta">
+          <div v-if="pack.core.cover.period.prevStart && pack.core.cover.period.prevEnd" class="print-period-meta">
             Compared with {{ pack.core.cover.period.prevStart }} – {{ pack.core.cover.period.prevEnd }}
           </div>
           <div class="print-period-meta">

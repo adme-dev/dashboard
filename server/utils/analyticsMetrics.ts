@@ -146,7 +146,10 @@ export function formatCompact(value: number): string {
 /** Resolve one reporting owner. Conflicting or unresolved mappings at the
  * winning priority suppress the row for every client. */
 export function buildClientCondition(paramIdx: number): string {
-  return `($${paramIdx}::uuid = (
+  return `($${paramIdx}::uuid = ${reportingOwnerSql})`
+}
+
+export const reportingOwnerSql = `(
     SELECT CASE WHEN COUNT(owner) = COUNT(*) AND COUNT(DISTINCT owner) = 1
                 THEN MIN(owner::text)::uuid END
     FROM (
@@ -175,8 +178,7 @@ export function buildClientCondition(paramIdx: number): string {
         WHERE sc.id = ms.connection_id AND sc.client_id IS NOT NULL
           AND sc.attribution_hold IS NOT TRUE
     ) candidates GROUP BY priority ORDER BY priority LIMIT 1
-  ))`
-}
+  )`
 
 /**
  * Inclusive day-window WHERE fragment for the daily_spend grain.

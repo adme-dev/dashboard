@@ -22,7 +22,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('~~/server/utils/clientAuth', () => ({ requireClientAuth: mocks.auth }))
 vi.mock('~~/server/utils/db', () => ({
   queryRowsFresh: mocks.queryRows,
-  queryOneFresh: mocks.queryOne,
+  queryOneFresh: (sql: string, params: unknown[]) =>
+    sql.includes('FROM paid_campaign_report_grants g') ? Promise.resolve(null) : mocks.queryOne(sql, params),
   queryRows: mocks.queryRows,
   queryOne: mocks.queryOne
 }))

@@ -1,12 +1,13 @@
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { queryOne, queryRows } from '~~/server/utils/db'
+import { queryOne, queryRows, queryRowsFresh } from '~~/server/utils/db'
 import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { PORTAL_VISIBLE_LEADS_EXISTS } from '~~/server/utils/leads/portalAnalytics'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 import { previousReportStartSql } from '~~/server/utils/googleCampaignReportCoverage'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
+import { paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 import {
   confirmedMetaDeliverySql,
   normalizeCurrencyCode,
@@ -46,9 +47,9 @@ export interface MetaStoredReportRow {
 }
 
 interface MetaReportContextRow {
-  metaCrmLeadsSelected: number
-  metaCrmLeadsPrevious: number
-  allCrmLeadsSelected: number
+  metaCrmLeadsSelected: number | null
+  metaCrmLeadsPrevious: number | null
+  allCrmLeadsSelected: number | null
   today: string
   timezone: string
   earliestMetaConversionDate: string | null
@@ -71,12 +72,16 @@ export default defineEventHandler(async (event) => {
   }
 
   const { startDate, endDate, level, format } = parsed.data
+  setResponseHeader(event, 'Cache-Control', 'private, no-store')
+  const grant = await readPaidCampaignGrant(client.clientId, startDate, endDate)
 
-  const rows = await queryRows<MetaStoredReportRow>(`
+  const rows = await (grant ? queryRowsFresh : queryRows)<MetaStoredReportRow>(`
     WITH windows(period, first_day, last_day) AS (
-      VALUES ('Selected', $1::date, $2::date),
+      VALUES ('Selected', $1::date, $2::date)${grant
+        ? ''
+        : `,
         ('Previous period',
-          ${previousReportStartSql('$1', '$2')}, $1::date - 1)
+          ${previousReportStartSql('$1', '$2')}, $1::date - 1)`}
     ), facts AS (
       SELECT ds.id, ds.spend_date, ds.spend, ds.clicks, ds.impressions, ds.conversions,
         ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at,
@@ -92,7 +97,7 @@ export default defineEventHandler(async (event) => {
       LEFT JOIN social_connections sc ON sc.id = ms.connection_id AND sc.platform = 'meta'
       WHERE ms.platform = 'meta'
         AND ds.spend_date BETWEEN (SELECT MIN(first_day) FROM windows) AND $2::date
-        AND ${buildClientCondition(3)}
+        AND ${grant ? paidCampaignGrantSql(3, 1, 2) : buildClientCondition(3)}
     ), grouped AS (
       SELECT w.period, w.first_day::text AS start, w.last_day::text AS "end",
         CASE WHEN GROUPING(f.spend_date) = 0 THEN 'Day'
@@ -139,7 +144,9 @@ export default defineEventHandler(async (event) => {
   `, [startDate, endDate, client.clientId])
 
   const timezone = await resolveClientTimezone(client.clientId)
-  const rawContext = await queryOne<MetaReportContextRow>(`
+  const rawContext = grant
+    ? null
+    : await queryOne<MetaReportContextRow>(`
     WITH bounds AS (
       SELECT $2::date AS sel_start,
              $3::date AS sel_end,
@@ -228,13 +235,13 @@ export default defineEventHandler(async (event) => {
     : null
 
   const context: MetaReportContextRow = {
-    metaCrmLeadsSelected: rawContext?.metaCrmLeadsSelected ?? 0,
-    metaCrmLeadsPrevious: rawContext?.metaCrmLeadsPrevious ?? 0,
-    allCrmLeadsSelected: rawContext?.allCrmLeadsSelected ?? 0,
+    metaCrmLeadsSelected: grant ? null : rawContext?.metaCrmLeadsSelected ?? 0,
+    metaCrmLeadsPrevious: grant ? null : rawContext?.metaCrmLeadsPrevious ?? 0,
+    allCrmLeadsSelected: grant ? null : rawContext?.allCrmLeadsSelected ?? 0,
     today: rawContext?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
     timezone: rawContext?.timezone ?? timezone,
     earliestMetaConversionDate: rawContext?.earliestMetaConversionDate ?? null,
-    activeMetaAccounts: rawContext?.activeMetaAccounts ?? 0,
+    activeMetaAccounts: grant ? rows.filter(row => row.level === 'Account' && row.accountStatus === 'active').length : rawContext?.activeMetaAccounts ?? 0,
     inactiveMetaAccounts: rawContext?.inactiveMetaAccounts ?? 0,
     currencies: distinctCurrencies,
     hasUnknownCurrency,
@@ -255,8 +262,6 @@ export default defineEventHandler(async (event) => {
         : 'One or more linked Meta accounts are missing a currency code; monetary rollups are withheld until account currencies are verified.'
     })
   }
-
-  setResponseHeader(event, 'Cache-Control', 'private, no-store')
 
   if (format === 'csv') {
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')

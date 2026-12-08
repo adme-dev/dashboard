@@ -3,6 +3,7 @@ import { enquiryKeys } from '~~/server/utils/reporting/enquiryActivity'
 import { z } from 'zod'
 import { campaignKeys } from '~~/server/utils/reporting/campaignEvidence'
 import { getHeader } from 'h3'
+import { readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 import { requireMarketingReadPermission, requireScopedClient, resolveMarketingReadScope } from '../marketing/readScope'
 import { executeClientPortalAccess, type ClientPortalAccessResult } from '~~/server/utils/clientPortal/access'
 import { channelHasGa4, loadClientReportPrintSources, type ClientReportPrintSources, type PrintFetcher } from '~~/app/utils/clientReportPrintLoader'
@@ -30,6 +31,7 @@ type Args = z.infer<typeof params>
 
 export interface ClientDefaultReportDeps {
   checkFigureScope?: (clientId: string, ctx: ToolContext) => Promise<void>
+  readPaidGrant?: typeof readPaidCampaignGrant
   createAccess: (args: Args, ctx: ToolContext) => Promise<ClientPortalAccessResult>
   loadSources: (
     fetcher: PrintFetcher,
@@ -63,6 +65,7 @@ async function checkFigureScope(clientId: string, ctx: ToolContext) {
 }
 
 const defaultDeps: ClientDefaultReportDeps = {
+  readPaidGrant: readPaidCampaignGrant,
   createAccess: (args, ctx) => {
     if (!ctx.userEmail) throw new Error('The MCP identity has no verified email address')
     const forwarded = getHeader(ctx.event, 'x-forwarded-for')
@@ -309,6 +312,32 @@ export async function getClientDefaultReport(
     const fetchSource = (url: string, query: Record<string, unknown>) => timingId
       ? measureReportStage(timingId, reportSourceStage(url), () => deps.fetch(access.sessionToken, url, query))
       : deps.fetch(access.sessionToken, url, query)
+    const grant = await deps.readPaidGrant?.(access.client.id, dates.startDate, dates.endDate)
+    if (grant) {
+      if (access.client.id !== args.clientId) return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+      const read = (route: string, query = {}) => fetchSource('/api/portal/analytics/' + route, { ...dates, ...query })
+      const [core, results] = await Promise.all([
+        read('client-report'),
+        Promise.allSettled([
+          read('google-campaign-report', { channel: 'PERFORMANCE_MAX' }),
+          read('google-campaign-report', { channel: 'SEARCH' }),
+          read('meta-campaign-report')
+        ])
+      ])
+      const cover = (core as { cover?: { clientId?: string, period?: typeof dates, paidCampaignReportOnly?: boolean } } | null)?.cover
+      if (cover?.clientId !== args.clientId || cover.period?.startDate !== dates.startDate
+        || cover.period.endDate !== dates.endDate || cover.paidCampaignReportOnly !== true) {
+        return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+      }
+      const unavailable = { available: false, data: null }
+      return ok({ client: access.client, actorId: ctx.userId, ...dates, detail: args.detail,
+        source: args.detail === 'overview' ? 'xeroflow_standard_client_report_overview' : 'xeroflow_standard_client_report_print_loader',
+        core, sources: {
+          googlePmax: sourceValue(results[0]), googleSearch: sourceValue(results[1]), meta: sourceValue(results[2]),
+          dealerContext: unavailable, tiktok: unavailable, gbp: unavailable, googleCalls: unavailable,
+          ga4All: unavailable, ga4Events: unavailable
+        } })
+    }
     if (args.detail === 'overview') {
       if (access.client.id !== args.clientId) return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
       const read = (route: string, query = {}) => fetchSource('/api/portal/analytics/' + route, { ...dates, ...query })

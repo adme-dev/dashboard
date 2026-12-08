@@ -27,7 +27,7 @@ import { executeGoogleAdsQuery } from '~~/server/utils/googleAds/query'
 import { resolveGoogleAdsRuntimeConfig } from '~~/server/utils/spendSync'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
-import { getLeadSourceStatus } from '~~/server/utils/leads/leadSourceStatus'
+import { getLeadSourceStatus, leadSourceStatusFromReceipt } from '~~/server/utils/leads/leadSourceStatus'
 import { enumerateDates } from '~~/server/utils/portalGa4Report'
 import {
   CLIENT_REPORT_GLOSSARY,
@@ -48,6 +48,7 @@ import {
 
 import { enquiryKeys, getEnquiryActivity } from '~~/server/utils/reporting/enquiryActivity'
 import { readPlatformSource } from '~~/server/utils/reporting/platformSources'
+import { paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 
 const querySchema = z.object({
   ...enquiryKeys,
@@ -346,7 +347,7 @@ function mergeContiguousWindows(
   return { windows: merged, incomplete }
 }
 
-function readSpendCoverage(clientId: string, startDate: string, endDate: string, checkMonthlySync = false) {
+function readSpendCoverage(clientId: string, startDate: string, endDate: string, checkMonthlySync = false, granted = false) {
   return queryRowsFresh<ChannelCoverageRow>(
     `WITH scoped_spend AS (
          SELECT ms.platform,
@@ -366,10 +367,13 @@ function readSpendCoverage(clientId: string, startDate: string, endDate: string,
          JOIN daily_spend ds ON ds.media_spend_id = ms.id
          LEFT JOIN social_connections sc ON sc.id = ms.connection_id
          WHERE ds.spend_date BETWEEN $1::date AND $2::date
-           AND ${buildClientCondition(3)}
+           AND ${granted ? paidCampaignGrantSql(3, 1, 2) : buildClientCondition(3)}
        ), receipt_days AS (
-         SELECT DISTINCT generate_series(r.start::date, r."end"::date, interval '1 day')::date AS day
-         FROM (${confirmedGoogleDeliverySql('$3', '$1::date', '$2::date')}) r
+         ${granted
+            ? 'SELECT NULL::date AS day WHERE FALSE'
+            : `
+           SELECT DISTINCT generate_series(r.start::date, r."end"::date, interval '1 day')::date AS day
+           FROM (${confirmedGoogleDeliverySql('$3', '$1::date', '$2::date')}) r`}
        )
        SELECT platform,
               CASE WHEN platform = 'google_ads' AND campaign_type = 'SEARCH' THEN
@@ -474,25 +478,30 @@ export default defineEventHandler(async (event) => {
     return { clientId: client.clientId, startDate, endDate, template: 'six-month-seo',
       eligibility: eligible ? 'eligible' : 'withheld' }
   }
-  const period = formatPeriodLabel(startDate, endDate)
+  setResponseHeader(event, 'Cache-Control', 'private, no-store')
+  const grant = await readPaidCampaignGrant(client.clientId, startDate, endDate)
+  const comparison = formatPeriodLabel(startDate, endDate)
+  const period = grant ? { ...comparison, prevStart: null, prevEnd: null } : comparison
   const expectedDays = enumerateDates(startDate, endDate).length
   if (section === 'firstFigures') {
     // Never cache portal authority. Both report shapes use the same scoped
     // materialised spend, currency rules, and current connection ownership.
     const [rows, meta] = await Promise.all([
-      measureReportStage(timingId, 'spendCoverage', () => readSpendCoverage(client.clientId, startDate, endDate, true)),
-      measureReportStage(timingId, 'ownership', () => readMetaOwnership(client.clientId))
+      measureReportStage(timingId, 'spendCoverage', () => readSpendCoverage(client.clientId, startDate, endDate, true, !!grant)),
+      grant ? null : measureReportStage(timingId, 'ownership', () => readMetaOwnership(client.clientId))
     ])
     // The November Knox Ford ownership review also withholds Meta in Riley's
     // standard report. A mapped connection alone does not clear that hold.
-    const metaVerified = meta?.verified === true && client.clientId !== '4ec4a3ba-c670-4e84-8ff5-7afa8415874d'
+    const metaVerified = grant
+      ? rows.some(row => row.platform === 'meta')
+      : meta?.verified === true && client.clientId !== '4ec4a3ba-c670-4e84-8ff5-7afa8415874d'
     const observedRows: ChannelCoverageRow[] = []
     const channels = ([
       ['google_pmax', 'Google Performance Max', 'google_ads', 'PERFORMANCE_MAX'],
       ['google_search', 'Google Search', 'google_ads', 'SEARCH'],
       ['meta', 'Meta Ads', 'meta', null],
       ['tiktok', 'TikTok Ads', 'tiktok', null]
-    ] as const).map(([key, label, platform, campaignType]) => {
+    ] as const).filter(([key]) => !grant || key !== 'tiktok').map(([key, label, platform, campaignType]) => {
       const row = rows.find(r => r.platform === platform && r.campaignType === campaignType)
       const unverified = key === 'meta' && !metaVerified
       if (!unverified && row && row.observedDays > 0) observedRows.push(row)
@@ -542,7 +551,7 @@ export default defineEventHandler(async (event) => {
   const provisional = endDate >= today && startDate <= today
 
   // Read-only, dealer-scoped database lookups.
-  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes, leadSource] = await Promise.all([
+  const readOwnedSources = () => Promise.all([
     queryOne<ClientIdentityRow>(
       `SELECT ac.id, ac.name, ac.logo_url, ac.industry, ac.reporting_timezone,
               (SELECT array_agg(DISTINCT o) FROM tracking_sites ts, unnest(ts.allowed_origins) o
@@ -648,6 +657,11 @@ export default defineEventHandler(async (event) => {
     ),
     getLeadSourceStatus(client.clientId)
   ])
+
+  const [identity, spendCoverage, ga4Coverage, crmLeadsRow, serverRoutingRows, googleScopes, leadSource] = grant
+    ? [null, await readSpendCoverage(client.clientId, startDate, endDate, false, true), null, null, [], [],
+        { ...leadSourceStatusFromReceipt(null), reason: 'CRM enquiries are outside the paid campaign reporting scope.' }] as const
+    : await readOwnedSources()
 
   const websites = buildVerifiedWebsites({
     trackingOrigins: identity?.tracking_origins,
@@ -891,6 +905,9 @@ export default defineEventHandler(async (event) => {
       liveGoogleIncomplete = true
       liveGoogleNotice = 'Live Google Ads conversion-action definitions and own Search Impression Share could not be loaded right now. Check the Google Ads connection or try a shorter date range.'
     }
+  } else if (grant) {
+    liveGoogleStatus = 'unavailable'
+    liveGoogleNotice = 'Live conversion definitions are outside the stored paid campaign reporting scope.'
   } else {
     liveGoogleNotice = 'No mapped Google Ads campaigns were found for this dealer in the selected reporting period.'
   }
@@ -921,8 +938,8 @@ export default defineEventHandler(async (event) => {
     tiktok: buildDatePreservingRoute('/portal/analytics/tiktok', startDate, endDate)
   }
 
-  const verifiedMetaAccount = await readMetaOwnership(client.clientId)
-  const metaAccountUnverified = verifiedMetaAccount?.verified === false
+  const verifiedMetaAccount = grant ? null : await readMetaOwnership(client.clientId)
+  const metaAccountUnverified = grant ? !meta : verifiedMetaAccount?.verified === false
 
   const channelSummaries = [
     {
@@ -1050,7 +1067,7 @@ export default defineEventHandler(async (event) => {
             ? 'No stored TikTok rows in period — open TikTok report to verify coverage'
             : 'No TikTok Ads account connected for this dealer'
     }
-  ]
+  ].filter(channel => !grant || ['google_pmax', 'google_search', 'meta'].includes(channel.key))
 
   const templatePages: LookerTemplatePageStatus[] = [
     {
@@ -1153,8 +1170,6 @@ export default defineEventHandler(async (event) => {
 
   const benchmarks = buildBenchmarkPublicationState()
   const auctionInsightsPolicy = buildAuctionInsightsPolicy()
-
-  setResponseHeader(event, 'Cache-Control', 'private, no-store')
 
   if (format === 'csv') {
     if (section === 'conversionActions') {
@@ -1271,6 +1286,7 @@ export default defineEventHandler(async (event) => {
       crmLeadSource: { ...leadSource, firstReceiptOn: crmLeadsRow?.firstReceiptOn ?? null },
       ga4MappedProperties: mappedGa4Count,
       ga4PropertyNames: ga4Coverage?.propertyNames || [],
+      ...(grant ? { paidCampaignReportOnly: true, reportingSourceOwner: grant.ownerName } : {}),
       metaAccountUnverified
     },
     links,

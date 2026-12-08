@@ -65,6 +65,39 @@ function deps(): ClientDefaultReportDeps {
 }
 
 describe('getClientDefaultReport', () => {
+  it.each(['overview', 'full', 'summary'] as const)('reads only the selected paid sources for a %s campaign grant', async (detail) => {
+    const dependencies = deps()
+    dependencies.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+    dependencies.readPaidGrant = vi.fn().mockResolvedValue({ admitted: true, ownerName: 'Parent Group' })
+    const period = { startDate: args.startDate, endDate: args.endDate }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce({
+      cover: { clientId: args.clientId, period, paidCampaignReportOnly: true }
+    })
+    const result = await getClientDefaultReport({ ...args, detail }, ctx, dependencies)
+    expect(result).toMatchObject({ ok: true, data: { detail, sources: {
+      googlePmax: { available: true }, googleSearch: { available: true }, meta: { available: true },
+      dealerContext: { available: false, data: null }, googleCalls: { available: false, data: null },
+      tiktok: { available: false, data: null }, gbp: { available: false, data: null },
+      ga4All: { available: false, data: null }, ga4Events: { available: false, data: null }
+    } } })
+    expect(dependencies.loadSources).not.toHaveBeenCalled()
+    expect(vi.mocked(dependencies.fetch).mock.calls.map(([, path, query]) => [path.split('/').pop(), query])).toEqual([
+      ['client-report', period],
+      ['google-campaign-report', { ...period, channel: 'PERFORMANCE_MAX' }],
+      ['google-campaign-report', { ...period, channel: 'SEARCH' }],
+      ['meta-campaign-report', period]
+    ])
+  })
+
+  it('rejects a grant report with a mismatched or ordinary core response', async () => {
+    const dependencies = deps()
+    dependencies.readPaidGrant = vi.fn().mockResolvedValue({ admitted: true, ownerName: 'Parent Group' })
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce({
+      cover: { clientId: args.clientId, period: args, paidCampaignReportOnly: false }
+    })
+    expect(await getClientDefaultReport(args, ctx, dependencies)).toMatchObject({ ok: false, code: 'REPORT_SCOPE_MISMATCH' })
+  })
+
   it('uses the scoped enquiries read on demand and verifies the returned filter', async () => {
     const dependencies = deps()
     const request = { ...args, detail: 'enquiries' as const, enquiryHour: 9 }
