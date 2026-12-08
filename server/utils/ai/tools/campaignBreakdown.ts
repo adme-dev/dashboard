@@ -1,11 +1,13 @@
 import { z } from 'zod'
-import { resolveMarketingReadScope, requireMarketingReadPermission, loadMarketingCoverageDelta, requireOwnerRefresh, clientScopeSql } from '../marketing/readScope'
+import { resolveMarketingReadScope, requireMarketingReadPermission, requireScopedClient, loadMarketingCoverageDelta, requireOwnerRefresh, clientScopeSql } from '../marketing/readScope'
 import { resolveScopedClient } from '../marketing/clientReads'
 import { readCampaignAnalytics, readLeadAttribution } from '../marketing/campaignReads'
 import type { AiTool } from '../toolRegistry'
 import { ok, fail, type ToolContext, type ToolResult } from '../toolContext'
 import { buildDataHealth, buildSyncFreshness, paginateWithCursor, evaluatePlatformScopedHalt, PACING_HALT_HOURS } from './responseContract'
 import { diagnosticDataStatus, sanitizeDiagnosticError } from '~~/server/utils/adDiagnostics'
+import { queryRowsFresh } from '~~/server/utils/db'
+import { findPaidCampaignGrantClient, paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
 const params = z.object({
@@ -99,12 +101,39 @@ export type LeadAttributionSummary = {
 }
 
 export type CampaignBreakdownDeps = {
+  findPaidGrantClient?: typeof findPaidCampaignGrantClient
   loadCoverageDeltas?: (ctx: ToolContext) => Promise<Record<string, unknown> | null>
 
   breakdown: (ctx: ToolContext, query: CampaignBreakdownQuery) => Promise<BreakdownResult>
   leadAttribution?: (ctx: ToolContext, query: CampaignBreakdownQuery) => Promise<LeadAttributionSummary>
   refreshDiagnostics?: (mediaSpendIds: string[], ctx: ToolContext) => Promise<Array<{ available: boolean, error: string | null }>>
   now?: () => Date
+}
+
+async function readGrantedBreakdown(client: { id: string, name: string }, period: { start: string, end: string }, args: Args) {
+  type GrantRow = Pick<BreakdownCampaign, 'connectionId' | 'campaignId' | 'campaignName' | 'campaignType'
+    | 'platform' | 'spend' | 'impressions' | 'clicks' | 'conversions' | 'cpc' | 'lastSyncedAt'>
+  const rows = await queryRowsFresh<GrantRow>(
+    `SELECT ms.connection_id AS "connectionId", ms.campaign_id AS "campaignId",
+            COALESCE(ms.campaign_name, ms.campaign_id) AS "campaignName", ms.campaign_type AS "campaignType", sc.platform,
+            SUM(ds.spend)::float8 AS spend, SUM(ds.impressions)::float8 AS impressions,
+            SUM(ds.clicks)::float8 AS clicks, SUM(ds.conversions)::float8 AS conversions,
+            (SUM(ds.spend) / NULLIF(SUM(ds.clicks), 0))::float8 AS cpc, MAX(ms.synced_at)::text AS "lastSyncedAt"
+       FROM media_spend ms JOIN social_connections sc ON sc.id = ms.connection_id
+       JOIN daily_spend ds ON ds.media_spend_id = ms.id
+      WHERE ds.spend_date BETWEEN $1::date AND $2::date AND ${paidCampaignGrantSql(3, 1, 2)}
+        AND ($4::text IS NULL OR sc.platform = $4)
+        AND UPPER(BTRIM(COALESCE(sc.metadata->>'currency', sc.metadata->>'currencyCode', sc.metadata->>'currency_code'))) ~ '^[A-Z]{3}$'
+      GROUP BY ms.connection_id, ms.campaign_id, ms.campaign_name, ms.campaign_type, sc.platform
+      HAVING COUNT(ds.spend) = COUNT(*) AND COUNT(ds.clicks) = COUNT(*) AND COUNT(ds.impressions) = COUNT(*)
+      ORDER BY sc.platform, ms.campaign_id`,
+    [period.start, period.end, client.id, args.platform ?? null]
+  )
+  return rows.map(row => ({
+    ...row, clientId: client.id, clientName: client.name, mediaSpendId: null,
+    campaignStatus: null, effectiveStatus: 'unknown' as const, roas: null, frequency: null,
+    leadCount: null, costPerLead: null, firstServedDate: null, lastServedDate: null, endDate: null
+  }))
 }
 
 export async function getLeadAttributionSummary(request: CampaignBreakdownQuery, ctx: ToolContext): Promise<LeadAttributionSummary> {
@@ -223,6 +252,7 @@ function mapCampaign(it: any): BreakdownCampaign {
 }
 
 const defaultDeps: CampaignBreakdownDeps = {
+  findPaidGrantClient: findPaidCampaignGrantClient,
   breakdown: async (ctx, request) => {
     const scope = await resolveMarketingReadScope(ctx)
     requireMarketingReadPermission(scope, 'campaigns')
@@ -353,6 +383,17 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
     const period = args.startDate && args.endDate
       ? { start: args.startDate, end: args.endDate }
       : defaultPeriod()
+    const grantedClient = args.clientName ? await deps.findPaidGrantClient?.(args.clientName) : null
+    if (grantedClient) {
+      await requireScopedClient(scope, grantedClient.id)
+      if (!await readPaidCampaignGrant(grantedClient.id, period.start, period.end)) return fail('Campaign reporting grant is unavailable.')
+      if (args.refresh) return fail('This report grants stored campaign reads only.', 'MARKETING_REFRESH_REQUIRES_REVIEW')
+      const rows = await readGrantedBreakdown(grantedClient, period, args)
+      const visible = args.status && !['all', 'unknown'].includes(args.status) ? [] : rows
+      const page = paginateWithCursor(sortCampaigns(visible, sortBy === 'roas' ? 'spend' : sortBy), args.cursor, args.limit)
+      return ok({ period, source: 'synced_campaign_analytics', halted: false, campaigns: page.items, total: page.total,
+        nextCursor: page.nextCursor, more: page.more, truncatedAtSource: page.truncatedAtSource })
+    }
     const requestedClientMatch = !scope.ownerVerified && args.clientName ? await resolveScopedClient(scope, args.clientName) : null
     const clientId = requestedClientMatch?.id
     if (!scope.ownerVerified && args.clientName && !clientId) return fail('Client not found')

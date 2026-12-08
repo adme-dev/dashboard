@@ -75,7 +75,10 @@ describe('getClientDefaultReport', () => {
     })
     const result = await getClientDefaultReport({ ...args, detail }, ctx, dependencies)
     expect(result).toMatchObject({ ok: true, data: { detail, sources: {
-      googlePmax: { available: true }, googleSearch: { available: true }, meta: { available: true }
+      googlePmax: { available: true }, googleSearch: { available: true }, meta: { available: true },
+      dealerContext: { available: false, data: null }, googleCalls: { available: false, data: null },
+      tiktok: { available: false, data: null }, gbp: { available: false, data: null },
+      ga4All: { available: false, data: null }, ga4Events: { available: false, data: null }
     } } })
     expect(dependencies.loadSources).not.toHaveBeenCalled()
     expect(vi.mocked(dependencies.fetch).mock.calls.map(([, path, query]) => [path.split('/').pop(), query])).toEqual([

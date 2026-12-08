@@ -329,9 +329,14 @@ export async function getClientDefaultReport(
         || cover.period.endDate !== dates.endDate || cover.paidCampaignReportOnly !== true) {
         return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
       }
+      const unavailable = { available: false, data: null }
       return ok({ client: access.client, actorId: ctx.userId, ...dates, detail: args.detail,
         source: args.detail === 'overview' ? 'xeroflow_standard_client_report_overview' : 'xeroflow_standard_client_report_print_loader',
-        core, sources: { googlePmax: sourceValue(results[0]), googleSearch: sourceValue(results[1]), meta: sourceValue(results[2]) } })
+        core, sources: {
+          googlePmax: sourceValue(results[0]), googleSearch: sourceValue(results[1]), meta: sourceValue(results[2]),
+          dealerContext: unavailable, tiktok: unavailable, gbp: unavailable, googleCalls: unavailable,
+          ga4All: unavailable, ga4Events: unavailable
+        } })
     }
     if (args.detail === 'overview') {
       if (access.client.id !== args.clientId) return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')

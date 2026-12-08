@@ -1,6 +1,21 @@
 import { createError } from 'h3'
 import { reportingOwnerSql } from '~~/server/utils/analyticsMetrics'
-import { queryOneFresh } from '~~/server/utils/db'
+import { queryOneFresh, queryRowsFresh } from '~~/server/utils/db'
+
+export async function findPaidCampaignGrantClient(clientName: string) {
+  const candidates = await queryRowsFresh<{ id: string, name: string, granted: boolean }>(
+    `SELECT c.id, c.name,
+            EXISTS (SELECT 1 FROM paid_campaign_report_grants g WHERE g.client_id = c.id) AS granted
+       FROM agency_clients c
+      WHERE c.is_active AND lower(c.name) = lower($1)
+      ORDER BY granted DESC
+      LIMIT 2`,
+    [clientName]
+  )
+  if (!candidates[0]?.granted) return null
+  if (candidates.length > 1) throw createError({ statusCode: 403, statusMessage: 'Campaign reporting client is ambiguous' })
+  return candidates[0] ?? null
+}
 
 export async function readPaidCampaignGrant(clientId: string, startDate: string, endDate: string) {
   const scope = await queryOneFresh<{ admitted: boolean, ownerName: string | null }>(

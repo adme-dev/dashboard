@@ -1,4 +1,4 @@
-import { queryOneFresh } from '~~/server/utils/db'
+import { queryOneFresh, queryRowsFresh } from '~~/server/utils/db'
 import { describe, it, expect, vi } from 'vitest'
 import { getCampaignBreakdown, getLeadAttributionSummary, type CampaignBreakdownDeps, type BreakdownCampaign } from '~~/server/utils/ai/tools/campaignBreakdown'
 import type { ToolContext } from '~~/server/utils/ai/toolContext'
@@ -26,6 +26,36 @@ const deps = (over: Partial<CampaignBreakdownDeps> = {}): CampaignBreakdownDeps 
 const data = (r: any) => { expect(r.ok).toBe(true); return (r as any).data }
 
 describe('getCampaignBreakdown', () => {
+  it('projects only the selected stored campaigns without CRM, comparison, write IDs or refresh', async () => {
+    const parameters = { clientName: 'Acme', platform: 'meta' as const, startDate: '2026-11-01', endDate: '2026-11-30',
+      comparePrevious: true, sortBy: 'spend' as const }
+    const d = deps({
+      findPaidGrantClient: vi.fn().mockResolvedValue({ id: 'c1', name: 'Acme' }),
+      leadAttribution: vi.fn(), refreshDiagnostics: vi.fn()
+    })
+    const assigned: ToolContext = {
+      ...ctx, userRole: 'member', source: 'mcp', mcpStaffAuthority: 'fresh', permissionGroups: ['MEDIA_BUYING'],
+      assistantScope: { clientAccessMode: 'assigned', assignedClientIds: ['c1'], departmentIds: [], catalogReleaseIds: [] }
+    }
+    vi.mocked(queryOneFresh).mockResolvedValueOnce({ id: 'c1' }).mockResolvedValueOnce({ admitted: true })
+    vi.mocked(queryRowsFresh).mockResolvedValueOnce([{ campaignId: '1001', campaignName: 'Campaign', platform: 'meta', spend: 40 }])
+    const result = data(await getCampaignBreakdown(parameters, assigned, d))
+    expect(result.campaigns).toMatchObject([{ campaignId: '1001', clientId: 'c1', clientName: 'Acme',
+      leadCount: null, costPerLead: null, mediaSpendId: null }])
+    expect(result).not.toHaveProperty('previousPeriod')
+    expect(result).not.toHaveProperty('leadAttribution')
+    expect(d.breakdown).not.toHaveBeenCalled()
+    expect(d.leadAttribution).not.toHaveBeenCalled()
+    expect(queryRowsFresh).toHaveBeenLastCalledWith(expect.stringContaining('ds.spend_date BETWEEN g.starts_on AND g.ends_on'),
+      ['2026-11-01', '2026-11-30', 'c1', 'meta'])
+    expect(await getCampaignBreakdown({ ...parameters, refresh: true }, assigned, d))
+      .toMatchObject({ ok: false, code: 'MARKETING_REFRESH_REQUIRES_REVIEW' })
+    expect(await getCampaignBreakdown(parameters, {
+      ...assigned, assistantScope: { ...assigned.assistantScope!, assignedClientIds: [] }
+    }, d)).toMatchObject({ ok: false })
+    expect(d.refreshDiagnostics).not.toHaveBeenCalled()
+  })
+
   it('counts only real submitted leads and preserves campaign/ad attribution coverage', async () => {
     const load = vi.mocked(queryOneFresh)
     const result = await getLeadAttributionSummary({
