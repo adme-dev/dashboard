@@ -11,7 +11,108 @@ import { buildBrowserCanonicalConversion } from '../tracking/browserCanonicalCon
 import { bridgeConsent, type BridgeMessage } from './contract'
 
 type Link = { client_id: string, tracking_site_id: string, consent_mode: string }
+type BridgeAttribution = BridgeMessage['attribution']
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+
+/**
+ * Normalize bridged attribution when paid click IDs are present without explicit
+ * non-direct UTMs (e.g. Google Ads auto-tagging arriving as `direct / none`).
+ */
+export function normalizeBridgedAttribution(attr: BridgeAttribution): BridgeAttribution {
+  const source = attr.utm_source?.trim()
+  const medium = attr.utm_medium?.trim()
+  const sourceBlankOrDirect = !source || source.toLowerCase() === 'direct'
+  const mediumBlankOrNone = !medium || medium.toLowerCase() === 'none' || medium.toLowerCase() === '(none)'
+
+  if (sourceBlankOrDirect && mediumBlankOrNone) {
+    if (attr.gclid || attr.gbraid || attr.wbraid) {
+      return { ...attr, utm_source: 'google', utm_medium: 'cpc' }
+    }
+    if (attr.fbclid || attr.fbc) {
+      return { ...attr, utm_source: 'facebook', utm_medium: 'paid_social' }
+    }
+  }
+  return attr
+}
+
+/**
+ * Resolve `campaign_id` and `campaign_name` for a consented bridged lead:
+ * 1. Match explicit `utm_campaign` against `media_spend` (or fall back to `utm_campaign` as name).
+ * 2. When only a paid click ID (`gclid`/`gbraid`/`wbraid` or `fbclid`/`fbc`) is present,
+ *    attach the campaign ONLY when there is unambiguously 1 active spending campaign on that
+ *    platform for the client in the lead's `YYYY-MM` period.
+ */
+export async function resolveBridgedCampaign(
+  db: LeadTransactionClient,
+  clientId: string,
+  occurredAt: string,
+  attr: BridgeAttribution
+): Promise<{ campaignId: string | null, campaignName: string | null }> {
+  const utmCampaign = attr.utm_campaign?.trim() || null
+  const periodMatch = /^(\d{4}-\d{2})/.exec(occurredAt)
+  const period = periodMatch?.[1] ?? null
+
+  const hasPaidClick = Boolean(attr.gclid || attr.gbraid || attr.wbraid || attr.fbclid || attr.fbc)
+  if (!utmCampaign && !hasPaidClick) {
+    return { campaignId: null, campaignName: null }
+  }
+
+  const tableCheck = await db.query(`SELECT to_regclass('media_spend') IS NOT NULL AS exists`, [])
+  const hasMediaSpend = Boolean((tableCheck?.rows?.[0] as { exists?: boolean } | undefined)?.exists)
+
+  if (utmCampaign) {
+    if (hasMediaSpend) {
+      const matched = await db.query(
+        `SELECT campaign_id, campaign_name
+           FROM media_spend
+          WHERE client_id = $1
+            AND (campaign_id = $2 OR LOWER(campaign_name) = LOWER($2))
+          ORDER BY (period = $3) DESC, period DESC, actual_spend DESC NULLS LAST
+          LIMIT 1`,
+        [clientId, utmCampaign, period ?? '']
+      )
+      const row = matched?.rows?.[0] as { campaign_id?: string | null, campaign_name?: string | null } | undefined
+      if (row) {
+        return {
+          campaignId: row.campaign_id ?? null,
+          campaignName: row.campaign_name ?? utmCampaign
+        }
+      }
+    }
+    return { campaignId: null, campaignName: utmCampaign }
+  }
+
+  if (!hasMediaSpend || !period) {
+    return { campaignId: null, campaignName: null }
+  }
+
+  const platform = (attr.gclid || attr.gbraid || attr.wbraid)
+    ? 'google_ads'
+    : (attr.fbclid || attr.fbc)
+        ? 'meta'
+        : null
+  if (!platform) return { campaignId: null, campaignName: null }
+
+  const active = await db.query(
+    `SELECT DISTINCT campaign_id, campaign_name
+       FROM media_spend
+      WHERE client_id = $1
+        AND platform = $2
+        AND period = $3
+        AND actual_spend > 0
+        AND (campaign_id IS NOT NULL OR campaign_name IS NOT NULL)
+      LIMIT 2`,
+    [clientId, platform, period]
+  )
+  if (active?.rows?.length === 1) {
+    const row = active.rows[0] as { campaign_id?: string | null, campaign_name?: string | null }
+    return {
+      campaignId: row.campaign_id ?? null,
+      campaignName: row.campaign_name ?? null
+    }
+  }
+  return { campaignId: null, campaignName: null }
+}
 
 export async function ingestBridge(db: LeadTransactionClient, message: BridgeMessage) {
   const resolved = await db.query(
@@ -52,7 +153,7 @@ export async function ingestBridge(db: LeadTransactionClient, message: BridgeMes
   // Publish only when both advertising and analytics categories are granted.
   const outbound = permitted && message.outbound_owner === 'xeroflow'
     && consent.marketing === 'granted' && consent.analytics === 'granted'
-  const attr = message.attribution
+  const attr = permitted ? normalizeBridgedAttribution(message.attribution) : message.attribution
   const now = new Date().toISOString()
   if (message.kind === 'event') {
     const row: TrackingEventRow = {
@@ -79,11 +180,15 @@ export async function ingestBridge(db: LeadTransactionClient, message: BridgeMes
           ...(message.session_id && { session_id: message.session_id })
         }
       : null
+    const campaign = permitted
+      ? await resolveBridgedCampaign(db, link.client_id, message.occurred_at, attr)
+      : { campaignId: null, campaignName: null }
     const intake = createLeadIntakeService({ transaction: callback => callback(db) })
     await intake.ingest({
       lead: {
         client_id: link.client_id, source: 'driveagent', source_lead_id: 'driveagent:' + message.dealer_id + ':' + message.enquiry_id,
-        form_id: null, form_name: null, ad_id: null, ad_name: null, campaign_id: null, campaign_name: null,
+        form_id: null, form_name: null, ad_id: null, ad_name: null,
+        campaign_id: campaign.campaignId, campaign_name: campaign.campaignName,
         page_id: null, submitted_at: message.occurred_at, field_data: {}, attribution, assigned_to: null, created_by: null
       },
       consentDecision: permitted ? consent.marketing : 'denied', publishConversion: outbound, publishBrowserConfirmation: false,
