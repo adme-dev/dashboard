@@ -52,6 +52,8 @@ export type BreakdownCampaign = {
   cpc: number | null
   impressions: number
   clicks: number
+  observedDays?: number
+  expectedDays?: number
   conversions: number | null
   conversionsDataStatus?: 'available' | 'unavailable'
   conversionsUnavailableReason?: string | null
@@ -112,12 +114,16 @@ export type CampaignBreakdownDeps = {
 
 async function readGrantedBreakdown(client: { id: string, name: string }, period: { start: string, end: string }, args: Args) {
   type GrantRow = Pick<BreakdownCampaign, 'connectionId' | 'campaignId' | 'campaignName' | 'campaignType'
-    | 'platform' | 'spend' | 'impressions' | 'clicks' | 'conversions' | 'cpc' | 'lastSyncedAt'>
+    | 'platform' | 'spend' | 'impressions' | 'clicks' | 'conversions' | 'cpc' | 'lastSyncedAt'
+    | 'observedDays' | 'firstServedDate' | 'lastServedDate'>
   const rows = await queryRowsFresh<GrantRow>(
     `SELECT ms.connection_id AS "connectionId", ms.campaign_id AS "campaignId",
             COALESCE(ms.campaign_name, ms.campaign_id) AS "campaignName", ms.campaign_type AS "campaignType", sc.platform,
             SUM(ds.spend)::float8 AS spend, SUM(ds.impressions)::float8 AS impressions,
             SUM(ds.clicks)::float8 AS clicks, SUM(ds.conversions)::float8 AS conversions,
+            COUNT(DISTINCT ds.spend_date)::int AS "observedDays",
+            MIN(ds.spend_date) FILTER (WHERE ds.spend > 0 OR ds.impressions > 0)::text AS "firstServedDate",
+            MAX(ds.spend_date) FILTER (WHERE ds.spend > 0 OR ds.impressions > 0)::text AS "lastServedDate",
             (SUM(ds.spend) / NULLIF(SUM(ds.clicks), 0))::float8 AS cpc, MAX(ms.synced_at)::text AS "lastSyncedAt"
        FROM media_spend ms JOIN social_connections sc ON sc.id = ms.connection_id
        JOIN daily_spend ds ON ds.media_spend_id = ms.id
@@ -129,10 +135,11 @@ async function readGrantedBreakdown(client: { id: string, name: string }, period
       ORDER BY sc.platform, ms.campaign_id`,
     [period.start, period.end, client.id, args.platform ?? null]
   )
+  const expectedDays = (Date.parse(period.end) - Date.parse(period.start)) / 86_400_000 + 1
   return rows.map(row => ({
     ...row, clientId: client.id, clientName: client.name, mediaSpendId: null,
     campaignStatus: null, effectiveStatus: 'unknown' as const, roas: null, frequency: null,
-    leadCount: null, costPerLead: null, firstServedDate: null, lastServedDate: null, endDate: null
+    leadCount: null, costPerLead: null, expectedDays, endDate: null
   }))
 }
 
@@ -389,9 +396,32 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
       if (!await readPaidCampaignGrant(grantedClient.id, period.start, period.end)) return fail('Campaign reporting grant is unavailable.')
       if (args.refresh) return fail('This report grants stored campaign reads only.', 'MARKETING_REFRESH_REQUIRES_REVIEW')
       const rows = await readGrantedBreakdown(grantedClient, period, args)
+      const now = deps.now?.() ?? new Date()
+      const closedAt = rangeClosedAt(period.end)
+      const freshness = buildSyncFreshness(rows.map(row => row.lastSyncedAt), { now })
+      const { halt } = evaluatePlatformScopedHalt(rows, {
+        platformOf: row => row.platform,
+        freshnessOf: () => ({
+          ...freshness,
+          // A fresh campaign cannot establish freshness for another campaign in the grant.
+          lastSyncedAt: rows.every(row => Date.parse(row.lastSyncedAt ?? '') <= now.getTime()) ? freshness.oldestSyncedAt : null
+        }),
+        requestedPlatform: args.platform,
+        haltAfterHours: PACING_HALT_HOURS,
+        rangeClosedAt: closedAt,
+        now
+      })
+      const preCloseSync = Date.parse(closedAt) <= now.getTime()
+        && Date.parse(freshness.oldestSyncedAt ?? '') < Date.parse(closedAt)
+      if (halt.halted || preCloseSync) {
+        return ok({ period, source: 'synced_campaign_analytics', halted: true, asOf: freshness,
+          haltReason: halt.haltReason ?? 'stale_sync',
+          haltDetail: halt.haltDetail ?? 'A campaign has no sync recorded after the selected period closed.',
+          campaigns: [], total: 0, nextCursor: null, more: 0, truncatedAtSource: false })
+      }
       const visible = args.status && !['all', 'unknown'].includes(args.status) ? [] : rows
       const page = paginateWithCursor(sortCampaigns(visible, sortBy === 'roas' ? 'spend' : sortBy), args.cursor, args.limit)
-      return ok({ period, source: 'synced_campaign_analytics', halted: false, campaigns: page.items, total: page.total,
+      return ok({ period, source: 'synced_campaign_analytics', halted: false, ...freshness, campaigns: page.items, total: page.total,
         nextCursor: page.nextCursor, more: page.more, truncatedAtSource: page.truncatedAtSource })
     }
     const requestedClientMatch = !scope.ownerVerified && args.clientName ? await resolveScopedClient(scope, args.clientName) : null

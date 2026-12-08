@@ -31,16 +31,19 @@ describe('getCampaignBreakdown', () => {
       comparePrevious: true, sortBy: 'spend' as const }
     const d = deps({
       findPaidGrantClient: vi.fn().mockResolvedValue({ id: 'c1', name: 'Acme' }),
-      leadAttribution: vi.fn(), refreshDiagnostics: vi.fn()
+      leadAttribution: vi.fn(), refreshDiagnostics: vi.fn(), now: () => new Date('2026-12-08T00:00:00Z')
     })
     const assigned: ToolContext = {
       ...ctx, userRole: 'member', source: 'mcp', mcpStaffAuthority: 'fresh', permissionGroups: ['MEDIA_BUYING'],
       assistantScope: { clientAccessMode: 'assigned', assignedClientIds: ['c1'], departmentIds: [], catalogReleaseIds: [] }
     }
     vi.mocked(queryOneFresh).mockResolvedValueOnce({ id: 'c1' }).mockResolvedValueOnce({ admitted: true })
-    vi.mocked(queryRowsFresh).mockResolvedValueOnce([{ campaignId: '1001', campaignName: 'Campaign', platform: 'meta', spend: 40 }])
+    vi.mocked(queryRowsFresh).mockResolvedValueOnce([{ campaignId: '1001', campaignName: 'Campaign', platform: 'meta', spend: 40,
+      observedDays: 10, firstServedDate: '2026-11-21', lastServedDate: '2026-11-30', lastSyncedAt: '2026-12-03T00:00:00Z' }])
     const result = data(await getCampaignBreakdown(parameters, assigned, d))
+    expect(result.halted).toBe(false)
     expect(result.campaigns).toMatchObject([{ campaignId: '1001', clientId: 'c1', clientName: 'Acme',
+      observedDays: 10, expectedDays: 30, firstServedDate: '2026-11-21', lastServedDate: '2026-11-30',
       leadCount: null, costPerLead: null, mediaSpendId: null }])
     expect(result).not.toHaveProperty('previousPeriod')
     expect(result).not.toHaveProperty('leadAttribution')
@@ -54,6 +57,28 @@ describe('getCampaignBreakdown', () => {
       ...assigned, assistantScope: { ...assigned.assistantScope!, assignedClientIds: [] }
     }, d)).toMatchObject({ ok: false })
     expect(d.refreshDiagnostics).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [null, 'no_sync_record'],
+    ['2026-11-15T00:00:00Z', 'stale_sync'],
+    ['2026-11-30T13:59:59Z', 'stale_sync']
+  ])('withholds granted figures if any campaign has sync %s', async (lastSyncedAt, haltReason) => {
+    const assigned: ToolContext = {
+      ...ctx, userRole: 'member', source: 'mcp', mcpStaffAuthority: 'fresh', permissionGroups: ['MEDIA_BUYING'],
+      assistantScope: { clientAccessMode: 'assigned', assignedClientIds: ['c1'], departmentIds: [], catalogReleaseIds: [] }
+    }
+    vi.mocked(queryOneFresh).mockResolvedValueOnce({ id: 'c1' }).mockResolvedValueOnce({ admitted: true })
+    vi.mocked(queryRowsFresh).mockResolvedValueOnce([
+      { campaignId: '1', platform: 'meta', lastSyncedAt },
+      { campaignId: '2', platform: 'google', lastSyncedAt: '2026-11-30T14:00:00Z' }
+    ])
+    const d = deps({
+      findPaidGrantClient: vi.fn().mockResolvedValue({ id: 'c1', name: 'Acme' }),
+      now: () => new Date('2026-12-01T00:00:00Z')
+    })
+    const result = data(await getCampaignBreakdown({ clientName: 'Acme', startDate: '2026-11-01', endDate: '2026-11-30' }, assigned, d))
+    expect(result).toMatchObject({ halted: true, haltReason, campaigns: [], total: 0 })
   })
 
   it('counts only real submitted leads and preserves campaign/ad attribution coverage', async () => {

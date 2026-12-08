@@ -21,8 +21,8 @@ interface CoverData {
   period: {
     startDate: string
     endDate: string
-    prevStart: string
-    prevEnd: string
+    prevStart: string | null
+    prevEnd: string | null
     isFullCalendarMonth: boolean
   }
   expectedDays: number
@@ -158,7 +158,7 @@ function fmtSync(iso: string | null, tz: string): string {
           {{ cover.expectedDays }} calendar days · {{ cover.period.isFullCalendarMonth ? 'Full calendar month' : 'Custom date window' }}
         </p>
       </div>
-      <div class="rounded-lg border border-default bg-elevated/30 p-3">
+      <div v-if="cover.period.prevStart && cover.period.prevEnd" class="rounded-lg border border-default bg-elevated/30 p-3">
         <p class="text-xs text-muted">
           Comparison period
         </p>
