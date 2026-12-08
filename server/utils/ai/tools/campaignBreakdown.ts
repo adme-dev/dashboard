@@ -415,8 +415,8 @@ export async function getCampaignBreakdown(args: Args, ctx: ToolContext, deps: C
         && Date.parse(freshness.oldestSyncedAt ?? '') < Date.parse(closedAt)
       if (halt.halted || preCloseSync) {
         return ok({ period, source: 'synced_campaign_analytics', halted: true, asOf: freshness,
-          haltReason: halt.haltReason ?? 'stale_sync',
-          haltDetail: halt.haltDetail ?? 'A campaign has no sync recorded after the selected period closed.',
+          haltReason: halt.halted === true ? halt.haltReason : 'stale_sync',
+          haltDetail: halt.halted === true ? halt.haltDetail : 'A campaign has no sync recorded after the selected period closed.',
           campaigns: [], total: 0, nextCursor: null, more: 0, truncatedAtSource: false })
       }
       const visible = args.status && !['all', 'unknown'].includes(args.status) ? [] : rows
