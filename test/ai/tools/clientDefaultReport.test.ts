@@ -118,6 +118,17 @@ describe('getClientDefaultReport', () => {
     expect((await getClientDefaultReport(query, ctx, dependencies)).ok).toBe(false)
   })
 
+  it('forwards the products section and preserves its campaign evidence', async () => {
+    const dependencies = deps()
+    const query = { ...args, detail: 'campaign' as const, platform: 'google' as const,
+      accountId: '11', campaignId: '22', campaignSection: 'products' as const }
+    const evidence = { ...query, products: { feedStatus: 'linked_unsynced', items: [{ productId: 'synthetic-item' }] } }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce(evidence)
+    expect(await getClientDefaultReport(query, ctx, dependencies)).toMatchObject({ ok: true, data: { evidence } })
+    expect(dependencies.fetch).toHaveBeenCalledWith(expect.any(String), '/api/portal/analytics/campaign-evidence',
+      expect.objectContaining({ campaignSection: 'products', campaignId: '22' }))
+  })
+
   it('uses audited AM authority and the shared print loader without exposing its session token', async () => {
     const dependencies = deps()
     const result = await getClientDefaultReport(args, ctx, dependencies)

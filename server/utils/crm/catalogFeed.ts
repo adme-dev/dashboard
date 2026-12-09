@@ -102,6 +102,13 @@ interface CatalogSyncDeps {
   loadRows?: (source: CatalogSourceRow) => Promise<Array<Record<string, unknown>>>
 }
 
+export const catalogSyncAttemptedTodaySql = `EXISTS (
+  SELECT 1 FROM crm_catalog_sync_runs run
+  WHERE run.client_id = source.client_id AND run.catalog_source_id = source.id
+    AND run.started_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+)`
+export type CatalogSyncResult = { runId: string, fetched: number, upserted: number, removed: number }
+
 const DEFAULT_DEPS: CatalogSyncDeps = {
   fetch: globalThis.fetch,
   queryOne,
@@ -801,7 +808,8 @@ async function fetchFeed(urlValue: string, fetcher: typeof globalThis.fetch): Pr
 
 async function fetchSupabaseRows(
   source: CatalogSourceRow,
-  fetcher: typeof globalThis.fetch
+  fetcher: typeof globalThis.fetch,
+  requireComplete: boolean
 ): Promise<Array<Record<string, unknown>>> {
   if (!source.feed_url || !source.secret_encrypted || !source.secret_iv) {
     throw new CatalogFeedError('Supabase connection credentials are incomplete', 409)
@@ -813,8 +821,9 @@ async function fetchSupabaseRows(
   const apiKey = await decryptToken(source.secret_encrypted, source.secret_iv)
   const rows: Array<Record<string, unknown>> = []
   const pageSize = 1000
+  let expectedTotal: number | null = null
 
-  for (let offset = 0; offset < MAX_ITEMS; offset += pageSize) {
+  for (let offset = 0; offset < MAX_ITEMS;) {
     const url = buildSupabaseCatalogPageUrl(source, offset, pageSize)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 20_000)
@@ -824,14 +833,27 @@ async function fetchSupabaseRows(
           'accept': 'application/json',
           'apikey': apiKey,
           'authorization': `Bearer ${apiKey}`,
-          'accept-profile': schema
+          'accept-profile': schema,
+          ...(requireComplete ? { prefer: 'count=exact' } : {})
         },
         signal: controller.signal
       })
       if (!response.ok) throw new CatalogFeedError(`Supabase request failed with HTTP ${response.status}`, 502)
       const page = parseCatalogFeed(await readLimitedBody(response), 'json')
+      if (requireComplete) {
+        const range = /^(?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(response.headers.get('content-range') ?? '')
+        const total = range ? Number(range[3]) : NaN
+        expectedTotal ??= total
+        if (!range || !Number.isSafeInteger(total) || total > MAX_ITEMS || total !== expectedTotal
+          || (page.length
+            ? Number(range[1]) !== offset || Number(range[2]) !== offset + page.length - 1
+            : offset < total) || offset + page.length > total) {
+          throw new CatalogFeedError('Supabase returned an incomplete inventory snapshot', 502)
+        }
+      }
       rows.push(...page)
-      if (page.length < pageSize) break
+      if (requireComplete ? rows.length === expectedTotal : page.length < pageSize) break
+      offset += page.length
     } finally {
       clearTimeout(timeout)
     }
@@ -856,7 +878,8 @@ export function keepUnambiguousProductIdentifiers<T extends {
 
 async function loadSourceRows(
   source: CatalogSourceRow,
-  deps: CatalogSyncDeps
+  deps: CatalogSyncDeps,
+  requireComplete: boolean
 ): Promise<{ rows: Array<Record<string, unknown>>, rawCount: number, warning: string | null }> {
   if (source.source_type === 'dealer_feed') {
     if (!deps.loadRows) throw new CatalogFeedError('Dealer Feed loader is unavailable', 503)
@@ -864,7 +887,7 @@ async function loadSourceRows(
     return { rows, rawCount: rows.length, warning: null }
   }
   if (source.source_type === 'supabase') {
-    const rawRows = await fetchSupabaseRows(source, deps.fetch)
+    const rawRows = await fetchSupabaseRows(source, deps.fetch, requireComplete)
     const selected = selectSupabaseCatalogRowsWithDiagnostics(source, rawRows)
     return { rows: selected.included, rawCount: rawRows.length, warning: selected.warning }
   }
@@ -877,8 +900,28 @@ async function loadSourceRows(
   return { rows, rawCount: rows.length, warning: null }
 }
 
-async function beginSync(deps: CatalogSyncDeps, source: CatalogSourceRow): Promise<string> {
+async function beginSync(deps: CatalogSyncDeps, source: CatalogSourceRow, daily: boolean): Promise<string | null> {
   return deps.transaction(async (db) => {
+    const locked = await db.query(
+      `SELECT 1 FROM crm_catalog_sources WHERE client_id = $1 AND id = $2
+        AND status IN ('active', 'error') FOR UPDATE`,
+      [source.client_id, source.id]
+    )
+    if (!locked.rows?.length) {
+      if (daily) return null
+      throw new CatalogFeedError('Catalog source is not active', 409)
+    }
+    if (daily) {
+      const attempt = await db.query(
+        `SELECT 1 FROM crm_catalog_sources source WHERE client_id = $1 AND id = $2
+          AND (${catalogSyncAttemptedTodaySql} OR EXISTS (
+            SELECT 1 FROM crm_catalog_sync_runs run WHERE run.catalog_source_id = source.id
+              AND run.status = 'running' AND run.started_at >= NOW() - INTERVAL '15 minutes'
+          ))`,
+        [source.client_id, source.id]
+      )
+      if (attempt.rows?.length) return null
+    }
     await db.query(
       `UPDATE crm_catalog_sync_runs
           SET status = 'failed',
@@ -922,29 +965,36 @@ async function failSync(
 ): Promise<void> {
   const message = (error instanceof Error ? error.message : 'Catalog sync failed').slice(0, 1000)
   await deps.transaction(async (db) => {
-    await db.query(
+    await db.query('SELECT 1 FROM crm_catalog_sources WHERE client_id = $1 AND id = $2 FOR UPDATE',
+      [source.client_id, source.id])
+    const failed = await db.query(
       `UPDATE crm_catalog_sync_runs
           SET status = 'failed', error_message = $3, completed_at = NOW()
-        WHERE client_id = $1 AND id = $2`,
+        WHERE client_id = $1 AND id = $2 AND status = 'running' RETURNING id`,
       [source.client_id, runId, message]
     )
+    if (!failed.rows?.length) return
     await db.query(
       `UPDATE crm_catalog_sources
           SET status = 'error',
               last_sync_status = 'failed',
               last_sync_error = $3,
               updated_at = NOW()
-        WHERE client_id = $1 AND id = $2`,
+        WHERE client_id = $1 AND id = $2 AND status IN ('active', 'error')`,
       [source.client_id, source.id, message]
     )
   })
 }
 
+export function syncCatalogSource(clientId: string, sourceId: string, overrides?: Partial<CatalogSyncDeps>): Promise<CatalogSyncResult>
+export function syncCatalogSource(clientId: string, sourceId: string, overrides: Partial<CatalogSyncDeps>,
+  schedule: { daily: true }): Promise<CatalogSyncResult | null>
 export async function syncCatalogSource(
   clientId: string,
   sourceId: string,
-  overrides: Partial<CatalogSyncDeps> = {}
-): Promise<{ runId: string, fetched: number, upserted: number, removed: number }> {
+  overrides: Partial<CatalogSyncDeps> = {},
+  schedule?: { daily: true }
+): Promise<CatalogSyncResult | null> {
   const deps = { ...DEFAULT_DEPS, ...overrides }
   const source = await deps.queryOne<CatalogSourceRow>(
     `SELECT source.id,
@@ -967,23 +1017,38 @@ export async function syncCatalogSource(
   )
   if (!source) throw new CatalogFeedError('Catalog source not found', 404)
   if (source.status === 'paused' || source.status === 'disconnected') {
+    if (schedule?.daily) return null
     throw new CatalogFeedError('Catalog source is not active', 409)
   }
 
-  const runId = await beginSync(deps, source)
+  const runId = await beginSync(deps, source, Boolean(schedule?.daily))
+  if (!runId) return null
   try {
-    const loaded = await loadSourceRows(source, deps)
+    const loaded = await loadSourceRows(source, deps, Boolean(schedule?.daily))
     const rows = loaded.rows
     const items = normalizeCatalogItems(
       rows,
       source.field_mapping ?? {},
       source.source_type === 'feed' ? source.connection_config?.governance : undefined
     )
+    if (schedule?.daily && items.length !== rows.length) {
+      throw new CatalogFeedError('Inventory contains unidentifiable, duplicate or excess products')
+    }
     if (!items.length && !catalogSelectionCanRetireAll(source.source_type, loaded.rawCount, 0)) {
       throw new CatalogFeedError('Feed contained no valid products; existing inventory was preserved')
     }
 
     const result = await deps.transaction(async (db) => {
+      const lease = await db.query(
+        `SELECT 1 FROM crm_catalog_sources source
+          WHERE source.client_id = $1 AND source.id = $2 AND source.status IN ('active', 'error')
+            AND EXISTS (SELECT 1 FROM crm_catalog_sync_runs run
+              WHERE run.client_id = source.client_id AND run.catalog_source_id = source.id
+                AND run.id = $3 AND run.status = 'running' AND source.updated_at = run.started_at)
+          FOR UPDATE OF source`,
+        [clientId, sourceId, runId]
+      )
+      if (!lease.rows?.length) throw new CatalogFeedError('Catalog sync is no longer active', 409)
       const upserted = await db.query(
         `WITH incoming AS (
            SELECT *
@@ -1025,7 +1090,10 @@ export async function syncCatalogSource(
            attributes = EXCLUDED.attributes,
            source_updated_at = EXCLUDED.source_updated_at,
            deleted_at = NULL,
-           updated_at = NOW()
+           updated_at = CASE
+             WHEN EXCLUDED.availability IN ('sold', 'removed')
+               AND crm_products.availability IN ('sold', 'removed') AND crm_products.deleted_at IS NULL
+             THEN crm_products.updated_at ELSE NOW() END
          RETURNING id, source_product_id`,
         [clientId, sourceId, JSON.stringify(items)]
       )
@@ -1085,7 +1153,7 @@ export async function syncCatalogSource(
       const removed = await db.query(
         `UPDATE crm_products
             SET availability = 'removed',
-                deleted_at = COALESCE(deleted_at, NOW()),
+                deleted_at = CASE WHEN availability IN ('sold', 'removed') THEN updated_at ELSE NOW() END,
                 updated_at = NOW()
           WHERE client_id = $1
             AND catalog_source_id = $2

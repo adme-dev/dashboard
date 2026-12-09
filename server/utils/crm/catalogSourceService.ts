@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import { createError } from 'h3'
 import { encryptToken } from '~~/server/utils/tokenCrypto'
-import { queryOne, queryRows, transaction } from '~~/server/utils/db'
+import { queryOne, queryOneFresh, queryRows, transaction } from '~~/server/utils/db'
 import { getDealerLink, linkToContext } from '~~/server/utils/feeds/dealerLinks'
 import { getSocialDashboardClient, isDealerFeedsEnabled } from '~~/server/utils/feeds/config'
 import { getFeedProvider } from '~~/server/utils/feeds/registry'
@@ -12,7 +12,8 @@ import {
   syncCatalogSource,
   validateCatalogFeedUrl,
   validateSupabaseProjectUrl,
-  type CatalogFieldMapping
+  type CatalogFieldMapping,
+  type CatalogSyncResult
 } from '~~/server/utils/crm/catalogFeed'
 
 const MAPPING_FIELDS = new Set([
@@ -229,39 +230,77 @@ export async function createCatalogSourceForClient(
 }
 
 export async function synchronizeCatalogSource(
+  event: H3Event, clientId: string, sourceId: string, actorEmail: string
+): Promise<CatalogSyncResult>
+export async function synchronizeCatalogSource(
+  event: H3Event, clientId: string, sourceId: string, actorEmail: null, schedule: { daily: true }
+): Promise<CatalogSyncResult | null>
+export async function synchronizeCatalogSource(
   event: H3Event,
   clientId: string,
   sourceId: string,
-  actorEmail: string
+  actorEmail: string | null,
+  schedule?: { daily: true }
 ) {
-  const source = await queryOne<{ source_type: string }>(
+  const readOne = schedule ? queryOneFresh : queryOne
+  const source = await readOne<{ source_type: string }>(
     'SELECT source_type FROM crm_catalog_sources WHERE client_id = $1 AND id = $2',
     [clientId, sourceId]
   )
   if (!source) throw createError({ statusCode: 404, statusMessage: 'Data source not found' })
 
-  let loadRows
-  if (source.source_type === 'dealer_feed') {
+  async function prepareDealerLoader() {
     if (!isDealerFeedsEnabled(mergedRuntimeEnv(event))) {
-      throw createError({ statusCode: 503, statusMessage: 'Dealer feeds are not enabled' })
+      throw new CatalogFeedError('Dealer feeds are not enabled', 503)
     }
-    const link = await getDealerLink(clientId)
-    if (!link) throw createError({ statusCode: 409, statusMessage: 'Dealer Feed is not connected for this client' })
-    const socialDashboardClient = await getSocialDashboardClient({ runtimeEnv: cloudflareRuntimeEnv(event) })
-    if (!socialDashboardClient) {
-      throw createError({ statusCode: 503, statusMessage: 'Dealer Feed provider is not configured' })
+    const link = await getDealerLink(clientId, undefined, { queryOne: readOne })
+    if (!link) throw new CatalogFeedError('Dealer Feed is not connected for this client', 409)
+    let actingEmail = actorEmail
+    if (schedule?.daily) {
+      // Require the operator recorded on the active link and explicit seller scope.
+      const operator = await readOne<{ email: string }>(`
+          SELECT actor.email FROM client_feed_links link
+          JOIN team_members actor ON actor.id = link.created_by AND actor.is_active = TRUE
+          WHERE link.client_id = $1 AND link.provider_id = $2 AND link.external_org_id = $3 AND link.status = 'active'
+        `, [clientId, link.providerId, link.externalOrgId])
+      if (!link.externalOrgId.trim() || !link.sellerRefs.length || !link.sellerRefs.every(ref => ref.trim()) || !operator?.email) {
+        throw new CatalogFeedError('Dealer Feed needs an active link operator and explicit seller scope', 409)
+      }
+      actingEmail = operator.email
     }
+    if (!actingEmail) throw new CatalogFeedError('Dealer Feed operator is missing', 409)
+    const context = linkToContext(link, actingEmail)
+    const signal = schedule ? AbortSignal.timeout(20_000) : null
+    const socialDashboardClient = await getSocialDashboardClient({
+      runtimeEnv: cloudflareRuntimeEnv(event),
+      ...(signal ? { fetchImpl: (input, init) => fetch(input, { ...init, signal, redirect: 'error' }) } : {})
+    })
+    if (!socialDashboardClient) throw new CatalogFeedError('Dealer Feed provider is not configured', 503)
     const provider = getFeedProvider(link.providerId, { socialDashboardClient })
-    loadRows = async () => {
+    return async () => {
       const rows: Array<Record<string, unknown>> = []
+      const seen = new Set<string>()
       const pageSize = 100
+      let total: number | undefined
       for (let offset = 0; offset < 10_000; offset += pageSize) {
         const page = await provider.previewInventory(
-          linkToContext(link, actorEmail),
+          context,
           link,
           { name: 'CRM Inventory', platform: 'google', filters: { onlyActive: true } },
           { limit: pageSize, offset }
-        )
+        ).catch(() => { throw new CatalogFeedError('Dealer Feed provider read failed', 502) })
+        if (schedule?.daily) {
+          total ??= page.total
+          if (!Number.isSafeInteger(total) || total < 0 || total > 10_000 || total !== page.total
+            || page.items.length !== Math.min(pageSize, total - offset)) {
+            throw new CatalogFeedError('Dealer Feed returned an incomplete inventory snapshot', 502)
+          }
+          for (const item of page.items) {
+            const id = String(item.id ?? '').trim()
+            if (!id || seen.has(id)) throw new CatalogFeedError('Dealer Feed returned an invalid product identity', 502)
+            seen.add(id)
+          }
+        }
         rows.push(...page.items.map(item => ({
           id: item.id,
           vin: item.vin,
@@ -277,12 +316,24 @@ export async function synchronizeCatalogSource(
         })))
         if (page.items.length < pageSize || rows.length >= page.total) break
       }
+      if (schedule) {
+        const current = await getDealerLink(clientId, undefined, { queryOne: readOne })
+        if (!current || current.externalOrgId !== link.externalOrgId
+          || JSON.stringify(current.sellerRefs) !== JSON.stringify(link.sellerRefs)) {
+          throw new CatalogFeedError('Dealer Feed link changed during the sync', 409)
+        }
+      }
       return rows
     }
   }
 
   try {
-    return await syncCatalogSource(clientId, sourceId, { loadRows })
+    const loadRows = source.source_type !== 'dealer_feed'
+      ? undefined
+      : schedule ? async () => await (await prepareDealerLoader())() : await prepareDealerLoader()
+    return schedule
+      ? await syncCatalogSource(clientId, sourceId, { loadRows, queryOne: readOne }, schedule)
+      : await syncCatalogSource(clientId, sourceId, { loadRows })
   } catch (error) {
     if (error instanceof CatalogFeedError) {
       throw createError({ statusCode: error.statusCode, statusMessage: error.message })

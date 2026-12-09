@@ -4,6 +4,7 @@ import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { googleCampaignAudience } from '~~/server/utils/reporting/googleCampaignAudience'
 import { queryRowsFresh } from '~~/server/utils/db'
 import { campaignEvidence, campaignEvidenceSql, campaignKeys, type EvidenceMonth } from '~~/server/utils/reporting/campaignEvidence'
+import { campaignFeedProducts, emptyCampaignFeedProducts } from '~~/server/utils/reporting/campaignFeedProducts'
 import { paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 
 const grantedEvidenceSql = `
@@ -36,6 +37,7 @@ export default defineEventHandler(async (event) => {
   const scope = { clientId: client.clientId, ...q }
   const params = [q.startDate, q.endDate, client.clientId, q.platform === 'google' ? 'google_ads' : 'meta', q.accountId, q.campaignId]
   if (grant) {
+    if (q.campaignSection === 'products') return { ...scope, ...emptyCampaignFeedProducts(q), status: 'withheld' as const }
     if ((q.campaignSection ?? 'overview') !== 'overview' || q.adId || q.creativeId) {
       return { ...scope, status: 'withheld' }
     }
@@ -44,5 +46,7 @@ export default defineEventHandler(async (event) => {
   }
   const months = await queryRowsFresh<EvidenceMonth>(campaignEvidenceSql,
     [...params, q.campaignSection ?? 'overview', [q.adId, q.creativeId].join('/')])
-  return { ...scope, ...await campaignEvidence(q, months, undefined, connection => googleCampaignAudience(event, q, connection)) }
+  return { ...scope, ...await campaignEvidence(q, months, undefined,
+    connection => googleCampaignAudience(event, q, connection),
+    (connection, currency, read) => campaignFeedProducts(event, client.clientId, q, connection, currency, read)) }
 })
