@@ -1,6 +1,7 @@
 import { createError, type H3Event } from 'h3'
 import { z } from 'zod'
 import { queryOne } from '~~/server/utils/db'
+import { mergedRuntimeEnv } from '~~/server/utils/feeds/serverContext'
 import type { LeadCaptureMode } from '~~/server/utils/leads/acceptance'
 
 const metaId = z.string().regex(/^\d+$/)
@@ -16,7 +17,7 @@ const routeConfig = z.array(pageRoute).refine(routes =>
 type MetaLeadFormRoute = z.infer<typeof pageRoute>
 
 export function readMetaLeadFormRoutes(event: H3Event): MetaLeadFormRoute[] {
-  const raw = event.context.cloudflare?.env?.META_LEAD_FORM_ROUTES ?? process.env.META_LEAD_FORM_ROUTES
+  const raw = mergedRuntimeEnv(event).META_LEAD_FORM_ROUTES
   if (raw == null || raw === '') return []
 
   try {
