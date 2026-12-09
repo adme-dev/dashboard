@@ -3,6 +3,7 @@ import { queryOneFresh, queryRowsFresh, transactionWithoutRetry } from '~~/serve
 import { executeGoogleAdsQuery } from '~~/server/utils/googleAds/query'
 import { resolveGoogleReportAccountAuth, type GoogleAiMaxConnectionRow } from '~~/server/utils/googleAiMaxConnections'
 import { GOOGLE_CREDENTIAL_PROFILE_JOIN, GOOGLE_CREDENTIAL_PROFILE_SELECT } from '~~/server/utils/googleCredentialProfiles'
+import { extractConversions } from '~~/server/utils/metaClient'
 import { resolveGoogleAdsRuntimeConfig } from '~~/server/utils/spendSync'
 import type { CampaignRequest, GraphRead } from './campaignEvidence'
 
@@ -169,10 +170,13 @@ function metaConversions(actions: unknown) {
   if (!Array.isArray(actions)) return null
   const aggregate = actions.filter(action => action?.action_type === 'conversion')
   if (aggregate.length) return aggregate.length === 1 ? numeric(aggregate[0].value) : null
-  // Use umbrella lead/purchase actions only. Pixel, onsite and omni aliases can overlap.
-  const primary = actions.filter(action => ['lead', 'omni_purchase'].includes(action?.action_type))
-  if (!primary.length || new Set(primary.map(action => action.action_type)).size !== primary.length) return null
-  return primary.reduce<number | null>((sum, action) => add(sum, numeric(action.value)), 0)
+  const supported = actions.filter(action => [
+    'lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead',
+    'omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'
+  ].includes(action?.action_type))
+  if (!supported.length || !supported.every(action => numeric(action.value) !== null)
+    || new Set(supported.map(action => action.action_type)).size !== supported.length) return null
+  return extractConversions(supported.map(action => ({ action_type: action.action_type, value: String(action.value) })))
 }
 
 export async function metaCampaignProducts(q: CampaignRequest, read: GraphRead) {

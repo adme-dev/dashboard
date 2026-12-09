@@ -980,8 +980,9 @@ async function failSync(
               last_sync_status = 'failed',
               last_sync_error = $3,
               updated_at = NOW()
-        WHERE client_id = $1 AND id = $2 AND status IN ('active', 'error')`,
-      [source.client_id, source.id, message]
+        WHERE client_id = $1 AND id = $2 AND status IN ('active', 'error')
+          AND updated_at = (SELECT started_at FROM crm_catalog_sync_runs WHERE client_id = $1 AND id = $4)`,
+      [source.client_id, source.id, message, runId]
     )
   })
 }

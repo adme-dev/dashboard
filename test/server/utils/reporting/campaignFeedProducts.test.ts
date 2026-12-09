@@ -120,7 +120,8 @@ it('parses Meta IDs with or without a title and keeps ads visible before the fir
     date_start: request.startDate, date_stop: request.endDate, clicks: '4', impressions: '50', spend: '2.01' }
   const read = vi.fn().mockResolvedValue([
     { ...metadata, product_id: 'STK123, 2026 Sportage, demo trim', actions: [
-      { action_type: 'lead', value: '2' }, { action_type: 'link_click', value: '9' }
+      { action_type: 'lead', value: '2' }, { action_type: 'offsite_conversion.fb_pixel_lead', value: '2' },
+      { action_type: 'link_click', value: '9' }
     ] },
     { ...metadata, product_id: 'STK456', clicks: '0', actions: [] }
   ])
