@@ -631,13 +631,19 @@ export function resolveGoogleAdsRuntimeConfig(runtimeConfig?: Partial<GoogleAdsR
 async function processGoogleConnection(
   conn: GoogleConnRow,
   ctx: GoogleSyncCtx,
-  deps: { refreshGoogleToken: any; getMonthlySpend: any; getDailySpend: any; getGoogleCampaignDiagnostics: any }
+  deps: {
+    refreshGoogleToken: any
+    getMonthlySpend: any
+    getDailySpend: any
+    getGoogleCampaignDiagnostics: any
+    getGoogleConversionBreakdown?: any
+  }
 ): Promise<SyncResult> {
   const failures: Array<{ account: string; reason: string }> = []
   let synced = 0
   let totalSpend = 0
   const { config, mccId, month, year, period, mappings } = ctx
-  const { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics } = deps
+  const { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics, getGoogleConversionBreakdown } = deps
   const connectionClient = conn.client_id
     ? await queryOne<{ id: string; media_commission_rate: string | null }>(
         `SELECT id, media_commission_rate FROM agency_clients WHERE id = $1 LIMIT 1`,
@@ -736,6 +742,27 @@ async function processGoogleConnection(
     console.warn(`[GoogleSync] Campaign diagnostics failed for ${conn.account_name}:`, diagnosticsFailure)
   }
 
+  let conversionBreakdowns: Map<string, any> | null = null
+  let conversionBreakdownSyncedAt: string | null = null
+  if (typeof getGoogleConversionBreakdown === 'function') {
+    try {
+      conversionBreakdowns = await getGoogleConversionBreakdown(
+        conn.account_id,
+        accessToken,
+        config.googleDeveloperToken,
+        month,
+        year,
+        effectiveMccId,
+      )
+      conversionBreakdownSyncedAt = new Date().toISOString()
+    } catch (error) {
+      console.warn(
+        `[GoogleSync] Conversion breakdown failed for ${conn.account_name}:`,
+        sanitizeDiagnosticError(error)
+      )
+    }
+  }
+
   const ratioPercent = (value: unknown) => value == null || !Number.isFinite(Number(value)) ? null : Number(value) * 100
 
   for (const campaign of campaigns) {
@@ -765,6 +792,18 @@ async function processGoogleConnection(
     const missingDiagnosticReason = diagnosticsFailure || (!diagnostic ? 'No Google diagnostic row returned for this campaign.' : null)
     const servingError = diagnostic?.servingUnavailableReason || missingDiagnosticReason
     const impressionShareError = diagnostic?.impressionShareUnavailableReason || missingDiagnosticReason
+    const conversionBreakdown = conversionBreakdowns
+      ? (conversionBreakdowns.get(String(campaign.campaignId)) ?? {
+          campaignId: String(campaign.campaignId),
+          formLeads: 0,
+          callClicks: 0,
+          directions: 0,
+          breakdown: [],
+          syncedAt: conversionBreakdownSyncedAt,
+        })
+      : null
+    const conversionBreakdownJson = conversionBreakdown ? JSON.stringify(conversionBreakdown.breakdown) : null
+    const conversionSyncedAt = conversionBreakdown ? (conversionBreakdown.syncedAt || conversionBreakdownSyncedAt) : null
 
     if (existing) {
       await queryOne(
@@ -787,6 +826,11 @@ async function processGoogleConnection(
            lost_impression_share_rank = CASE WHEN $23::timestamptz IS NOT NULL THEN $22 ELSE media_spend.lost_impression_share_rank END,
            impression_share_synced_at = COALESCE($23::timestamptz, media_spend.impression_share_synced_at),
            impression_share_unavailable_reason = $24,
+           google_conversion_breakdown = CASE WHEN $29::timestamptz IS NOT NULL THEN $25::jsonb ELSE media_spend.google_conversion_breakdown END,
+           google_form_leads = CASE WHEN $29::timestamptz IS NOT NULL THEN $26 ELSE media_spend.google_form_leads END,
+           google_call_clicks = CASE WHEN $29::timestamptz IS NOT NULL THEN $27 ELSE media_spend.google_call_clicks END,
+           google_directions = CASE WHEN $29::timestamptz IS NOT NULL THEN $28 ELSE media_spend.google_directions END,
+           google_conversion_breakdown_synced_at = COALESCE($29::timestamptz, media_spend.google_conversion_breakdown_synced_at),
            synced_at = NOW(), updated_at = NOW()
          WHERE id = $9`,
         [
@@ -799,6 +843,9 @@ async function processGoogleConnection(
           ratioPercent(diagnostic?.impressionShare), ratioPercent(diagnostic?.lostImpressionShareBudget),
           ratioPercent(diagnostic?.lostImpressionShareRank), diagnostic?.impressionShareSyncedAt || null,
           impressionShareError,
+          conversionBreakdownJson, conversionBreakdown?.formLeads ?? null,
+          conversionBreakdown?.callClicks ?? null, conversionBreakdown?.directions ?? null,
+          conversionSyncedAt,
         ]
       )
     } else {
@@ -815,9 +862,12 @@ async function processGoogleConnection(
            , serving_status, serving_status_reasons, provider_serving_status_reasons,
            serving_status_synced_at, serving_status_unavailable_reason,
            impression_share, lost_impression_share_budget, lost_impression_share_rank,
-           impression_share_synced_at, impression_share_unavailable_reason
+           impression_share_synced_at, impression_share_unavailable_reason,
+           google_conversion_breakdown, google_form_leads, google_call_clicks,
+           google_directions, google_conversion_breakdown_synced_at
          ) VALUES ($1, 'google_ads', $2, $13, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $15, $16, $17, $18, NOW(),
-                   $19, $20::text[], $21::text[], $22::timestamptz, $23, $24, $25, $26, $27::timestamptz, $28)
+                   $19, $20::text[], $21::text[], $22::timestamptz, $23, $24, $25, $26, $27::timestamptz, $28,
+                   $29::jsonb, $30, $31, $32, $33::timestamptz)
          RETURNING id`,
         [
           clientId, period, campaign.spend, commissionRate, conn.id, campaign.campaignId || null,
@@ -829,6 +879,9 @@ async function processGoogleConnection(
           diagnostic?.servingSyncedAt || null, servingError, ratioPercent(diagnostic?.impressionShare),
           ratioPercent(diagnostic?.lostImpressionShareBudget), ratioPercent(diagnostic?.lostImpressionShareRank),
           diagnostic?.impressionShareSyncedAt || null, impressionShareError,
+          conversionBreakdownJson, conversionBreakdown?.formLeads ?? null,
+          conversionBreakdown?.callClicks ?? null, conversionBreakdown?.directions ?? null,
+          conversionSyncedAt,
         ]
       )
     }
@@ -871,7 +924,7 @@ async function processGoogleConnection(
 }
 
 export async function syncGoogleSpend(month: number, year: number): Promise<SyncResult> {
-  const { getMonthlySpend, getDailySpend, refreshGoogleToken, listAccessibleCustomers, getGoogleCampaignDiagnostics } = await import('~~/server/utils/googleAdsClient')
+  const { getMonthlySpend, getDailySpend, refreshGoogleToken, listAccessibleCustomers, getGoogleCampaignDiagnostics, getGoogleConversionBreakdown } = await import('~~/server/utils/googleAdsClient')
   const failures: Array<{ account: string; reason: string }> = []
 
   const period = `${year}-${String(month).padStart(2, '0')}`
@@ -919,7 +972,7 @@ export async function syncGoogleSpend(month: number, year: number): Promise<Sync
   let totalSpend = 0
   const coverageWarnings: string[] = []
 
-  const deps = { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics }
+  const deps = { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics, getGoogleConversionBreakdown }
   const ctx: GoogleSyncCtx = { month, year, period, mccId, mappings, config }
   for (const conn of connections) {
     const r = await processGoogleConnection(conn, ctx, deps)
@@ -940,7 +993,7 @@ export async function syncGoogleSpend(month: number, year: number): Promise<Sync
  * queue fan-in stays exactly-once (rarely throws).
  */
 export async function syncGoogleSpendByConnectionId(connectionId: string, month: number, year: number): Promise<SyncResult> {
-  const { refreshGoogleToken, getMonthlySpend, getDailySpend, listAccessibleCustomers, getGoogleCampaignDiagnostics } = await import('~~/server/utils/googleAdsClient')
+  const { refreshGoogleToken, getMonthlySpend, getDailySpend, listAccessibleCustomers, getGoogleCampaignDiagnostics, getGoogleConversionBreakdown } = await import('~~/server/utils/googleAdsClient')
   const period = `${year}-${String(month).padStart(2, '0')}`
   const config = resolveGoogleAdsRuntimeConfig()
 
@@ -981,7 +1034,7 @@ export async function syncGoogleSpendByConnectionId(connectionId: string, month:
   }
 
   const ctx: GoogleSyncCtx = { month, year, period, mccId, mappings, config }
-  return processGoogleConnection(conn, ctx, { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics })
+  return processGoogleConnection(conn, ctx, { refreshGoogleToken, getMonthlySpend, getDailySpend, getGoogleCampaignDiagnostics, getGoogleConversionBreakdown })
 }
 
 /** Active Google connection ids — mirror of listMetaConnectionIds. */
