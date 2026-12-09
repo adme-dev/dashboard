@@ -170,8 +170,10 @@ const API_INVENTORY = {
   // Dealer report phone calls add one dealer-scoped portal GET (analytics/google-call-metrics.get.ts).
   // Visual monthly report adds one dealer-scoped portal GET (analytics/client-report-audience.get.ts).
   // Campaign evidence adds a portal GET scoped by current analytics access and dealer ownership.
-  totalRouteFiles: 2435,
-  mutationRouteFiles: 1321,
+  // Catalog sync adds one POST authenticated by the cron secret. Catalog writes
+  // run in the source service, with no inline user-role gate or God mode bypass.
+  totalRouteFiles: 2436,
+  mutationRouteFiles: 1322,
   // Banner asset metadata now also checks write access and the asset’s client or owner.
   explicitlyGuardedMutationFiles: 441,
   guardedMutationFilesWithTransactionCall: 59
@@ -229,8 +231,9 @@ describe('God mode route isolation inventory', () => {
       // Website shoppers & attribution adds one dealer-scoped portal GET; no mutation.
       // Dealer report phone calls add one dealer-scoped portal GET; no mutation.
       // Visual monthly report adds one dealer-scoped portal GET; no mutation.
-      totalRouteFiles: 2435,
-      mutationRouteFiles: 1321,
+      // Catalog sync adds one cron-secret POST with service-owned writes.
+      totalRouteFiles: 2436,
+      mutationRouteFiles: 1322,
       explicitlyGuardedMutationFiles: 441,
       guardedMutationFilesWithTransactionCall: 59
     })
