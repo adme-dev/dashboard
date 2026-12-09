@@ -2,11 +2,12 @@ import { z } from 'zod'
 import { META_GRAPH_BASE } from '~~/server/utils/metaClientReport'
 import { verifiedMetaLeadSplit } from '~~/server/utils/metaLeadSplit'
 import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { emptyCampaignFeedProducts } from './campaignFeedProducts'
 
 const id = z.string().regex(/^\d{1,32}$/)
 export const campaignKeys = z.object({
   accountId: id, campaignId: id, platform: z.enum(['meta', 'google']),
-  campaignSection: z.enum(['overview', 'audience', 'creatives', 'preview']).optional(),
+  campaignSection: z.enum(['overview', 'audience', 'creatives', 'preview', 'products']).optional(),
   adId: id.optional(), creativeId: id.optional(),
 })
 export type CampaignRequest = z.infer<typeof campaignKeys> & { startDate: string, endDate: string }
@@ -67,7 +68,7 @@ export type EvidenceMonth = {
   asOf: string, currency: string | null, objective: Record<string, unknown> | null, recordedCalls?: { count: number, asOf: string, timezone: string, source: string } | null, days: Day[] | null
 }
 type GraphRow = Record<string, unknown>
-type GraphRead = (edge: string, params: Record<string, string>) => Promise<GraphRow[]>
+export type GraphRead = (edge: string, params: Record<string, string>) => Promise<GraphRow[]>
 
 function graphReader(token: string, req: CampaignRequest): GraphRead {
   return async (edge, params) => {
@@ -185,12 +186,20 @@ async function preview(raw: string | undefined) {
   return valid ? { mime, base64: bytes.toString('base64') } : null
 }
 
-export async function campaignEvidence(req: CampaignRequest, months: EvidenceMonth[], readOverride?: GraphRead, googleAudience?: (connection: string) => Promise<unknown>) {
-  if (!months.length) return { status: 'withheld' as const }
+type ReadProducts = (connection: string, currency: string | null, read: GraphRead | null) =>
+  ReturnType<typeof import('./campaignFeedProducts').campaignFeedProducts>
+
+export async function campaignEvidence(req: CampaignRequest, months: EvidenceMonth[], readOverride?: GraphRead,
+  googleAudience?: (connection: string) => Promise<unknown>, readProducts?: ReadProducts) {
+  if (!months.length) {
+    return req.campaignSection === 'products'
+      ? { ...emptyCampaignFeedProducts(req), status: 'withheld' as const }
+      : { status: 'withheld' as const }
+  }
   const first = months[0]!
   const last = months[months.length - 1]!
   const currencies = months.map(m => validCurrency(m.currency))
-  const currency = currencies.every(c => c === currencies[0]) ? currencies[0] : null
+  const currency = currencies.every(c => c === currencies[0]) ? currencies[0] ?? null : null
   const section = req.campaignSection ?? 'overview'
   const ordinal = (date: string) => Number(date.slice(0,4)) * 12 + Number(date.slice(5,7))
   const completeScope = months.length === ordinal(req.endDate) - ordinal(req.startDate) + 1
@@ -199,6 +208,11 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
   const live = completeScope && req.platform === 'meta' && first.status === 'active' && first.token
     && (!first.expiry || Date.parse(first.expiry) > Date.now())
   const read = live ? readOverride ?? graphReader(first.token!, req) : null
+  if (section === 'products') {
+    const contiguous = months.every((month, index) => ordinal(month.period) === ordinal(req.startDate) + index)
+    if (!completeScope || !contiguous || !readProducts) return emptyCampaignFeedProducts(req)
+    return await readProducts(first.connection, currency, read)
+  }
   const snapshot = live && months.length === 1 ? first.snapshot : null
   if (snapshot && section !== 'overview') {
     const data = snapshot.data
