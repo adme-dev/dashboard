@@ -398,6 +398,8 @@ jobs:
         run: |
           pnpm exec vitest run test/server/api/crmSearchEndpoints.test.ts test/app/aiGovernanceControlPlane.test.ts --maxWorkers=1
           pnpm run test:run --exclude test/server/api/crmSearchEndpoints.test.ts --exclude test/app/aiGovernanceControlPlane.test.ts --exclude test/video/storyboardMediaDecode.test.ts
+        env:
+          META_LEAD_ROUTING_TEST_DATABASE_URL: postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test
         timeout-minutes: 20
 
       # Kept as separate steps despite being subsets of the run above: both are
