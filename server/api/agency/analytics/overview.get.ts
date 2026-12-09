@@ -7,7 +7,7 @@
 import { queryRows } from '~~/server/utils/db'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
 import { requireAuth } from '~~/server/utils/auth'
-import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, dailySpendWindow } from '~~/server/utils/analyticsMetrics'
+import { computeMetrics, computePlatformLeadMetrics, computeBlendedPlatformLeadTotals, toNum, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, dailySpendWindow } from '~~/server/utils/analyticsMetrics'
 import { previousWindow } from '~~/server/utils/ga4Funnel'
 import { cachedAnalytics, analyticsCacheKey } from '~~/server/utils/analyticsCache'
 import {
@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
   // Previous period: equal-length window ending the day before startDate (day-accurate).
   const { prevStart, prevEnd } = previousWindow(startDate, endDate)
 
-  const cacheKey = analyticsCacheKey('overview-daily-v2', { clientId, startDate, endDate, platforms: platforms?.join(',') })
+  const cacheKey = analyticsCacheKey('overview-daily-v3', { clientId, startDate, endDate, platforms: platforms?.join(',') })
 
   try {
     return await cachedAnalytics(event, cacheKey, { endDate }, async () => {
@@ -68,7 +68,12 @@ export default defineEventHandler(async (event) => {
           SUM(ds.impressions) as impressions,
           SUM(ds.clicks) as clicks,
           SUM(ds.conversions) as conversions,
-          SUM(ds.revenue) as revenue
+          SUM(ds.revenue) as revenue,
+          MAX(ms.meta_onsite_leads) as meta_onsite_leads,
+          MAX(ms.meta_website_leads) as meta_website_leads,
+          MAX(ms.google_form_leads) as google_form_leads,
+          MAX(ms.google_call_clicks) as google_call_clicks,
+          MAX(ms.google_directions) as google_directions
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id AND ${dailySpendWindow(1, 2)}
         WHERE ${where}
@@ -82,6 +87,11 @@ export default defineEventHandler(async (event) => {
         SUM(clicks) as clicks,
         SUM(conversions) as conversions,
         SUM(revenue) as revenue,
+        CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(meta_onsite_leads) THEN SUM(meta_onsite_leads) END as meta_onsite_leads,
+        CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(meta_website_leads) THEN SUM(meta_website_leads) END as meta_website_leads,
+        CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(google_form_leads) THEN SUM(google_form_leads) END as google_form_leads,
+        CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(google_call_clicks) THEN SUM(google_call_clicks) END as google_call_clicks,
+        CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(google_directions) THEN SUM(google_directions) END as google_directions,
         COUNT(DISTINCT id) as campaign_count,
         COUNT(DISTINCT CASE WHEN budget_rolling THEN id END) as rolling_count
       FROM cam
@@ -244,6 +254,16 @@ export default defineEventHandler(async (event) => {
         const conversions = toNum(r.conversions)
         const revenue = toNum(r.revenue) || null
         const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
+        const platformMetrics = computePlatformLeadMetrics({
+          platform: r.platform,
+          spend,
+          conversions,
+          metaOnsiteLeads: r.meta_onsite_leads,
+          metaWebsiteLeads: r.meta_website_leads,
+          googleFormLeads: r.google_form_leads,
+          googleCallClicks: r.google_call_clicks,
+          googleDirections: r.google_directions
+        })
         return {
           platform: r.platform,
           displayName: ANALYTICS_PLATFORM_LABELS[r.platform] || r.platform,
@@ -255,6 +275,7 @@ export default defineEventHandler(async (event) => {
           conversions,
           revenue,
           ...metrics,
+          ...platformMetrics,
           campaignCount: Number(r.campaign_count || 0),
           rollingCount: Number(r.rolling_count || 0),
           pctOfTotal: totalSpend > 0 ? Math.round((spend / totalSpend) * 10000) / 100 : 0
@@ -293,6 +314,8 @@ export default defineEventHandler(async (event) => {
       const leadTotals = leadRows[0] || {}
       const previousLeadTotals = prevLeadRows[0] || {}
 
+      const blendedPlatformLeads = computeBlendedPlatformLeadTotals(byPlatform)
+
       return {
         totals: {
           spend: byPlatformRows.length ? totalSpend : null,
@@ -311,6 +334,8 @@ export default defineEventHandler(async (event) => {
           costPerLead: byPlatformRows.length && Number(leadTotals.lead_count || 0) > 0
             ? totalSpend / Number(leadTotals.lead_count || 0)
             : null,
+          platformLeadCount: blendedPlatformLeads.platformLeadCount,
+          platformCostPerLead: blendedPlatformLeads.platformCostPerLead,
           avgResponseMinutes: leadTotals.avg_response_minutes == null
             ? null
             : toNum(leadTotals.avg_response_minutes),

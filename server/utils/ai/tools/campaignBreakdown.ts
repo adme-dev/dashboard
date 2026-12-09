@@ -61,6 +61,15 @@ export type BreakdownCampaign = {
   providerConversionValue?: number | null
   leadCount: number | null
   costPerLead: number | null
+  metaOnsiteLeads?: number | null
+  metaWebsiteLeads?: number | null
+  platformLeadCount?: number | null
+  platformCostPerLead?: number | null
+  googleFormLeads?: number | null
+  googleCallClicks?: number | null
+  googleDirections?: number | null
+  googleCostPerCall?: number | null
+  costPerConversion?: number | null
   frequency: number | null
   campaignStatus: string | null
   effectiveStatus: CampaignEffectiveStatus
@@ -235,6 +244,15 @@ function mapCampaign(it: any): BreakdownCampaign {
     providerConversionValue: it?.revenue == null ? null : Number(it.revenue),
     leadCount: it?.accountLeadAttribution?.status === 'ambiguous' ? null : Number(it?.leadCount ?? 0),
     costPerLead: it?.costPerLead == null ? null : Number(it.costPerLead),
+    metaOnsiteLeads: it?.metaOnsiteLeads == null ? null : Number(it.metaOnsiteLeads),
+    metaWebsiteLeads: it?.metaWebsiteLeads == null ? null : Number(it.metaWebsiteLeads),
+    platformLeadCount: it?.platformLeadCount == null ? null : Number(it.platformLeadCount),
+    platformCostPerLead: it?.platformCostPerLead == null ? null : Number(it.platformCostPerLead),
+    googleFormLeads: it?.googleFormLeads == null ? null : Number(it.googleFormLeads),
+    googleCallClicks: it?.googleCallClicks == null ? null : Number(it.googleCallClicks),
+    googleDirections: it?.googleDirections == null ? null : Number(it.googleDirections),
+    googleCostPerCall: it?.googleCostPerCall == null ? null : Number(it.googleCostPerCall),
+    costPerConversion: it?.costPerConversion == null ? null : Number(it.costPerConversion),
     frequency: it?.frequency == null ? null : Number(it.frequency),
     campaignStatus: it?.campaignStatus == null ? null : String(it.campaignStatus),
     effectiveStatus: normaliseStatus(it?.campaignStatus, endDate),

@@ -12,6 +12,29 @@ export interface ComputedMetrics {
   conversionRate: number | null
 }
 
+export interface PlatformLeadMetricsInput {
+  platform: string
+  spend: number
+  conversions: number
+  metaOnsiteLeads?: unknown
+  metaWebsiteLeads?: unknown
+  googleFormLeads?: unknown
+  googleCallClicks?: unknown
+  googleDirections?: unknown
+}
+
+export interface PlatformLeadMetrics {
+  metaOnsiteLeads: number | null
+  metaWebsiteLeads: number | null
+  platformLeadCount: number | null
+  platformCostPerLead: number | null
+  googleFormLeads: number | null
+  googleCallClicks: number | null
+  googleDirections: number | null
+  googleCostPerCall: number | null
+  costPerConversion: number | null
+}
+
 export interface PeriodChange {
   absolute: number
   percent: number | null
@@ -218,4 +241,78 @@ export function toNum(val: unknown): number {
   if (val == null) return 0
   const n = typeof val === 'number' ? val : parseFloat(String(val))
   return isNaN(n) ? 0 : n
+}
+
+/**
+ * Parse nullable numeric DB values, preserving null/undefined/empty as null.
+ */
+export function toNullableNum(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null
+  const n = typeof val === 'number' ? val : parseFloat(String(val))
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Compute strictly separated ad-platform lead metrics and Google conversion-category
+ * splits. Never conflates ad-platform counts with CRM `leadCount`/`costPerLead`.
+ */
+export function computePlatformLeadMetrics(input: PlatformLeadMetricsInput): PlatformLeadMetrics {
+  const isMeta = input.platform === 'meta'
+  const isGoogle = input.platform === 'google_ads' || input.platform === 'google'
+
+  const metaOnsiteLeads = isMeta ? toNullableNum(input.metaOnsiteLeads) : null
+  const metaWebsiteLeads = isMeta ? toNullableNum(input.metaWebsiteLeads) : null
+  const googleFormLeads = isGoogle ? toNullableNum(input.googleFormLeads) : null
+  const googleCallClicks = isGoogle ? toNullableNum(input.googleCallClicks) : null
+  const googleDirections = isGoogle ? toNullableNum(input.googleDirections) : null
+
+  let platformLeadCount: number | null = null
+  if (isMeta && metaOnsiteLeads != null && metaWebsiteLeads != null) {
+    platformLeadCount = metaOnsiteLeads + metaWebsiteLeads
+  } else if (isGoogle && googleFormLeads != null) {
+    platformLeadCount = googleFormLeads
+  }
+
+  return {
+    metaOnsiteLeads,
+    metaWebsiteLeads,
+    platformLeadCount,
+    platformCostPerLead: platformLeadCount != null && platformLeadCount > 0
+      ? input.spend / platformLeadCount
+      : null,
+    googleFormLeads,
+    googleCallClicks,
+    googleDirections,
+    googleCostPerCall: googleCallClicks != null && googleCallClicks > 0
+      ? input.spend / googleCallClicks
+      : null,
+    costPerConversion: input.conversions > 0 ? input.spend / input.conversions : null
+  }
+}
+
+/**
+ * Aggregate blended ad-platform lead totals across platform rows.
+ * Only includes spend from platforms with synced platformLeadCount so an
+ * unsynced platform never distorts blended platform CPL.
+ */
+export function computeBlendedPlatformLeadTotals(
+  rows: Array<{ spend: number, platformLeadCount: number | null }>
+): { platformLeadCount: number | null, platformCostPerLead: number | null } {
+  let hasSynced = false
+  let syncedLeads = 0
+  let syncedSpend = 0
+  for (const row of rows) {
+    if (row.platformLeadCount != null) {
+      hasSynced = true
+      syncedLeads += row.platformLeadCount
+      syncedSpend += row.spend
+    }
+  }
+  if (!hasSynced) {
+    return { platformLeadCount: null, platformCostPerLead: null }
+  }
+  return {
+    platformLeadCount: syncedLeads,
+    platformCostPerLead: syncedLeads > 0 ? syncedSpend / syncedLeads : null
+  }
 }
