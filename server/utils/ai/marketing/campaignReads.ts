@@ -3,7 +3,7 @@ import { ownerClientNameSql } from './clientReads'
 import { escapeLike } from '../toolContext'
 import { clientScopeSql, requireMarketingReadPermission, requireScopedClient, resolveStoredReportingTenant, type MarketingReadScope } from './readScope'
 import { queryRowsFresh as queryRows, queryOneFresh as queryOne } from '~~/server/utils/db'
-import { computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { computeMetrics, computePlatformLeadMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { buildCampaignDeepLink } from '~~/server/utils/platformDeepLinks'
 import {
   PORTAL_LEAD_STATUS_SELECT,
@@ -132,6 +132,11 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
           SUM(d.clicks) as clicks,
           SUM(d.conversions) as conversions,
           COALESCE(SUM(d.revenue), 0) as revenue,
+          CASE WHEN COUNT(*) = COUNT(ms.meta_onsite_leads) THEN SUM(ms.meta_onsite_leads) END as meta_onsite_leads,
+          CASE WHEN COUNT(*) = COUNT(ms.meta_website_leads) THEN SUM(ms.meta_website_leads) END as meta_website_leads,
+          CASE WHEN COUNT(*) = COUNT(ms.google_form_leads) THEN SUM(ms.google_form_leads) END as google_form_leads,
+          CASE WHEN COUNT(*) = COUNT(ms.google_call_clicks) THEN SUM(ms.google_call_clicks) END as google_call_clicks,
+          CASE WHEN COUNT(*) = COUNT(ms.google_directions) THEN SUM(ms.google_directions) END as google_directions,
           SUM(ms.reach) as reach,
           (array_agg(ms.cost_per_result ORDER BY ms.synced_at DESC NULLS LAST))[1] as cost_per_result,
           (array_agg(ms.result_type ORDER BY ms.synced_at DESC NULLS LAST))[1] as result_type,
@@ -225,6 +230,16 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
       const conversions = toNum(r.conversions)
       const revenue = toNum(r.revenue)
       const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
+      const platformMetrics = computePlatformLeadMetrics({
+        platform: r.platform,
+        spend,
+        conversions,
+        metaOnsiteLeads: r.meta_onsite_leads,
+        metaWebsiteLeads: r.meta_website_leads,
+        googleFormLeads: r.google_form_leads,
+        googleCallClicks: r.google_call_clicks,
+        googleDirections: r.google_directions
+      })
 
       const tgt = r.result_type ? targetByKey.get(`${r.client_id}|${r.result_type}`) : null
       const health = scoreCampaignHealth({
@@ -302,6 +317,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         conversions,
         revenue,
         ...metrics,
+        ...platformMetrics,
         leadCount: r.account_ambiguous ? null : Number(r.lead_count || 0),
         leadNewCount: r.account_ambiguous ? null : Number(r.lead_new_count || 0),
         leadContactedCount: r.account_ambiguous ? null : Number(r.lead_contacted_count || 0),

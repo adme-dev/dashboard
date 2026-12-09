@@ -9,7 +9,7 @@ import { previousWindow } from '~~/server/utils/ga4Funnel'
 import { queryOne, queryRows } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
-import { dailySpendWindow, computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
+import { dailySpendWindow, computeMetrics, computePlatformLeadMetrics, computeBlendedPlatformLeadTotals, toNum, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -120,20 +120,51 @@ export default defineEventHandler(async (event) => {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
     // By platform
     const byPlatformRows = await queryRows(`
+      WITH base AS (
+        SELECT
+          ms.id,
+          ms.platform,
+          ms.campaign_id,
+          ds.spend_date,
+          ds.spend,
+          ds.impressions,
+          ds.clicks,
+          ds.conversions,
+          ds.revenue
+        FROM media_spend ms
+          JOIN daily_spend ds ON ds.media_spend_id = ms.id
+        WHERE ${where}
+      ),
+      platform_leads AS (
+        SELECT
+          ms.platform,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms.meta_onsite_leads) THEN SUM(ms.meta_onsite_leads) END AS meta_onsite_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms.meta_website_leads) THEN SUM(ms.meta_website_leads) END AS meta_website_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms.google_form_leads) THEN SUM(ms.google_form_leads) END AS google_form_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms.google_call_clicks) THEN SUM(ms.google_call_clicks) END AS google_call_clicks,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms.google_directions) THEN SUM(ms.google_directions) END AS google_directions
+        FROM media_spend ms
+        WHERE ms.id IN (SELECT DISTINCT id FROM base)
+        GROUP BY ms.platform
+      )
       SELECT
-        ms.platform,
-        SUM(ds.spend) as spend,
-        SUM(ds.impressions) as impressions,
-        SUM(ds.clicks) as clicks,
-        SUM(ds.conversions) as conversions,
-        NULLIF(SUM(ds.revenue), 0) as revenue,
-        (COUNT(DISTINCT ds.spend_date) FILTER (WHERE ds.spend_date < $${params.length + 1}::date))::int AS observed_days,
-        MAX(ds.spend_date)::text AS last_observed_date,
-        COUNT(DISTINCT ms.campaign_id) as campaign_count
-      FROM media_spend ms
-        JOIN daily_spend ds ON ds.media_spend_id = ms.id
-      WHERE ${where}
-      GROUP BY ms.platform
+        b.platform,
+        SUM(b.spend) as spend,
+        SUM(b.impressions) as impressions,
+        SUM(b.clicks) as clicks,
+        SUM(b.conversions) as conversions,
+        NULLIF(SUM(b.revenue), 0) as revenue,
+        (COUNT(DISTINCT b.spend_date) FILTER (WHERE b.spend_date < $${params.length + 1}::date))::int AS observed_days,
+        MAX(b.spend_date)::text AS last_observed_date,
+        COUNT(DISTINCT b.campaign_id) as campaign_count,
+        pl.meta_onsite_leads,
+        pl.meta_website_leads,
+        pl.google_form_leads,
+        pl.google_call_clicks,
+        pl.google_directions
+      FROM base b
+      LEFT JOIN platform_leads pl ON pl.platform = b.platform
+      GROUP BY b.platform, pl.meta_onsite_leads, pl.meta_website_leads, pl.google_form_leads, pl.google_call_clicks, pl.google_directions
       ORDER BY spend DESC
     `, [...params, today])
 
@@ -269,6 +300,16 @@ export default defineEventHandler(async (event) => {
       const conversions = toNum(r.conversions)
       const revenue = r.revenue == null ? null : toNum(r.revenue)
       const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
+      const platformMetrics = computePlatformLeadMetrics({
+        platform: r.platform,
+        spend,
+        conversions,
+        metaOnsiteLeads: r.meta_onsite_leads,
+        metaWebsiteLeads: r.meta_website_leads,
+        googleFormLeads: r.google_form_leads,
+        googleCallClicks: r.google_call_clicks,
+        googleDirections: r.google_directions
+      })
       const leadMetrics = leadsByPlatform.get(r.platform) || { leads: 0, leadWon: 0, leadContactedAt: 0, leadUncontacted: 0 }
       return {
         platform: r.platform,
@@ -280,6 +321,7 @@ export default defineEventHandler(async (event) => {
         conversions,
         revenue,
         ...metrics,
+        ...platformMetrics,
         leads: leadMetrics.leads,
         leadWon: leadMetrics.leadWon,
         leadContactedAt: leadMetrics.leadContactedAt,
@@ -314,6 +356,8 @@ export default defineEventHandler(async (event) => {
     }
     if (daysRequested && !byPlatformRows.length && !coverageNotes.length) coverageNotes.push('No daily paid-media figures are available for this period.')
 
+    const blendedPlatformLeads = computeBlendedPlatformLeadTotals(byPlatform)
+
     // Note: no budget or commission fields exposed to clients
     return {
       provisional: startDate <= today && endDate >= today,
@@ -335,6 +379,8 @@ export default defineEventHandler(async (event) => {
         costPerLead: byPlatformRows.length && Number(leadTotals.lead_count || 0) > 0
           ? totalSpend / Number(leadTotals.lead_count || 0)
           : null,
+        platformLeadCount: blendedPlatformLeads.platformLeadCount,
+        platformCostPerLead: blendedPlatformLeads.platformCostPerLead,
         avgResponseMinutes: leadTotals.avg_response_minutes == null
           ? null
           : toNum(leadTotals.avg_response_minutes),

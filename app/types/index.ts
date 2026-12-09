@@ -2820,6 +2820,14 @@ export interface PortalAnalyticsTotals {
   roas: number | null
   leads?: number
   costPerLead?: number | null
+  metaOnsiteLeads?: number | null
+  metaWebsiteLeads?: number | null
+  platformLeadCount?: number | null
+  platformCostPerLead?: number | null
+  googleFormLeads?: number | null
+  googleCallClicks?: number | null
+  googleDirections?: number | null
+  googleCostPerCall?: number | null
   costPerConversion?: number | null
   conversionRate?: number | null
   leadUncontacted?: number
@@ -2867,6 +2875,15 @@ export interface PortalAnalyticsCampaign {
   ctr: number | null
   leadCount?: number
   costPerLead?: number | null
+  metaOnsiteLeads?: number | null
+  metaWebsiteLeads?: number | null
+  platformLeadCount?: number | null
+  platformCostPerLead?: number | null
+  googleFormLeads?: number | null
+  googleCallClicks?: number | null
+  googleDirections?: number | null
+  googleCostPerCall?: number | null
+  costPerConversion?: number | null
 }
 
 export interface PortalAnalyticsCampaignsResponse {

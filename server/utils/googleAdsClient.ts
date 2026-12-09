@@ -577,6 +577,141 @@ export async function getDailySpend(
 }
 
 // ============================================
+// Conversion-Category Breakdown
+// ============================================
+
+export interface GoogleConversionActionBreakdownItem {
+  category: string
+  actionName: string
+  conversions: number
+  allConversions: number
+}
+
+export interface GoogleCampaignConversionBreakdown {
+  campaignId: string
+  formLeads: number
+  callClicks: number
+  directions: number
+  breakdown: GoogleConversionActionBreakdownItem[]
+  syncedAt: string
+}
+
+function roundConversionMetric(value: number): number {
+  return Math.round(value * 10_000) / 10_000
+}
+
+/**
+ * Aggregate raw Google Ads GAQL conversion-action rows into per-campaign
+ * conversion-category splits (form leads, call clicks, local directions, plus
+ * the full action breakdown array).
+ */
+export function aggregateGoogleConversionBreakdown(
+  rows: any[],
+  syncedAt = new Date().toISOString(),
+): Map<string, GoogleCampaignConversionBreakdown> {
+  const byCampaign = new Map<string, Map<string, GoogleConversionActionBreakdownItem>>()
+
+  for (const row of rows) {
+    const campaignId = String(row?.campaign?.id ?? '').trim()
+    if (!campaignId) continue
+
+    const segments = row?.segments ?? {}
+    const metrics = row?.metrics ?? {}
+    const rawCategory = segments.conversionActionCategory ?? segments.conversion_action_category ?? 'UNKNOWN'
+    const category = String(rawCategory).trim().toUpperCase() || 'UNKNOWN'
+    const rawActionName = segments.conversionActionName ?? segments.conversion_action_name ?? ''
+    const actionName = String(rawActionName).trim()
+    const conversions = parseFloat(String(metrics.conversions ?? '0')) || 0
+    const allConversions = parseFloat(String(metrics.allConversions ?? metrics.all_conversions ?? '0')) || 0
+
+    let items = byCampaign.get(campaignId)
+    if (!items) {
+      items = new Map()
+      byCampaign.set(campaignId, items)
+    }
+
+    const itemKey = `${category}\u0000${actionName}`
+    const existing = items.get(itemKey)
+    if (existing) {
+      existing.conversions = roundConversionMetric(existing.conversions + conversions)
+      existing.allConversions = roundConversionMetric(existing.allConversions + allConversions)
+    } else {
+      items.set(itemKey, {
+        category,
+        actionName,
+        conversions: roundConversionMetric(conversions),
+        allConversions: roundConversionMetric(allConversions),
+      })
+    }
+  }
+
+  const result = new Map<string, GoogleCampaignConversionBreakdown>()
+  for (const [campaignId, itemsMap] of byCampaign.entries()) {
+    const breakdown = [...itemsMap.values()].sort(
+      (a, b) => b.conversions - a.conversions
+        || b.allConversions - a.allConversions
+        || a.category.localeCompare(b.category)
+        || a.actionName.localeCompare(b.actionName)
+    )
+
+    let formLeads = 0
+    let callClicks = 0
+    let directions = 0
+
+    for (const item of breakdown) {
+      if (item.category === 'SUBMIT_LEAD_FORM') {
+        formLeads += item.conversions
+      } else if (
+        item.category === 'CONTACT'
+        || item.category === 'PHONE_CALL_LEAD'
+        || /\bclicks?\s*to\s*call\b/i.test(item.actionName)
+      ) {
+        callClicks += item.conversions
+      } else if (item.category === 'GET_DIRECTIONS') {
+        directions += item.conversions
+      }
+    }
+
+    result.set(campaignId, {
+      campaignId,
+      formLeads: roundConversionMetric(formLeads),
+      callClicks: roundConversionMetric(callClicks),
+      directions: roundConversionMetric(directions),
+      breakdown,
+      syncedAt,
+    })
+  }
+
+  return result
+}
+
+/**
+ * Fetch Google Ads conversion-category splits per campaign for a given month.
+ */
+export async function getGoogleConversionBreakdown(
+  customerId: string,
+  token: string,
+  developerToken: string,
+  month: number,
+  year: number,
+  loginCustomerId?: string,
+): Promise<Map<string, GoogleCampaignConversionBreakdown>> {
+  const { since, until } = getMonthRange(month, year)
+  const query = `
+    SELECT
+      campaign.id,
+      segments.conversion_action_category,
+      segments.conversion_action_name,
+      metrics.conversions,
+      metrics.all_conversions
+    FROM campaign
+    WHERE segments.date BETWEEN '${since}' AND '${until}'
+  `
+  const results = await gaqlQuery(customerId, token, developerToken, query, loginCustomerId)
+  return aggregateGoogleConversionBreakdown(results)
+}
+
+// ============================================
 // Breakdown Data (Age, Gender, Device, Geo)
 // ============================================
 
