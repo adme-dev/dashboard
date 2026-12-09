@@ -1,4 +1,4 @@
-import { bannerFontTargets, matchingBannerFontWeight, type BannerFontLayer } from './fonts'
+import { bannerFontTargets, matchingBannerFontWeight, SYSTEM_FONT_WEB_FALLBACKS, type BannerFontLayer } from './fonts'
 
 export interface GoogleFont {
   family: string
@@ -132,6 +132,12 @@ const GOOGLE_FONT_CSS = 'https://fonts.googleapis.com/css2?family='
 export function collectBannerGoogleFonts(layers: readonly BannerFontLayer[], customFamilies: ReadonlySet<string>) {
   const fonts = new Map<string, Set<number>>()
   for (const { fontFamily, fontAssetId, fontWeight } of bannerFontTargets(layers)) {
+    const webFallback = !fontAssetId && fontFamily ? SYSTEM_FONT_WEB_FALLBACKS[fontFamily] : undefined
+    if (webFallback) {
+      const weights = fonts.get(webFallback) ?? new Set<number>()
+      weights.add(400)
+      fonts.set(webFallback, weights)
+    }
     if (!fontFamily || fontAssetId || SYSTEM_FONT_FAMILIES.has(fontFamily) || customFamilies.has(fontFamily)) continue
     const family = GOOGLE_FONTS_BY_NAME.get(fontFamily.toLowerCase())?.family ?? fontFamily
     const weights = fonts.get(family) ?? new Set<number>()
