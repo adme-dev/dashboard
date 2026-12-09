@@ -22,7 +22,7 @@ import {
 import { acceptLead } from '~~/server/utils/leads/acceptance'
 import { normalizeMetaPayload } from '~~/server/utils/leads/normalizer'
 import { resolveAssignedAm } from '~~/server/utils/leads/autoAssign'
-import { resolveMetaLeadClient } from '~~/server/utils/leads/metaLeadClient'
+import { readMetaLeadFormRoutes, resolveMetaLeadClient } from '~~/server/utils/leads/metaLeadClient'
 import { getMetaLeadgen, verifyMetaSignature } from '~~/server/utils/metaClient'
 import { resolveMetaOAuthRuntimeConfig } from '~~/server/utils/metaOAuthRuntimeConfig'
 
@@ -81,6 +81,8 @@ export default defineEventHandler(async (event) => {
   if (body?.object !== 'page' || !Array.isArray(body.entry)) {
     return { ok: true }
   }
+
+  const routes = readMetaLeadFormRoutes(event)
 
   // Pull active Meta tokens, dedupe by access_token. The agency's many
   // ad-account connections share one OAuth grant per user, so deduping
@@ -154,7 +156,7 @@ export default defineEventHandler(async (event) => {
         continue
       }
 
-      const client = await resolveMetaLeadClient(pageId, resolved.form_id ?? change.value?.form_id)
+      const client = await resolveMetaLeadClient(pageId, resolved.form_id ?? change.value?.form_id, routes)
       const clientId = client?.client_id ?? null
 
       const norm = normalizeMetaPayload(

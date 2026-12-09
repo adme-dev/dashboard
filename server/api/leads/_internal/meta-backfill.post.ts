@@ -23,7 +23,7 @@ import { normalizeMetaPayload } from '~~/server/utils/leads/normalizer'
 import { getMetaLeadgen } from '~~/server/utils/metaClient'
 import { resolveAssignedAm } from '~~/server/utils/leads/autoAssign'
 import { isInternalCronAuthorized } from '~~/server/utils/leads/internalCronAuth'
-import { resolveMetaLeadClient } from '~~/server/utils/leads/metaLeadClient'
+import { readMetaLeadFormRoutes, resolveMetaLeadClient } from '~~/server/utils/leads/metaLeadClient'
 
 interface ArchiveRow {
   id: string
@@ -50,6 +50,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: 'unauthorized' })
   }
 
+  const routes = readMetaLeadFormRoutes(event)
   const limit = Math.min(Number(getQuery(event).limit ?? 200), 1000)
 
   const archives = await queryRows<ArchiveRow>(
@@ -136,7 +137,7 @@ export default defineEventHandler(async (event) => {
       continue
     }
 
-    const client = await resolveMetaLeadClient(pageId, resolved.form_id ?? payload?.form_id)
+    const client = await resolveMetaLeadClient(pageId, resolved.form_id ?? payload?.form_id, routes)
     const clientId = client?.client_id ?? null
 
     const norm = normalizeMetaPayload(
