@@ -1,5 +1,6 @@
 import { measureReportStage, reportTimingHeader, reportTimingId } from '../../../shared/utils/reportTiming'
 import { parseMcpPageStudioLogin, type McpPageStudioLoginProof } from '../../../shared/utils/mcpPageStudioLogin'
+import { parseMcpPrincipalType, type McpPrincipalType } from '../../../shared/utils/mcpPrincipal'
 // workers/mcp-server/src/index.ts
 //
 // XeroFlow standalone MCP transport.
@@ -75,6 +76,7 @@ const b64urlDecode = (s: string) => atob(s.replace(/-/g, '+').replace(/_/g, '/')
 // the granted OAuth scope (['mcp:read'] or ['mcp:read','mcp:write']) — forwarded to the app, which
 // enforces mcp:write for write-class tools when MCP_REQUIRE_WRITE_SCOPE is on.
 type Props = {
+  principalType?: McpPrincipalType
   pageStudioLogin?: McpPageStudioLoginProof
   userId: string
   scope: string[]
@@ -100,6 +102,7 @@ async function appFetch(
     uid: props.userId,
     scope: props.scope,
     godMode: props.godMode,
+    ...(props.principalType === 'client_user' ? { principalType: props.principalType } : {}),
     ...(props.pageStudioLogin ? { pageStudioLogin: props.pageStudioLogin } : {}),
     audience: MCP_REQUEST_AUDIENCE,
     method: 'POST',
@@ -126,12 +129,16 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
     // props are populated by the OAuth layer; no validated user → expose nothing.
     const userId = this.props?.userId
     if (!userId) throw new Error('unauthenticated: no userId in session props')
+    const principalType = parseMcpPrincipalType(this.props?.principalType)
+    if (!principalType) throw new Error('unauthenticated: invalid principal type')
+    const portalBody = principalType === 'client_user' ? { principalType } : {}
     const props: Props = {
       userId,
-      scope: this.props?.scope ?? ['mcp:read'],
-      godMode: this.props?.godMode === true,
+      principalType,
+      scope: principalType === 'client_user' ? ['mcp:read'] : (this.props?.scope ?? ['mcp:read']),
+      godMode: principalType === 'staff' && this.props?.godMode === true,
       oauthSessionId: this.props?.oauthSessionId ?? '',
-      ...(this.props?.pageStudioLogin ? { pageStudioLogin: this.props.pageStudioLogin } : {})
+      ...(principalType === 'staff' && this.props?.pageStudioLogin ? { pageStudioLogin: this.props.pageStudioLogin } : {})
     }
     if (!props.oauthSessionId) throw new Error('unauthenticated: reconnect to establish an OAuth session identity')
 
@@ -147,7 +154,7 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
 
     low.setRequestHandler(ListToolsRequestSchema, async () => {
       // A fresh Pages fetch means a fresh claim and fresh database authority check for every list.
-      const res = await appFetch(this.env, '/api/internal/mcp/tools', { userId }, props)
+      const res = await appFetch(this.env, '/api/internal/mcp/tools', { userId, ...portalBody }, props)
       if (!res.ok) throw new Error(`manifest fetch failed: ${res.status}`)
       const { tools, catalog } = await res.json() as {
         tools: ToolManifest[]
@@ -193,6 +200,7 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
       )
       const callBody = {
         userId,
+        ...portalBody,
         tool: req.params.name,
         args,
         idempotencyKey
@@ -227,12 +235,12 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
         return { content: [{ type: 'text' as const, text: JSON.stringify(error) }], isError: true }
       }
       if (!outcome?.ok) {
-        const details = outcome.details && typeof outcome.details === 'object' ? outcome.details : {}
+        const details = outcome?.details && typeof outcome.details === 'object' ? outcome.details : {}
         const error = {
           error: typeof details.error === 'string'
             ? details.error
-            : typeof outcome.code === 'string' ? outcome.code : 'tool_failed',
-          message: typeof outcome.error === 'string' ? outcome.error : 'Tool failed.',
+            : typeof outcome?.code === 'string' ? outcome.code : 'tool_failed',
+          message: typeof outcome?.error === 'string' ? outcome.error : 'Tool failed.',
           ...details
         }
         return { content: [{ type: 'text' as const, text: JSON.stringify(error) }], isError: true }
@@ -254,6 +262,8 @@ const authHandler = {
       const appAuthorize = new URL('/api/mcp/authorize', env.APP_BASE_URL)
       appAuthorize.searchParams.set('redirect_uri', `${url.origin}/callback`)
       appAuthorize.searchParams.set('state', b64urlEncode(JSON.stringify(oauthReqInfo)))
+      const loginHint = url.searchParams.get('login_hint')
+      if (loginHint === 'client' || loginHint === 'staff') appAuthorize.searchParams.set('login_hint', loginHint)
       return Response.redirect(appAuthorize.toString(), 302)
     }
 
@@ -265,30 +275,35 @@ const authHandler = {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-mcp-secret': env.MCP_INTERNAL_SECRET },
         // The app binds the consent assertion to this exact OAuth request.
-        body: JSON.stringify({ assertion, state }),
+        body: JSON.stringify({ assertion, state, supportsClientPrincipal: true })
       })
       if (!res.ok) return new Response('Authentication failed', { status: 401 })
-      const { userId, scope, godMode, pageStudioLogin } = await res.json() as {
+      const { userId, scope, godMode, pageStudioLogin, principalType: receivedPrincipal } = await res.json() as {
         userId: string
         scope?: string[]
         godMode?: boolean
         pageStudioLogin?: unknown
+        principalType?: unknown
       }
+      const principalType = parseMcpPrincipalType(receivedPrincipal)
+      if (!principalType) return new Response('Invalid principal type', { status: 401 })
       // Mint the token with exactly the scope the user consented to (read-only, or read + write).
-      const granted = Array.isArray(scope) && scope.length ? scope : ['mcp:read']
+      const granted = principalType === 'staff' && Array.isArray(scope) && scope.length ? scope : ['mcp:read']
 
-      const studioProof = pageStudioLogin === undefined ? undefined : parseMcpPageStudioLogin(pageStudioLogin, userId)
+      const studioProof = principalType === 'client_user' || pageStudioLogin === undefined ? undefined : parseMcpPageStudioLogin(pageStudioLogin, userId)
       if (studioProof === null) return new Response('Invalid login proof', { status: 401 })
       const oauthReqInfo = JSON.parse(b64urlDecode(state))
       const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
         request: oauthReqInfo,
-        userId,
+        // The provider uses colons as separators in opaque codes and tokens.
+        userId: principalType === 'client_user' ? `client_user-${userId}` : userId,
         scope: granted,
         metadata: {},
         props: {
           userId,
+          principalType,
           scope: granted,
-          godMode: godMode === true,
+          godMode: principalType === 'staff' && godMode === true,
           oauthSessionId: crypto.randomUUID(),
           ...(studioProof ? { pageStudioLogin: studioProof } : {})
         },

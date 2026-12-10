@@ -17,7 +17,7 @@ vi.mock('~~/server/utils/db', () => ({
   queryOneFresh: (...args: unknown[]) => mockQueryOne(...args)
 }))
 
-const { requireClientAuth } = await import('../../../server/utils/clientAuth')
+const { requireClientAuth, mcpPortalReadIdentity } = await import('../../../server/utils/clientAuth')
 
 const activeUserRow = {
   id: 'client-user-1',
@@ -27,6 +27,7 @@ const activeUserRow = {
   phone: null,
   avatar_url: null,
   role: 'client_admin',
+  status: 'active',
   is_primary_contact: true,
   can_manage_lead_outcomes: false,
   can_view_projects: true,
@@ -46,6 +47,7 @@ const activeUserRow = {
   timezone: 'Australia/Melbourne',
   client_id: 'client-1',
   client_name: 'Client Co',
+  client_is_active: true,
   client_logo: null,
   lead_capture_mode: 'capture_only'
 }
@@ -98,5 +100,27 @@ describe('portal client authentication', () => {
       statusCode: 401,
       statusMessage: 'Invalid or expired session'
     })
+  })
+
+  it.each([
+    { status: 'disabled' },
+    { client_is_active: false },
+    { can_view_analytics: false },
+    { can_view_analytics: null },
+    { email: 'shadow@PORTAL-ACCESS.LOCAL' }
+  ])('refuses an ineligible reporting session from the database', async (fields) => {
+    mockQueryOne.mockResolvedValueOnce({ ...activeUserRow, ...fields })
+    await expect(requireClientAuth({ context: {} } as never, { reporting: true })).rejects.toMatchObject({ statusCode: 403 })
+  })
+
+  it('uses an internal report identity only for the exact client without relying on a browser cookie', async () => {
+    mockQueryOne.mockResolvedValueOnce(activeUserRow)
+    const identity = { userId: 'client-user-1', clientId: 'client-1' }
+    const event = { context: {}, node: { req: { __unenv__: { [mcpPortalReadIdentity]: identity } } } }
+    const user = await requireClientAuth(event as never)
+    expect(user).toMatchObject({ clientId: identity.clientId, agencyAccess: false, permissions: { canViewAnalytics: true, canViewBudgets: false } })
+    expect(mockQueryOne.mock.calls[0]?.[0]).toContain('cu.id = $1 AND c.id = $2')
+    expect(mockQueryOne.mock.calls[0]?.[1]).toEqual([identity.userId, identity.clientId])
+    expect(testGlobal.getCookie).not.toHaveBeenCalled()
   })
 })

@@ -119,6 +119,20 @@ describe('MCP exact-request claim Web Crypto contract', () => {
     await expect(verifyMcpRequestClaim(missingJti, SECRET, { now: NOW_MS })).resolves.toBeNull()
   })
 
+  it('rejects portal claims with write, God mode, or an unknown principal', async () => {
+    const encoded = await claim()
+    const [payload] = encoded.split('.')
+    const original = JSON.parse(Buffer.from(payload!, 'base64url').toString())
+    for (const invalid of [
+      { principalType: 'client_user', scope: ['mcp:read', 'mcp:write'] },
+      { principalType: 'client_user', godMode: true },
+      { principalType: 'unknown' }
+    ]) {
+      const token = await rawSignedToken({ ...original, ...invalid })
+      await expect(verifyMcpRequestClaim(token, SECRET, { now: NOW_MS })).resolves.toBeNull()
+    }
+  })
+
   it('binds stable logical idempotency to the OAuth session, protocol ID, tool, and exact operation body', async () => {
     const openDigest = await digestMcpRequestBody({ tool: 'get_tasks', args: { status: 'open' } })
     const closedDigest = await digestMcpRequestBody({ tool: 'get_tasks', args: { status: 'closed' } })

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { isPortalMcpContinuation, normalizePortalRedirect } from '~~/shared/portalRedirect'
+import { safeInternalRedirect } from '~~/shared/safeInternalRedirect'
+
 definePageMeta({ layout: false })
 
 const route = useRoute()
@@ -8,17 +11,11 @@ const sentTo = ref('')
 const error = ref('')
 const loading = ref(false)
 
-function portalRedirect() {
-  const value = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  try {
-    const decoded = decodeURIComponent(value)
-    return /^\/portal(?:\/|$)/.test(decoded) && !decoded.includes('\\')
-      ? decoded
-      : '/portal'
-  } catch {
-    return '/portal'
-  }
-}
+const returnTo = computed(() => normalizePortalRedirect(safeInternalRedirect(route.query.redirect, '/portal')))
+const staffLogin = computed(() => ({
+  path: '/auth/login',
+  query: returnTo.value === '/portal' ? {} : { redirect: returnTo.value }
+}))
 
 function errorMessage(caught: unknown) {
   if (caught && typeof caught === 'object' && 'data' in caught) {
@@ -28,7 +25,7 @@ function errorMessage(caught: unknown) {
 }
 
 watchEffect(() => {
-  if (isAuthenticated.value) navigateTo(portalRedirect())
+  if (isAuthenticated.value) navigateTo(returnTo.value, { external: isPortalMcpContinuation(returnTo.value) })
 })
 
 async function handleRequest() {
@@ -40,7 +37,7 @@ async function handleRequest() {
 
   loading.value = true
   try {
-    await requestMagicLink(email.value, portalRedirect())
+    await requestMagicLink(email.value, returnTo.value)
     sentTo.value = email.value.trim()
   } catch (caught: unknown) {
     error.value = errorMessage(caught) || 'A sign-in link could not be sent. Try again shortly.'
@@ -143,7 +140,7 @@ async function handleRequest() {
         </div>
 
         <NuxtLink
-          to="/auth/login"
+          :to="staffLogin"
           class="group flex w-full items-center justify-between rounded-xl border border-[#121317]/[0.06] px-5 py-3.5 transition-all hover:border-[#121317]/15 dark:border-white/[0.06] dark:hover:border-white/15"
         >
           <span class="flex items-center gap-3">

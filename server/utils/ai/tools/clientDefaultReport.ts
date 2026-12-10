@@ -9,6 +9,7 @@ import { executeClientPortalAccess, type ClientPortalAccessResult } from '~~/ser
 import { channelHasGa4, loadClientReportPrintSources, type ClientReportPrintSources, type PrintFetcher } from '~~/app/utils/clientReportPrintLoader'
 import type { AiTool } from '~~/server/utils/ai/toolRegistry'
 import { ok, fail, type ToolContext, type ToolResult } from '~~/server/utils/ai/toolContext'
+import { fetchMcpClientPortalReport } from '~~/server/utils/ai/mcp/clientPortalAuthority'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
 const params = campaignKeys.partial().extend({
@@ -240,15 +241,26 @@ export async function getClientDefaultReport(
   deps: ClientDefaultReportDeps = defaultDeps
 ): Promise<ToolResult> {
   try {
+    const portal = ctx.mcpClientPortalAuthority
+    if (portal && (args.clientId !== portal.clientId || ctx.userId !== portal.userId || ctx.clientScope !== portal.clientId || ctx.source !== 'mcp')) {
+      return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+    }
     const timingId = ['firstFigures', 'full', 'overview'].includes(args.detail) ? ctx.event?.context?.reportTimingId : undefined
     if (['overview', 'firstFigures', 'seoEditionEligibility'].includes(args.detail)) {
       await measureReportStage(timingId, 'figureScope', () => (deps.checkFigureScope ?? checkFigureScope)(args.clientId, ctx))
     }
-    const access = await measureReportStage(timingId, 'portalGrant', () => deps.createAccess(args, ctx))
+    const access = await measureReportStage(timingId, 'portalGrant', () => portal
+      ? Promise.resolve({ client: { id: portal.clientId, name: portal.clientName, logoUrl: portal.logoUrl } })
+      : deps.createAccess(args, ctx))
+    const fetchReport = (...read: [url: string, query: Record<string, unknown>, timingId?: string]) => {
+      if (portal) return fetchMcpClientPortalReport(ctx.event, portal, ...read)
+      if ('sessionToken' in access) return deps.fetch(access.sessionToken, ...read)
+      throw new Error('Report session unavailable')
+    }
     const dates = { startDate: args.startDate, endDate: args.endDate }
     if (args.detail === 'enquiries') {
       const { enquiryWeekday, enquiryHour, enquiryModel } = args
-      const enquiries = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
+      const enquiries = await fetchReport('/api/portal/analytics/client-report', {
         ...dates, section: 'enquiries', enquiryWeekday, enquiryHour, enquiryModel
       }) as { clientId?: string, startDate?: string, endDate?: string, filters?: { enquiryWeekday?: number, enquiryHour?: number, enquiryModel?: string } } | null
       if (!enquiries || enquiries.clientId !== args.clientId || enquiries.startDate !== dates.startDate || enquiries.endDate !== dates.endDate
@@ -259,7 +271,7 @@ export async function getClientDefaultReport(
       return ok({ client: access.client, detail: 'enquiries', enquiries })
     }
     if (args.detail === 'platformSignals' || args.detail === 'microsoft') {
-      const report = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
+      const report = await fetchReport('/api/portal/analytics/client-report', {
         ...dates, section: args.detail
       }) as { clientId?: string, startDate?: string, endDate?: string } | null
       if (report?.clientId !== args.clientId || report.startDate !== dates.startDate || report.endDate !== dates.endDate) {
@@ -270,7 +282,7 @@ export async function getClientDefaultReport(
     if (args.detail === 'campaign') {
       const { accountId, campaignId, platform, campaignSection, adId, creativeId } = args
       const query = { ...dates, accountId, campaignId, platform, campaignSection, adId, creativeId }
-      const evidence = await deps.fetch(access.sessionToken, '/api/portal/analytics/campaign-evidence', query)
+      const evidence = await fetchReport('/api/portal/analytics/campaign-evidence', query)
       const scope = evidence as Record<string, unknown> | null
       if (!scope || scope.clientId !== args.clientId || scope.accountId !== accountId
         || scope.campaignId !== campaignId || scope.platform !== platform || scope.startDate !== dates.startDate
@@ -279,7 +291,7 @@ export async function getClientDefaultReport(
       return ok({ client: access.client, detail: 'campaign', evidence })
     }
     if (args.detail === 'seoEditionEligibility') {
-      const gate = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
+      const gate = await fetchReport('/api/portal/analytics/client-report', {
         ...dates, section: args.detail
       }) as { clientId?: string, startDate?: string, endDate?: string, template?: string, eligibility?: string } | null
       if (access.client.id !== args.clientId || gate?.clientId !== args.clientId || gate.startDate !== dates.startDate
@@ -290,7 +302,7 @@ export async function getClientDefaultReport(
         eligibility: gate.eligibility === 'eligible' ? 'eligible' : 'withheld' })
     }
     if (args.detail === 'firstFigures') {
-      const snapshot = await deps.fetch(access.sessionToken, '/api/portal/analytics/client-report', {
+      const snapshot = await fetchReport('/api/portal/analytics/client-report', {
         ...dates, section: 'firstFigures'
       }, timingId) as {
         state?: string
@@ -310,8 +322,8 @@ export async function getClientDefaultReport(
         detail: 'firstFigures', core: { channelSummaries: snapshot.channelSummaries }, sources: {} })
     }
     const fetchSource = (url: string, query: Record<string, unknown>) => timingId
-      ? measureReportStage(timingId, reportSourceStage(url), () => deps.fetch(access.sessionToken, url, query))
-      : deps.fetch(access.sessionToken, url, query)
+      ? measureReportStage(timingId, reportSourceStage(url), () => fetchReport(url, query))
+      : fetchReport(url, query)
     const grant = await deps.readPaidGrant?.(access.client.id, dates.startDate, dates.endDate)
     if (grant) {
       if (access.client.id !== args.clientId) return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
@@ -372,6 +384,12 @@ export async function getClientDefaultReport(
       { visual: args.detail === 'full' }
     )
     if (!sources) return fail('The default client report was superseded. Retry the read.', 'report_superseded')
+    if (portal) {
+      const cover = (sources.core as { cover?: { clientId?: string, period?: typeof dates } })?.cover
+      if (cover?.clientId !== portal.clientId || cover.period?.startDate !== dates.startDate || cover.period.endDate !== dates.endDate) {
+        return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+      }
+    }
     if (args.detail === 'full' && sources.ga4PaidSearchPages.status === 'fulfilled') {
       const completed = await completeGa4PaidSearchPages(
         sources.ga4PaidSearchPages.value,

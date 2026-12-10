@@ -1,4 +1,5 @@
 import { parseMcpPageStudioLogin, type McpPageStudioLoginProof } from '~~/shared/utils/mcpPageStudioLogin'
+import { parseMcpPrincipalType, type McpPrincipalType } from '~~/shared/utils/mcpPrincipal'
 /**
  * MCP Server Phase 1 — OAuth identity handshake (mcp-server-phase1 spec §3, TODO A "reuse app identity").
  *
@@ -56,19 +57,23 @@ export async function digestMcpOAuthState(state: string): Promise<string> {
 }
 
 /** The verified identity + granted OAuth scope carried by an assertion. */
-export interface VerifiedAssertion { uid: string, scope: string[], stateHash?: string, pageStudioLogin?: McpPageStudioLoginProof }
+export interface VerifiedAssertion { uid: string, scope: string[], principalType: McpPrincipalType, stateHash?: string, pageStudioLogin?: McpPageStudioLoginProof }
 
 /** Sign `{uid, exp, scp?}` for the authenticated user. `scope` carries the consented OAuth scope (e.g.
  *  ['mcp:read','mcp:write']) from the app's consent screen to the Worker's grant. `now` injected for tests. */
 export async function signMcpAssertion(
   userId: string,
   secret: string,
-  opts: { scope?: string[], ttlSec?: number, now?: number, stateHash?: string, pageStudioLogin?: McpPageStudioLoginProof } = {}
+  opts: { scope?: string[], principalType?: McpPrincipalType, ttlSec?: number, now?: number, stateHash?: string, pageStudioLogin?: McpPageStudioLoginProof } = {}
 ): Promise<string> {
   const now = opts.now ?? Date.now()
   const exp = Math.floor(now / 1000) + (opts.ttlSec ?? MCP_ASSERTION_TTL_SEC)
-  const payload: { uid: string, exp: number, scp?: string[], sth?: string, pageStudioLogin?: McpPageStudioLoginProof } = { uid: userId, exp }
-  if (opts.scope && opts.scope.length) payload.scp = opts.scope
+  const principalType = parseMcpPrincipalType(opts.principalType)
+  if (!principalType || (principalType === 'client_user' && opts.pageStudioLogin !== undefined)) throw new TypeError('Invalid MCP principal')
+  const payload: { uid: string, exp: number, pt?: McpPrincipalType, scp?: string[], sth?: string, pageStudioLogin?: McpPageStudioLoginProof } = { uid: userId, exp }
+  if (opts.principalType !== undefined) payload.pt = principalType
+  if (principalType === 'client_user') payload.scp = ['mcp:read']
+  else if (opts.scope?.length) payload.scp = opts.scope
   if (opts.stateHash !== undefined) {
     if (!STATE_HASH.test(opts.stateHash)) throw new TypeError('Invalid OAuth state binding')
     payload.sth = opts.stateHash
@@ -96,8 +101,10 @@ export async function verifyMcpAssertion(
     if (!body || !sig) return null
     const expected = await hmac(body, secret)
     if (!timingSafeEqual(sig, expected)) return null
-    const payload = JSON.parse(b64urlDecodeToString(body)) as { uid?: unknown, exp?: unknown, scp?: unknown, sth?: unknown, pageStudioLogin?: unknown }
+    const payload = JSON.parse(b64urlDecodeToString(body)) as { uid?: unknown, exp?: unknown, pt?: unknown, scp?: unknown, sth?: unknown, pageStudioLogin?: unknown }
     if (typeof payload.uid !== 'string' || typeof payload.exp !== 'number') return null
+    const principalType = parseMcpPrincipalType(payload.pt)
+    if (!principalType || (principalType === 'client_user' && payload.pageStudioLogin !== undefined)) return null
     const nowSec = Math.floor((opts.now ?? Date.now()) / 1000)
     if (payload.exp < nowSec) return null
     const scope = Array.isArray(payload.scp) && payload.scp.length && payload.scp.every(s => typeof s === 'string')
@@ -106,7 +113,7 @@ export async function verifyMcpAssertion(
     if (payload.sth !== undefined && (typeof payload.sth !== 'string' || !STATE_HASH.test(payload.sth))) return null
     const proof = payload.pageStudioLogin === undefined ? undefined : parseMcpPageStudioLogin(payload.pageStudioLogin, payload.uid)
     if (proof === null || (proof && (proof.issuedAt > (opts.now ?? Date.now()) || proof.expiresAt <= (opts.now ?? Date.now())))) return null
-    return { uid: payload.uid, scope, ...(typeof payload.sth === 'string' ? { stateHash: payload.sth } : {}), ...(proof ? { pageStudioLogin: proof } : {}) }
+    return { uid: payload.uid, principalType, scope: principalType === 'client_user' ? ['mcp:read'] : scope, ...(typeof payload.sth === 'string' ? { stateHash: payload.sth } : {}), ...(proof ? { pageStudioLogin: proof } : {}) }
   } catch {
     return null
   }

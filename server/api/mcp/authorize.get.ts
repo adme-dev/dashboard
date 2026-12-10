@@ -10,10 +10,22 @@ import { captureMcpPageStudioLogin } from '~~/server/utils/ai/mcp/pageStudioLogi
 //
 // Consent is explicit: an unconsented request renders the consent screen (read-only vs read+write); the
 // chosen scope (mcp:read, optionally mcp:write) is signed INTO the assertion so the Worker mints exactly it.
-import { defineEventHandler, getQuery, sendRedirect, createError } from 'h3'
+import { defineEventHandler, getQuery, sendRedirect, createError, setResponseHeader, setResponseStatus, type H3Event } from 'h3'
 import { requireAuth } from '~~/server/utils/auth'
+import { requireClientAuth, type ServerClientUser } from '~~/server/utils/clientAuth'
 import { digestMcpOAuthState, signMcpAssertion } from '~~/server/utils/ai/mcp/assertion'
 import { buildConsentHtml } from '~~/server/utils/ai/mcp/consent'
+
+function denyPortalReporting(event: H3Event) {
+  setResponseStatus(event, 403)
+  setResponseHeader(event, 'Cache-Control', 'no-store')
+  setResponseHeader(event, 'Content-Type', 'text/html; charset=utf-8')
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reporting access unavailable — XeroFlow</title></head>
+<body><main><h1>Reporting access unavailable</h1>
+<p>Contact your account manager to check your Client Portal analytics access.</p></main></body></html>`
+}
 
 export default defineEventHandler(async (event) => {
   if (process.env.MCP_SERVER_ENABLED !== 'true') {
@@ -26,11 +38,21 @@ export default defineEventHandler(async (event) => {
   if (!redirectUri) throw createError({ statusCode: 400, statusMessage: 'redirect_uri required' })
 
   // Authenticate against the app's existing session. Not logged in → sign-in, then back here.
-  let user
+  let user: Awaited<ReturnType<typeof requireAuth>> | undefined
+  let client: ServerClientUser | undefined
   try {
     user = await requireAuth(event)
-  } catch {
-    return sendRedirect(event, `/sign-in?redirect=${encodeURIComponent(event.path)}`, 302)
+  } catch (error) {
+    if ((error as { statusCode?: number }).statusCode !== 401) throw error
+    try {
+      client = await requireClientAuth(event, { reporting: true })
+    } catch (portalError) {
+      const status = (portalError as { statusCode?: number }).statusCode
+      if (status === 403) return denyPortalReporting(event)
+      if (status !== 401) throw portalError
+      const login = query.login_hint === 'client' ? '/portal/login' : '/sign-in'
+      return sendRedirect(event, `${login}?redirect=${encodeURIComponent(event.path)}`, 302)
+    }
   }
 
   const secret = process.env.MCP_HANDSHAKE_SECRET
@@ -56,22 +78,40 @@ export default defineEventHandler(async (event) => {
   // and scope is never derived from a raw `write`/`consent` query param. (Closes the self-elevation defect.)
   // Both assertions are bound to this exact OAuth request: a captured assertion cannot complete a
   // different client's authorization, and only a bound assertion carries the original Studio login.
-  const pageStudioLogin = await captureMcpPageStudioLogin(event, user.id)
   const stateHash = await digestMcpOAuthState(state)
   const ttlSec = 300
+  const cancelUrl = new URL(dest)
+  cancelUrl.searchParams.set('state', state)
+  cancelUrl.searchParams.set('error', 'access_denied')
+  const allowUrl = new URL(dest)
+  allowUrl.searchParams.set('state', state)
+
+  if (client) {
+    if (client.permissions.canViewAnalytics !== true || client.email.toLowerCase().endsWith('@portal-access.local')) {
+      return denyPortalReporting(event)
+    }
+    setResponseHeader(event, 'Cache-Control', 'no-store')
+    setResponseHeader(event, 'Referrer-Policy', 'no-referrer')
+    const assertion = await signMcpAssertion(client.id, secret, { scope: ['mcp:read'], principalType: 'client_user', ttlSec, stateHash })
+    allowUrl.searchParams.set('assertion', assertion)
+    return buildConsentHtml({
+      userName: client.name || client.email,
+      clientName: client.clientName,
+      allowUrl: allowUrl.toString(),
+      cancelUrl: cancelUrl.toString()
+    })
+  }
+
+  if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
+  const pageStudioLogin = await captureMcpPageStudioLogin(event, user.id)
   const [readAssertion, writeAssertion] = await Promise.all([
     signMcpAssertion(user.id, secret, { scope: ['mcp:read'], ttlSec, stateHash, pageStudioLogin }),
     signMcpAssertion(user.id, secret, { scope: ['mcp:read', 'mcp:write'], ttlSec, stateHash, pageStudioLogin })
   ])
-  const allowUrl = new URL(dest)
-  allowUrl.searchParams.set('state', state)
   allowUrl.searchParams.set('assertion', readAssertion)
   const allowWriteUrl = new URL(dest)
   allowWriteUrl.searchParams.set('state', state)
   allowWriteUrl.searchParams.set('assertion', writeAssertion)
-  const cancelUrl = new URL(dest)
-  cancelUrl.searchParams.set('state', state)
-  cancelUrl.searchParams.set('error', 'access_denied')
   return buildConsentHtml({
     userName: user.name || user.email || 'your account',
     allowUrl: allowUrl.toString(),

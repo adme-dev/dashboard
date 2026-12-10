@@ -49,6 +49,16 @@ here.
 
 ## Redeploy or rotate
 
+For the Client Portal reporting release, deploy the `agency-dashboard` Pages application first, then
+the standalone `mcp-server` Worker. The exchange rejects portal grants from Workers that cannot
+carry the portal principal. Existing signed staff requests and staff grants can omit the principal
+field. This release uses the existing binding names.
+
+After both releases, verify with a synthetic portal member who has analytics access. Check the
+passwordless sign-in continuation, read-only consent, six-tool discovery, the single dealership in
+`list_report_clients`, and a report read. Verify that requests for another client and agency tools are
+rejected. Repeat a staff reporting check with an existing staff grant.
+
 The initial activation on 2026-08-05 required a coordinated maintenance window. All existing OAuth
 connectors had to reconnect at Worker activation, before traffic reopened; legacy token props without
 `oauthSessionId` reject and fail closed. Initial activation was not availability-safe. Preserve that

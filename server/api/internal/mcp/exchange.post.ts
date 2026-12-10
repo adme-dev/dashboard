@@ -21,7 +21,7 @@ export default defineEventHandler(async (event) => {
   const hs = process.env.MCP_HANDSHAKE_SECRET
   if (!hs) throw createError({ statusCode: 503, statusMessage: 'MCP_HANDSHAKE_SECRET not configured' })
 
-  const body = await readBody<{ assertion?: string, state?: unknown }>(event).catch(() => null)
+  const body = await readBody<{ assertion?: string, state?: unknown, supportsClientPrincipal?: boolean }>(event).catch(() => null)
   const verified = await verifyMcpAssertion(body?.assertion || '', hs)
   if (!verified) throw createError({ statusCode: 401, statusMessage: 'Invalid or expired assertion' })
 
@@ -32,10 +32,15 @@ export default defineEventHandler(async (event) => {
     || await digestMcpOAuthState(body.state) !== verified.stateHash) {
     throw createError({ statusCode: 401, statusMessage: 'Assertion does not match this authorization request' })
   }
+  if (verified.principalType === 'client_user') {
+    // Older Workers only understand staff props and cannot safely receive this subject.
+    if (body?.supportsClientPrincipal !== true) throw createError({ statusCode: 403, statusMessage: 'Worker does not support client portal access' })
+    return { userId: verified.uid, scope: ['mcp:read'], principalType: verified.principalType, godMode: false }
+  }
   const pageStudioLogin = verified.pageStudioLogin
 
   // The OAuth assertion carries identity + consented scope only. Resolve owner authority here from the
   // verified subject; a client-provided role/God-mode bit is never accepted by this exchange.
   const authority = await resolveGodModeAuthority(event, verified.uid)
-  return { userId: verified.uid, scope: verified.scope, godMode: authority.active, ...(pageStudioLogin ? { pageStudioLogin } : {}) }
+  return { userId: verified.uid, scope: verified.scope, principalType: verified.principalType, godMode: authority.active, ...(pageStudioLogin ? { pageStudioLogin } : {}) }
 })

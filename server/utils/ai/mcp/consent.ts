@@ -17,21 +17,19 @@ function esc(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
-export interface ConsentPageOpts {
+export type ConsentPageOpts = {
   userName: string
   /** URL that re-enters /authorize with consent granted, READ-ONLY (preserves redirect_uri + state). */
   allowUrl: string
-  /** URL that re-enters /authorize with consent granted + write=granted (read + write / mcp:write). */
-  allowWriteUrl: string
   /** URL to bounce to on denial (the OAuth client's redirect_uri with error=access_denied). */
   cancelUrl: string
-}
+} & ({ allowWriteUrl: string, clientName?: never } | { clientName: string, allowWriteUrl?: never })
 
-export function buildConsentHtml({ userName, allowUrl, allowWriteUrl, cancelUrl }: ConsentPageOpts): string {
+export function buildConsentHtml({ userName, allowUrl, allowWriteUrl, cancelUrl, clientName }: ConsentPageOpts): string {
   const name = esc(userName)
   const allow = esc(allowUrl)
-  const allowWrite = esc(allowWriteUrl)
   const cancel = esc(cancelUrl)
+  const client = clientName !== undefined
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect your AI assistant — XeroFlow</title>
@@ -49,7 +47,9 @@ export function buildConsentHtml({ userName, allowUrl, allowWriteUrl, cancelUrl 
 <div class="card">
   <h1>Connect your AI assistant?</h1>
   <p>Signed in as <strong>${name}</strong>.</p>
-  <p>Your external AI assistant can be granted access to XeroFlow:</p>
+  ${client
+    ? `<p>Allow your assistant to read reports for <strong>${esc(clientName)}</strong>. Access is limited to this dealership and checked on every request.</p>`
+    : `<p>Your external AI assistant can be granted access to XeroFlow:</p>
   <ul>
     <li>Access is revalidated for the signed-in account on every request.</li>
     <li><strong>Read-only</strong>: it can read and analyse, but cannot create, edit, approve or sign anything.</li>
@@ -57,10 +57,10 @@ export function buildConsentHtml({ userName, allowUrl, allowWriteUrl, cancelUrl 
     <li>Owner God Mode never bypasses authentication and session validity, exact active-owner status, tenant, client and entity isolation, immutable audit, emergency disable, provider, binding and secret availability, or SSRF protections.</li>
     <li>You can disconnect any time from your AI host.</li>
   </ul>
-  <p class="warn">Only grant write access to assistants you trust to act on your behalf.</p>
+  <p class="warn">Only grant write access to assistants you trust to act on your behalf.</p>`}
   <div class="row">
     <a class="btn allow" href="${allow}">Allow read-only access</a>
-    <a class="btn allow-write" href="${allowWrite}">Allow read + write access</a>
+    ${!client && allowWriteUrl ? `<a class="btn allow-write" href="${esc(allowWriteUrl)}">Allow read + write access</a>` : ''}
     <a class="btn cancel" href="${cancel}">Cancel</a>
   </div>
 </div></body></html>`

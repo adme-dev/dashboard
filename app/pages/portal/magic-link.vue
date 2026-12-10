@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { isPortalMcpContinuation } from '~~/shared/portalRedirect'
+
 definePageMeta({ layout: false, alias: ['/studio/verify'] })
 
 const route = useRoute()
 const studioEntry = computed(() => route.path === '/studio/verify')
-const signInPath = computed(() => studioEntry.value ? '/studio' : '/portal/login')
+const signInPath = computed(() => ({
+  path: studioEntry.value ? '/studio' : '/portal/login',
+  query: { redirect: typeof route.query.redirect === 'string' ? route.query.redirect : undefined }
+}))
 const { verifyMagicLink, fetchUser } = usePortalAuth()
 const token = ref('')
 const ready = ref(false)
@@ -36,7 +41,7 @@ async function handleVerify() {
     completing.value = true
     token.value = ''
     await fetchUser()
-    await navigateTo(result.redirect)
+    await navigateTo(result.redirect, { external: isPortalMcpContinuation(result.redirect) })
   } catch (caught: unknown) {
     completing.value = false
     token.value = ''

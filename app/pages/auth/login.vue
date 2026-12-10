@@ -188,7 +188,7 @@
           </NuxtLink>
 
           <NuxtLink
-            to="/portal/login"
+            :to="portalLogin"
             class="flex items-center justify-between w-full px-5 py-3.5 rounded-xl border border-[#121317]/[0.06] dark:border-white/[0.06] hover:border-[#121317]/15 dark:hover:border-white/15 hover:bg-[#b7bfd9]/[0.03] dark:hover:bg-white/[0.02] transition-all group"
           >
             <div class="flex items-center gap-3">
@@ -247,12 +247,17 @@ import { safeInternalRedirect } from '~~/shared/safeInternalRedirect'
 
 definePageMeta({
   layout: false,
+  alias: ['/sign-in'],
   public: true
 })
 
 const route = useRoute()
 // Return target after sign-in (e.g. a per-client report deep link); same-origin paths only.
 const returnTo = computed(() => safeInternalRedirect(route.query.redirect, '/agency'))
+const portalLogin = computed(() => ({
+  path: '/portal/login',
+  query: returnTo.value === '/agency' ? {} : { redirect: returnTo.value }
+}))
 const email = ref('')
 const password = ref('')
 const passwordMode = ref(false)
@@ -348,7 +353,7 @@ async function devLogin() {
   devLoading.value = true
   try {
     await apiFetch('/api/auth/dev-login', { credentials: 'include' })
-    navigateTo(returnTo.value)
+    navigateTo(returnTo.value, { external: returnTo.value.startsWith('/api/') })
   } catch (error: any) {
     console.error('Dev login failed:', error)
     devLoading.value = false

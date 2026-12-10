@@ -9,6 +9,7 @@ import {
   type McpRequestClaim
 } from '~~/shared/utils/mcpRequestClaim'
 import { queryOneFresh } from '~~/server/utils/db'
+import { parseMcpPrincipalType } from '~~/shared/utils/mcpPrincipal'
 import {
   isActiveGodModeAuthority,
   isGodModeAuthorityForActor,
@@ -121,9 +122,10 @@ export async function consumeMcpRequestClaim(
     deny(403, 'MCP request assertion does not match this request')
   }
 
-  const toolName = (body as Record<string, unknown>).tool
+  const { tool: toolName, principalType } = body as Record<string, unknown>
   if (
-    (claim.path === '/api/internal/mcp/call' && (typeof toolName !== 'string' || claim.toolName !== toolName))
+    parseMcpPrincipalType(principalType) !== (claim.principalType ?? 'staff')
+    || (claim.path === '/api/internal/mcp/call' && (typeof toolName !== 'string' || claim.toolName !== toolName))
     || (claim.path === '/api/internal/mcp/tools' && claim.toolName !== undefined)
     || claim.bodyDigest !== await digestMcpRequestBody(body)
   ) deny(403, 'MCP request assertion does not match this request')
@@ -137,8 +139,8 @@ export async function consumeMcpRequestClaim(
   }
 
   const resolveAuthority = dependencies.resolveAuthority ?? resolveGodModeAuthority
-  const authority = await resolveAuthority(event, expectedUserId)
-  if (claim.godMode && !isActiveGodModeAuthority(authority, expectedUserId)) {
+  const authority = claim.principalType === 'client_user' ? null : await resolveAuthority(event, expectedUserId)
+  if (claim.godMode && (!authority || !isActiveGodModeAuthority(authority, expectedUserId))) {
     deny(403, 'MCP owner authority is no longer active')
   }
 

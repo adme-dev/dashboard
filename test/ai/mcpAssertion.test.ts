@@ -6,12 +6,25 @@ const SECRET = 'test-handshake-secret'
 describe('MCP assertion sign/verify', () => {
   it('round-trips a userId (defaults to mcp:read scope)', async () => {
     const a = await signMcpAssertion('user-123', SECRET)
-    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', scope: ['mcp:read'] })
+    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', principalType: 'staff', scope: ['mcp:read'] })
   })
 
   it('round-trips a granted write scope', async () => {
-    const a = await signMcpAssertion('user-123', SECRET, { scope: ['mcp:read', 'mcp:write'] })
-    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', scope: ['mcp:read', 'mcp:write'] })
+    const a = await signMcpAssertion('user-123', SECRET, { principalType: 'staff', scope: ['mcp:read', 'mcp:write'] })
+    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', principalType: 'staff', scope: ['mcp:read', 'mcp:write'] })
+  })
+
+  it('signs a distinct, read-only portal principal', async () => {
+    const assertion = await signMcpAssertion('user-123', SECRET, { principalType: 'client_user', scope: ['mcp:read', 'mcp:write'] })
+    expect(await verifyMcpAssertion(assertion, SECRET)).toEqual({ uid: 'user-123', principalType: 'client_user', scope: ['mcp:read'] })
+    expect(JSON.parse(Buffer.from(assertion.split('.')[0]!, 'base64url').toString())).toMatchObject({ pt: 'client_user', scp: ['mcp:read'] })
+  })
+
+  it('rejects an unknown principal even when its HMAC is valid', async () => {
+    const body = Buffer.from(JSON.stringify({ uid: 'user-123', exp: Math.floor(Date.now() / 1000) + 10, pt: 'other' })).toString('base64url')
+    const { createHmac } = await import('node:crypto')
+    const sig = createHmac('sha256', SECRET).update(body).digest('base64url')
+    expect(await verifyMcpAssertion(`${body}.${sig}`, SECRET)).toBeNull()
   })
 
   it('does not accept or carry a client-supplied God-mode bit', async () => {
@@ -20,7 +33,7 @@ describe('MCP assertion sign/verify', () => {
       godMode: true
     } as any)
 
-    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', scope: ['mcp:read'] })
+    expect(await verifyMcpAssertion(a, SECRET)).toEqual({ uid: 'user-123', principalType: 'staff', scope: ['mcp:read'] })
     expect(Buffer.from(a.split('.')[0], 'base64url').toString()).not.toContain('godMode')
   })
 
@@ -51,7 +64,7 @@ describe('MCP assertion sign/verify', () => {
     // verify 61s later → expired
     expect(await verifyMcpAssertion(a, SECRET, { now: t0 + 61_000 })).toBeNull()
     // still valid at 59s
-    expect(await verifyMcpAssertion(a, SECRET, { now: t0 + 59_000 })).toEqual({ uid: 'user-123', scope: ['mcp:read'] })
+    expect(await verifyMcpAssertion(a, SECRET, { now: t0 + 59_000 })).toEqual({ uid: 'user-123', principalType: 'staff', scope: ['mcp:read'] })
   })
 
   it('is fail-safe on malformed input', async () => {
