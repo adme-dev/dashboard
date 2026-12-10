@@ -133,6 +133,18 @@ describe('Client Portal MCP endpoints', () => {
     expect(edges.staff).not.toHaveBeenCalled()
   })
 
+  it('provides the report workspace actor without staff capabilities', async () => {
+    await expect(invoke('get_capabilities', { projection: 'reportNavigation' })).resolves.toMatchObject({
+      ok: true, data: {
+        identity: { id: member, principalType: 'client_user' },
+        principalType: 'client_user', marketingNavigation: false, tools: []
+      }
+    })
+    await expect(invoke('get_capabilities')).resolves.toMatchObject({ ok: false, code: 'forbidden' })
+    expect(edges.staff).not.toHaveBeenCalled()
+    expect(edges.owner).not.toHaveBeenCalled()
+  })
+
   it('returns franchise codes only for an explicit client portal read of the linked client', async () => {
     edges.readFranchise.mockResolvedValue({ status: 'mapped', oemCodes: ['kia', 'ford'] })
     await expect(invoke('list_report_clients', { clientId: other, campaignWatchBrands: true }))

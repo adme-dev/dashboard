@@ -63,11 +63,12 @@ export async function executeMcpClientPortalTool(
   input: unknown
 ) {
   const tool = portalTools.get(toolName)
+  const reportIdentity = toolName === 'get_capabilities'
   const args = input && typeof input === 'object' && !Array.isArray(input)
     ? input as Record<string, unknown>
     : null
   const read = async () => {
-    if (!tool) return fail('This tool is unavailable with Client Portal access.', 'forbidden')
+    if (!tool && !reportIdentity) return fail('This tool is unavailable with Client Portal access.', 'forbidden')
     if (!args) return fail('Invalid arguments.', 'bad_args')
     if ((args.clientId !== undefined && args.clientId !== authority.clientId)
       || (args.clientName !== undefined && (typeof args.clientName !== 'string'
@@ -75,6 +76,19 @@ export async function executeMcpClientPortalTool(
       return fail('Report client scope mismatch.', 'forbidden')
     }
     if (args.refresh !== undefined && args.refresh !== false) return fail('Only stored reporting reads are available.', 'forbidden')
+    if (reportIdentity) {
+      // Reports needs a verified actor to start the workspace. Keep this
+      // compatibility projection separate from the staff capabilities handler.
+      if (args.projection !== 'reportNavigation' && args.projection !== 'identity') {
+        return fail('Only report identity is available with Client Portal access.', 'forbidden')
+      }
+      return ok({
+        identity: { id: authority.userId, principalType: 'client_user' },
+        principalType: 'client_user',
+        marketingNavigation: false,
+        tools: []
+      })
+    }
     if (toolName === 'list_report_clients') {
       const franchise = args.campaignWatchBrands === true && args.clientId === authority.clientId
         ? await readReportFranchise(event, authority.clientId)
@@ -91,6 +105,7 @@ export async function executeMcpClientPortalTool(
         page: { limit: 1, hasMore: false, nextCursor: null }
       })
     }
+    if (!tool) return fail('The requested report tool is unavailable.', 'forbidden')
     const ctx: ToolContext = {
       event,
       userId: authority.userId,
@@ -118,7 +133,7 @@ export async function executeMcpClientPortalTool(
   await execute(
     `INSERT INTO ai_action_audit (user_id, tool_name, risk_tier, client_scope, payload, outcome)
      VALUES ($1, $2, 'auto', $3, $4, $5)`,
-    [authority.userId, tool?.name ?? 'mcp_client_tool_denied', authority.clientId,
+    [authority.userId, tool?.name ?? (reportIdentity ? 'get_capabilities' : 'mcp_client_tool_denied'), authority.clientId,
       JSON.stringify({ source: 'mcp', principalType: 'client_user', clientUserId: authority.userId, argKeys }),
       outcome.ok ? 'executed' : 'failed']
   ).catch(() => {})
