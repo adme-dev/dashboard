@@ -599,17 +599,20 @@ describe('God mode gate inventory', () => {
     const priorCronGate = 'server/api/cron/scheduled-reports.post.ts\tif (!import.meta.dev && cronSecret !== process.env.CRON_SECRET) {\tprovider_infrastructure_availability'
     expect(inventory.rows.filter(row => row.startsWith('server/api/cron/scheduled-reports.post.ts\t'))).toEqual([cronGate])
     const historicalGates = new Map([[keyGate, priorKeyGate], [cronGate, priorCronGate]])
-    const historicalRows = inventory.rows.map(row => historicalGates.get(row) ?? row)
+    // Portal reads use a separate client-bound scope with zero staff permission groups.
+    const portalReadScopeRow = 'server/utils/ai/marketing/readScope.ts\tpermissionGroups: [],\tordinary_user_behavior'
+    expect(inventory.rows).toContain(portalReadScopeRow)
+    const historicalRows = inventory.rows.filter(row => row !== portalReadScopeRow).map(row => historicalGates.get(row) ?? row)
     const previousRows = historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate)
     expect(previousRows).toHaveLength(1870)
-    expect(inventory.rows).toHaveLength(1889)
+    expect(inventory.rows).toHaveLength(1890)
     expect(inventory.counts).toEqual({
       spend_authorization_hard_boundary: 4,
       fresh_role_grant_hard_boundary: 99,
       identity_tenant_hard_boundary: 155,
       provider_infrastructure_availability: 235,
       application_governance_bypass: 1634,
-      ordinary_user_behavior: 329,
+      ordinary_user_behavior: 330,
       unrelated_configuration: 432
     })
     // Removing the session KV shortcut removes four auth middleware rows:
