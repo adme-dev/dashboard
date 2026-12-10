@@ -2,10 +2,10 @@ import type { H3Event } from 'h3'
 import pg from 'pg'
 import { queryOneFresh } from '~~/server/utils/db'
 
-export type ReportFranchise =
-  | { status: 'mapped', oemCodes: string[] }
-  | { status: 'unmapped' }
-  | { status: 'unavailable' }
+export type ReportFranchise
+  = | { status: 'mapped', oemCodes: string[] }
+    | { status: 'unmapped' }
+    | { status: 'unavailable' }
 
 type DealerLink = { dealerId: string, dealerCode: string }
 type DealerBrands = { primaryCode: string | null, extraCodes: string[] }
@@ -36,12 +36,10 @@ export async function readReportFranchise(event: H3Event, authorizedClientId: st
         (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(code)
       ))]
       return oemCodes.length ? { status: 'mapped', oemCodes } : { status: 'unavailable' }
-    }
-    finally {
+    } finally {
       await client.end()
     }
-  }
-  catch {
+  } catch {
     return { status: 'unavailable' }
   }
 }
