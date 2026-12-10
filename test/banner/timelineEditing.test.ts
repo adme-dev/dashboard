@@ -4,6 +4,7 @@ import * as Vue from 'vue'
 import gsap from 'gsap'
 import { useBannerTimeline } from '~/composables/useBannerTimeline'
 import { useBannerPhaseDrag } from '~/composables/useBannerPhaseDrag'
+import { ANIM_IN, ANIM_OUT } from '~/utils/banner-constants'
 import { timelinePhases } from '~/utils/banner-timeline-phases'
 import { retimeLayerPresence, retimeAnimationPhase, insertTimelineKeyframe, addMiddleAnimation } from '~/utils/banner-timeline-edit'
 import { buildBannerHTML } from '~/utils/banner-html-builder'
@@ -29,6 +30,13 @@ afterEach(() => {
   root?.remove()
   root = undefined
   vi.unstubAllGlobals()
+})
+
+it('labels horizontal slides by their actual motion direction without changing saved presets', () => {
+  expect(ANIM_IN.find(preset => preset.id === 'slideL')).toMatchObject({ label: '→ Slide', icon: '→', from: { x: -60 } })
+  expect(ANIM_IN.find(preset => preset.id === 'slideR')).toMatchObject({ label: '← Slide', icon: '←', from: { x: 60 } })
+  expect(ANIM_OUT.find(preset => preset.id === 'slideL')).toMatchObject({ label: '← Slide', icon: '←', to: { x: -60 } })
+  expect(timelinePhases(base({ animIn: 'slideL' })).find(phase => phase.kind === 'entry')?.label).toBe('Entry · → Slide')
 })
 
 function mountGesture(extra: Partial<Layer> = {}, mode: 'start' | 'end' | 'move' = 'end', label?: string) {

@@ -48,18 +48,22 @@ export function slideAtTime(board: ArtboardState | undefined, time: number, rang
 export function layerSlideId(board: ArtboardState, layer: Layer, ranges?: ReturnType<typeof slideRanges>): string | undefined {
   if (layer.slideTransitionFor) return undefined
   if (layer.type === 'audio' && layer.audioAcrossSlides) return undefined
-  if (layer.slideId) return layer.slideId
+  const slides = ranges ?? slideRanges(resolveSlides(board))
+  // Older artwork can retain a slide ID from a different layout or sequence.
+  // Use its actual timing to recover ownership if that ID no longer exists.
+  if (layer.slideId && slides.some(slide => slide.id === layer.slideId)) return layer.slideId
   // A full-cycle background stays behind every slide.
   if (layer.type === 'bg' && !layer.clipToPresence) return undefined
   const presence = scenePresence(layer)
-  return (ranges ?? slideRanges(resolveSlides(board))).find(slide => presence.startTime >= slide.start - 0.0001 && presence.endTime <= slide.end + 0.0001)?.id
+  return slides.find(slide => presence.startTime >= slide.start - 0.0001 && presence.endTime <= slide.end + 0.0001)?.id
 }
 
 export function slidePoster(board: ArtboardState, slideId: string): ArtboardState {
-  const slide = slideRanges(resolveSlides(board)).find(slide => slide.id === slideId)
+  const ranges = slideRanges(resolveSlides(board))
+  const slide = ranges.find(slide => slide.id === slideId)
   const time = slide ? (slide.start + slide.end) / 2 : 0
   const layers = board.layers.filter(layer => {
-    const owner = layerSlideId(board, layer)
+    const owner = layerSlideId(board, layer, ranges)
     return layer.type !== 'audio' && !layer.slideTransitionFor && (!owner || owner === slideId)
       && (!layer.clipToPresence || (time >= layer.startTime && time < layer.endTime))
   }).map(layer => ({
@@ -116,7 +120,7 @@ export function editSlides(source: ArtboardState, edit: SlideEdit, nextId: () =>
   const old = slideRanges(board.slides)
   if (!old.length || old.length > MAX_SLIDES) throw new Error('This layout has an invalid slide sequence.')
   board.layers = board.layers.filter(layer => !layer.slideTransitionFor)
-  for (const layer of board.layers) layer.slideId = layerSlideId(source, layer)
+  for (const layer of board.layers) layer.slideId = layerSlideId(source, layer, old)
   const index = 'index' in edit ? edit.index : -1
   const target = board.slides[index]
   if ('index' in edit && (!Number.isInteger(index) || index < 0 || !target)) throw new Error('The selected slide no longer exists.')

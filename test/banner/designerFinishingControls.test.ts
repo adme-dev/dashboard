@@ -36,3 +36,40 @@ it('copies motion to another layout with its own timing and position, supports u
   studio.undo()
   expect(studio.state.sets.leader!.layers[0]?.animIn).toBe('none')
 })
+
+it('copies an entire size’s animations to one destination without replacing its artwork or other sizes', () => {
+  vi.stubGlobal('useBannerRealtime', () => ({ isLayerLockedByOther: () => false }))
+  const studio = useBannerStudio()
+  const offer = {
+    id: 1, name: 'Offer', linkId: 'offer', type: 'text', x: 10, startTime: 1, endTime: 3,
+    animIn: 'slideR', animInDur: 0.5, outDur: 0.4,
+    keyframes: { x: [{ time: 1, value: -10 }, { time: 3, value: 0 }] },
+  }
+  const logo = { id: 2, name: 'Logo', type: 'image', startTime: 0, endTime: 3, animIn: 'fadeIn', animInDur: 0.5 }
+  const extra = { ...logo, id: 3, name: 'Additional layer' }
+  const locked = { ...logo, id: 4, name: 'Locked layer' }
+  const targetOffer = { ...offer, id: 5, x: 90, startTime: 2, endTime: 6, animIn: 'none', keyframes: undefined }
+  const targetLogo = { ...logo, id: 6, startTime: 0, endTime: 6, animIn: 'none' }
+  const targetLocked = { ...locked, id: 8, locked: true, startTime: 0, endTime: 6, animIn: 'none' }
+  studio.loadProject({ id: 'bulk-motion', canvasData: {
+    mrec: { layers: [offer, logo, extra, locked] },
+    leader: { layers: [targetOffer, targetLogo, targetLocked] },
+    square: { layers: [{ ...targetOffer, id: 7 }] },
+  } } as unknown as BannerProject)
+  const animation = () => studio.state.sets.leader!.layers
+  expect(studio.copyLayoutAnimations('leader')).toEqual({ copied: 2, skipped: 2 })
+  expect(animation()[0]).toMatchObject({
+    x: 90, startTime: 2, endTime: 6, animIn: 'slideR', animInDur: 1, outDur: 0.8,
+    keyframes: { x: [{ time: 2, value: -24.266666666666666 }, { time: 6, value: 0 }] },
+  })
+  expect(animation()[1]?.animIn).toBe('fadeIn')
+  expect(animation()[2]?.animIn).toBe('none')
+  expect(studio.state.sets.square!.layers[0]?.animIn).toBe('none')
+  studio.undo()
+  expect(animation().map(layer => layer.animIn)).toEqual(['none', 'none', 'none'])
+  studio.redo()
+  expect(animation().map(layer => layer.animIn)).toEqual(['slideR', 'fadeIn', 'none'])
+  const saved = studio.getCanvasData()
+  studio.loadProject({ id: 'bulk-motion', canvasData: saved } as BannerProject)
+  expect(animation().map(layer => layer.animIn)).toEqual(['slideR', 'fadeIn', 'none'])
+})

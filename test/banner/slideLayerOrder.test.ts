@@ -36,3 +36,31 @@ it('orders the current slide including shared layers and handles imported ties i
   studio.state.currentTime = 3
   expect(ids()).toEqual([4, 5])
 })
+
+it('reorders matching layers in the corresponding slide across layouts and supports a local exception', () => {
+  const studio = useBannerStudio()
+  const layer = (id: number, zIndex: number, name: string, slideId: string, linkId?: string) => ({
+    id, zIndex, name, type: 'image', slideId, linkId, startTime: 0, endTime: 3,
+  })
+  const board = (first: string, second: string, layers: unknown[]) => ({
+    slides: [{ id: first, name: 'First', duration: 3 }, { id: second, name: 'Second', duration: 3 }],
+    layers,
+  })
+  studio.loadProject({ id: 'cross-size-order', canvasData: {
+    mrec: board('a', 'b', [layer(1, 2, 'Logo', 'a', 'logo'), layer(2, 1, 'Offer', 'a'), layer(3, 8, 'Offer', 'b')]),
+    leader: board('c', 'd', [layer(4, 5, 'Brand logo', 'c', 'logo'), layer(5, 3, 'Offer', 'c'), layer(6, 4, 'Wide layout only', 'c'), layer(7, 8, 'Offer', 'd')]),
+  } } as unknown as BannerProject)
+  studio.state.currentTime = 0
+  const order = (key: string) => [...studio.state.sets[key]!.layers].sort((a, b) => b.zIndex - a.zIndex).map(item => item.id)
+  studio.moveSlideLayer(2, 1)
+  expect(order('mrec')).toEqual([3, 2, 1])
+  expect(order('leader')).toEqual([7, 5, 4, 6])
+  studio.undo()
+  expect(order('leader')).toEqual([7, 4, 6, 5])
+  studio.redo()
+  expect(order('leader')).toEqual([7, 5, 4, 6])
+  studio.setLayoutView('single', 'mrec')
+  studio.sendToBack(2)
+  expect(order('mrec')).toEqual([3, 1, 2])
+  expect(order('leader')).toEqual([7, 5, 4, 6])
+})

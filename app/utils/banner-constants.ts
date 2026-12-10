@@ -86,8 +86,9 @@ export function resolveBannerFormat(key: string): BannerFormat | undefined {
 export const ANIM_IN: AnimPreset[] = [
   { id: 'none',     label: 'None',      icon: '○', from: {} },
   { id: 'fadeIn',   label: 'Fade',      icon: '◐', from: { opacity: 0 } },
-  { id: 'slideL',   label: '← Slide',   icon: '←', from: { x: -60, opacity: 0 } },
-  { id: 'slideR',   label: '→ Slide',   icon: '→', from: { x: 60, opacity: 0 } },
+  // The IDs refer to the starting side. Labels show where the layer moves.
+  { id: 'slideL',   label: '→ Slide',   icon: '→', from: { x: -60, opacity: 0 } },
+  { id: 'slideR',   label: '← Slide',   icon: '←', from: { x: 60, opacity: 0 } },
   { id: 'slideU',   label: '↑ Slide',   icon: '↑', from: { y: 40, opacity: 0 } },
   { id: 'slideD',   label: '↓ Slide',   icon: '↓', from: { y: -40, opacity: 0 } },
   { id: 'zoomIn',   label: 'Zoom In',   icon: '⊕', from: { scale: 0.6, opacity: 0 } },
