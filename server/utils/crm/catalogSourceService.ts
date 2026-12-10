@@ -6,6 +6,7 @@ import { getDealerLink, linkToContext } from '~~/server/utils/feeds/dealerLinks'
 import { getSocialDashboardClient, isDealerFeedsEnabled } from '~~/server/utils/feeds/config'
 import { getFeedProvider } from '~~/server/utils/feeds/registry'
 import { cloudflareRuntimeEnv, mergedRuntimeEnv } from '~~/server/utils/feeds/serverContext'
+import type { VehicleSummary } from '~~/server/utils/feeds/types'
 import {
   CatalogFeedError,
   normalizeSupabaseCatalogSelection,
@@ -275,35 +276,57 @@ export async function synchronizeCatalogSource(
       runtimeEnv: cloudflareRuntimeEnv(event),
       // Workers (compatibility_date 2024-12-01) rejects `redirect: 'error'` at fetch time.
       // `manual` preserves the fail-closed policy because every 3xx response fails `res.ok`.
-      ...(signal ? { fetchImpl: (input, init) => fetch(input, { ...init, signal, redirect: 'manual' }) } : {})
+      fetchImpl: (input, init) => fetch(input, { ...init, signal, redirect: 'manual' })
     })
     if (!socialDashboardClient) throw new CatalogFeedError('Dealer Feed provider is not configured', 503)
     const provider = getFeedProvider(link.providerId, { socialDashboardClient })
     return async () => {
-      const rows: Array<Record<string, unknown>> = []
-      const seen = new Set<string>()
+      const vehicles = new Map<string, VehicleSummary>()
       const pageSize = 100
-      let total: number | undefined
-      for (let offset = 0; offset < 10_000; offset += pageSize) {
+      const maxItems = 10_000
+      let total = 0
+      for (let offset = 0; offset === 0 || offset < total; offset += pageSize) {
+        const pageNumber = offset / pageSize + 1
         const page = await provider.previewInventory(
           context,
           link,
           { name: 'CRM Inventory', platform: 'google', filters: { onlyActive: true } },
-          { limit: pageSize, offset }
-        ).catch(() => { throw new CatalogFeedError('Dealer Feed provider read failed', 502) })
-        if (schedule?.daily) {
-          total ??= page.total
-          if (!Number.isSafeInteger(total) || total < 0 || total > 10_000 || total !== page.total
-            || page.items.length !== Math.min(pageSize, total - offset)) {
-            throw new CatalogFeedError('Dealer Feed returned an incomplete inventory snapshot', 502)
-          }
-          for (const item of page.items) {
-            const id = String(item.id ?? '').trim()
-            if (!id || seen.has(id)) throw new CatalogFeedError('Dealer Feed returned an invalid product identity', 502)
-            seen.add(id)
-          }
+          // Feed validation filters and caps candidates before applying the offset.
+          { limit: pageSize, offset, validate: false }
+        ).catch(() => { throw new CatalogFeedError(`Dealer Feed provider read failed on page ${pageNumber}`, 502) })
+        if (offset === 0) total = page.total
+        if (!Number.isSafeInteger(total) || total < 0 || total > maxItems || total !== page.total || page.items.length > pageSize) {
+          throw new CatalogFeedError(`Dealer Feed returned an incomplete inventory snapshot on page ${pageNumber}`, 502)
         }
-        rows.push(...page.items.map(item => ({
+        const previousSize = vehicles.size
+        const pageIds = new Set<string>()
+        for (const item of page.items) {
+          if (!item.id) {
+            throw new CatalogFeedError(`Dealer Feed returned a missing or malformed product identity on page ${pageNumber}`, 502)
+          }
+          if (pageIds.has(item.id)) {
+            throw new CatalogFeedError(`Dealer Feed returned a duplicate product identity on page ${pageNumber}`, 502)
+          }
+          pageIds.add(item.id)
+          vehicles.set(item.id, item)
+        }
+        if (pageIds.size && vehicles.size === previousSize) {
+          throw new CatalogFeedError(`Dealer Feed pagination stalled on page ${pageNumber}`, 502)
+        }
+        if (page.items.length !== Math.min(pageSize, total - offset)) {
+          throw new CatalogFeedError(`Dealer Feed returned an incomplete inventory snapshot on page ${pageNumber}`, 502)
+        }
+      }
+      if (schedule) {
+        const current = await getDealerLink(clientId, undefined, { queryOne: readOne })
+        if (!current || current.externalOrgId !== link.externalOrgId
+          || JSON.stringify(current.sellerRefs) !== JSON.stringify(link.sellerRefs)) {
+          throw new CatalogFeedError('Dealer Feed link changed during the sync', 409)
+        }
+      }
+      return {
+        hasPaginationOverlap: vehicles.size < total,
+        rows: [...vehicles.values()].map(item => ({
           id: item.id,
           vin: item.vin,
           make: item.make,
@@ -315,17 +338,8 @@ export async function synchronizeCatalogSource(
           url: item.url,
           image_url: item.image,
           availability: 'available'
-        })))
-        if (page.items.length < pageSize || rows.length >= page.total) break
+        }))
       }
-      if (schedule) {
-        const current = await getDealerLink(clientId, undefined, { queryOne: readOne })
-        if (!current || current.externalOrgId !== link.externalOrgId
-          || JSON.stringify(current.sellerRefs) !== JSON.stringify(link.sellerRefs)) {
-          throw new CatalogFeedError('Dealer Feed link changed during the sync', 409)
-        }
-      }
-      return rows
     }
   }
 

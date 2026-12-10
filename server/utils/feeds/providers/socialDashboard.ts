@@ -314,6 +314,20 @@ export function createSocialDashboardProvider(client: SocialDashboardClient): Fe
 
     async previewInventory(ctx, link: DealerLink, spec, opts) {
       assertOrgMatch(ctx, link)
+      if (opts.validate === false) {
+        const response = await client.call<unknown>(ctx, 'POST', '/api/feeds/preview', {
+          filters: buildInventoryPreviewFilters(spec.filters, link.sellerRefs),
+          source: spec.source,
+          limit: opts.limit ?? 20,
+          offset: opts.offset ?? 0
+        })
+        if (!isRecord(response) || response.ok === false) throw new Error('Social Dashboard inventory preview failed')
+        const total = response.matchedTotal ?? response.matched_total ?? response.total
+        return {
+          total: typeof total === 'number' ? total : NaN,
+          items: array(response.items).map(normalizeVehicle)
+        }
+      }
       return previewInventoryForSpec(client, ctx, link, spec, opts)
     },
 
