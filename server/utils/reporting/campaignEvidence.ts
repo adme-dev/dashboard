@@ -75,7 +75,8 @@ function graphReader(token: string, req: CampaignRequest): GraphRead {
     const node = edge === 'adimages' ? `act_${req.accountId}` : req.campaignId
     const url = new URL(`${META_GRAPH_BASE}/${node}/${edge}`)
     url.search = new URLSearchParams({ ...params, limit: '500' }).toString()
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(8000) })
+    // Workers rejects `redirect: 'error'` at fetch time; `manual` fails closed on 3xx via `!res.ok`.
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(8000) })
     if (!res.ok) throw new Error('Meta read unavailable')
     const body = await res.json() as { data?: GraphRow[], paging?: { next?: string } }
     if (!Array.isArray(body.data) || body.paging?.next || body.data.length > 500) throw new Error('Incomplete Meta response')
@@ -166,7 +167,8 @@ async function preview(raw: string | undefined) {
   if (!raw) return null
   const url = new URL(raw)
   if (url.protocol !== 'https:' || !url.hostname.endsWith('.fbcdn.net') || url.username || url.password || url.port) return null
-  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) })
+  // Workers rejects `redirect: 'error'` at fetch time; `manual` fails closed on 3xx via `!res.ok`.
+  const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) })
   const mime = res.headers.get('content-type')?.split(';')[0]
   if (!res.ok || !mime || !['image/jpeg','image/png','image/webp'].includes(mime) || !res.body) return null
   const reader = res.body.getReader()

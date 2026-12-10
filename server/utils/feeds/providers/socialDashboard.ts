@@ -233,7 +233,7 @@ async function previewInventoryForSpec(
   let items = validatedItems
   let showingFallbackCandidates = false
 
-  if (offset === 0 && validatedItems.length === 0 && matchedTotal > 0 && validatedTotal === 0) {
+  if (validatedItems.length === 0 && matchedTotal > 0 && validatedTotal === 0) {
     const fallback = await client.call<PreviewResponse>(ctx, 'POST', `/api/feeds/preview`, {
       source: spec.source,
       filters,

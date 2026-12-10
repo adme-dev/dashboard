@@ -219,6 +219,53 @@ describe('socialDashboard provider', () => {
     })
   })
 
+  it('previewInventory also falls back to unvalidated rows on paginated non-zero offsets', async () => {
+    const { client, call } = fakeClient({
+      'POST /api/feeds/preview': [
+        {
+          total: 125,
+          matchedTotal: 125,
+          validatedTotal: 0,
+          invalidTotal: 125,
+          items: []
+        },
+        {
+          total: 125,
+          matchedTotal: 125,
+          items: [
+            {
+              id: 'v101',
+              make: 'GWM',
+              model: 'Tank 300',
+              year: 2026,
+              price: 54990,
+              condition: 'New',
+              stock_number: 'TK101'
+            }
+          ]
+        }
+      ]
+    })
+    const p = createSocialDashboardProvider(client)
+
+    const out = await p.previewInventory(
+      ctx,
+      link,
+      { name: 'CRM Inventory', platform: 'google', filters: { onlyActive: true } },
+      { limit: 100, offset: 100 }
+    )
+
+    expect(out.total).toBe(125)
+    expect(out.items).toHaveLength(1)
+    expect(out.items[0]?.id).toBe('v101')
+    expect(call).toHaveBeenNthCalledWith(2, ctx, 'POST', '/api/feeds/preview', {
+      source: undefined,
+      filters: { onlyActive: true, sellerIds: ['kia-springvale'] },
+      limit: 100,
+      offset: 100
+    })
+  })
+
   it('createFeed upserts by external identity and returns a FeedRef', async () => {
     const { client, call } = fakeClient({ 'POST /api/feeds/upsert-external': { ok: true, feedId: 'new9', created: true } })
     const p = createSocialDashboardProvider(client)
