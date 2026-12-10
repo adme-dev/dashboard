@@ -91,8 +91,13 @@ function number(value: unknown): number | null {
 }
 
 const unavailable = () => ({ status: 'unavailable' as const, rows: [] })
+const hourlyBreakdown = 'hourly_stats_aggregated_by_advertiser_time_zone'
 const dimensions = {
-  age: ['age'], region: ['region'], placementDevice: ['publisher_platform', 'platform_position', 'impression_device'],
+  age: ['age'],
+  region: ['region'],
+  placementDevice: ['publisher_platform', 'platform_position', 'impression_device'],
+  gender: ['gender'],
+  hourly: [hourlyBreakdown]
 }
 
 function matches(row: GraphRow, req: CampaignRequest) {
@@ -107,27 +112,63 @@ function matchesPeriod(row: GraphRow, req: CampaignRequest) {
 
 async function audience(req: CampaignRequest, read: GraphRead, fields: string[]) {
   try {
-    const base = { ...insightsQuery(req), level: 'campaign', breakdowns: fields.join(','),
-      fields: 'account_id,campaign_id,account_currency,impressions,spend,reach,inline_link_clicks' }
+    const hourly = fields.includes(hourlyBreakdown)
+    const base = {
+      ...insightsQuery(req), level: 'campaign', breakdowns: fields.join(','),
+      fields: 'account_id,campaign_id,account_currency,impressions,spend'
+        + (hourly ? '' : ',reach') + ',inline_link_clicks'
+    }
     const enriched = { ...base, fields: base.fields + ',actions', action_attribution_windows: '["default"]' }
     let rows: GraphRow[]
-    try { rows = await read('insights', enriched) } catch { rows = [] }
+    try {
+      rows = await read('insights', enriched)
+    } catch {
+      rows = []
+    }
     if (!rows.length) rows = await read('insights', base)
     if (!rows.length || !rows.every(r => matchesPeriod(r, req))) return unavailable()
-    // Keep small groups out of the client report. Never assign missing delivery to a residual bucket.
-    const visible = rows.filter(r => (number(r.reach) ?? 0) >= 10)
-    return { status: visible.length === rows.length ? 'observed' : visible.length ? 'partial' : 'withheld',
-      source: 'meta_campaign_insights', asOf: new Date().toISOString(),
-      rows: visible.map(r => {
-        const currency = validCurrency(r.account_currency)
-        return { ...Object.fromEntries(fields.map(f => [f, typeof r[f] === 'string' ? r[f] : null])),
-          currency, spend: currency ? number(r.spend) : null, impressions: number(r.impressions),
-          reach: number(r.reach), linkClicks: number(r.inline_link_clicks),
-          attributionWindow: 'provider_default', landingPageViews: actionCount(r.actions, 'landing_page_view'),
-          onsiteLeads: actionCount(r.actions, 'onsite_conversion.lead_grouped'),
-          websiteLeads: actionCount(r.actions, 'offsite_conversion.fb_pixel_lead') }
-      }) }
+    // Meta's hourly breakdown does not support reach, so use impressions for suppression.
+    const visible = rows.filter(r => (number(hourly ? r.impressions : r.reach) ?? 0) >= 10)
+    const result = {
+      status: visible.length === rows.length ? 'observed' : visible.length ? 'partial' : 'withheld',
+      source: 'meta_campaign_insights',
+      asOf: new Date().toISOString()
+    }
+    if (hourly) {
+      const hourlyRows = visible.map(r => ({
+        ...parseHourlyRange(r[hourlyBreakdown]),
+        ...audienceMetrics(r)
+      })).sort((a, b) => a.hourIndex - b.hourIndex)
+      return { ...result, rows: hourlyRows }
+    }
+    return { ...result, rows: visible.map(r => ({
+      ...Object.fromEntries(fields.map(f => [f, typeof r[f] === 'string' ? r[f] : null])),
+      ...audienceMetrics(r),
+      reach: number(r.reach)
+    })) }
   } catch { return unavailable() }
+}
+
+function parseHourlyRange(value: unknown) {
+  const hour = typeof value === 'string'
+    ? /^([01]\d|2[0-3]):00:00 - \1:59:59$/.exec(value)?.[1]
+    : undefined
+  if (hour === undefined) throw new Error('Invalid Meta hourly range')
+  return { hourIndex: Number(hour), hour: `${hour}:00 - ${hour}:59` }
+}
+
+function audienceMetrics(row: GraphRow) {
+  const currency = validCurrency(row.account_currency)
+  return {
+    currency,
+    spend: currency ? number(row.spend) : null,
+    impressions: number(row.impressions),
+    linkClicks: number(row.inline_link_clicks),
+    attributionWindow: 'provider_default',
+    landingPageViews: actionCount(row.actions, 'landing_page_view'),
+    onsiteLeads: actionCount(row.actions, 'onsite_conversion.lead_grouped'),
+    websiteLeads: actionCount(row.actions, 'offsite_conversion.fb_pixel_lead')
+  }
 }
 
 function actionCount(actions: unknown, type: string) {
@@ -218,7 +259,6 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
   const snapshot = live && months.length === 1 ? first.snapshot : null
   if (snapshot && section !== 'overview') {
     const data = snapshot.data
-    if (section === 'audience' && data.audience) return { audience: data.audience }
     if (section === 'creatives' && data.creatives) return { ...data.creatives, asOf: snapshot.asOf }
     if (section === 'preview') {
       const ad = data.creatives?.rows.find(row => row.adId === req.adId && row.creativeId === req.creativeId && row.hasThumbnail)
@@ -253,8 +293,10 @@ export async function campaignEvidence(req: CampaignRequest, months: EvidenceMon
   }
   if (!read) return unavailable()
   if (section === 'audience') {
-    const entries = await Promise.all(Object.entries(dimensions).map(async ([k, fields]) => [k, await audience(req, read, fields)]))
-    return { audience: Object.fromEntries(entries) }
+    const saved = snapshot?.data.audience
+    const missingDimensions = Object.entries(dimensions).filter(([key]) => !saved?.[key])
+    const entries = await Promise.all(missingDimensions.map(async ([key, fields]) => [key, await audience(req, read, fields)]))
+    return { audience: { ...saved, ...Object.fromEntries(entries) } }
   }
   try {
     const ads = await campaignAds(req, read)
