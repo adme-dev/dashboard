@@ -365,9 +365,9 @@ export default defineNuxtConfig({
     '/resources/**': { prerender: true },
     '/platform/**': { prerender: true },
     '/banner-studio': { prerender: true },
-    '/sign-in': { prerender: true },
 
     // Keep auth and auth-gated routes as client-only SPA
+    '/sign-in': { ssr: false, prerender: false },
     '/auth/**': { ssr: false },
     '/agency': { ssr: false },
     '/agency/**': { ssr: false },
