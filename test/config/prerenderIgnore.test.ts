@@ -24,6 +24,7 @@ describe('shouldIgnorePrerenderRoute', () => {
     expect(shouldIgnorePrerenderRoute('/api')).toBe(true)
     expect(shouldIgnorePrerenderRoute('/api/auth/session')).toBe(true)
     expect(shouldIgnorePrerenderRoute('/auth/login')).toBe(true)
+    expect(shouldIgnorePrerenderRoute('/sign-in')).toBe(true)
     expect(shouldIgnorePrerenderRoute('/office')).toBe(true)
     expect(shouldIgnorePrerenderRoute('/l/client-share')).toBe(true)
     expect(shouldIgnorePrerenderRoute('/dev-login')).toBe(true)

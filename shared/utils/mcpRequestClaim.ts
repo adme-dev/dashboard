@@ -1,4 +1,5 @@
 import { parseMcpPageStudioLogin, type McpPageStudioLoginProof } from './mcpPageStudioLogin'
+import { parseMcpPrincipalType, type McpPrincipalType } from './mcpPrincipal'
 
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
@@ -11,6 +12,7 @@ export type McpRequestPath = '/api/internal/mcp/tools' | '/api/internal/mcp/call
 export type McpScope = 'mcp:read' | 'mcp:write'
 
 export interface McpRequestClaim {
+  principalType?: McpPrincipalType
   pageStudioLogin?: McpPageStudioLoginProof
   uid: string
   scope: string[]
@@ -104,15 +106,18 @@ function parseClaim(value: unknown): McpRequestClaim | null {
   const claim = value as Record<string, unknown>
   const keys = Object.keys(claim)
   const permittedKeys = new Set([
-    'uid', 'scope', 'godMode', 'jti', 'exp', 'audience', 'method', 'path', 'toolName', 'bodyDigest', 'pageStudioLogin'
+    'uid', 'scope', 'godMode', 'jti', 'exp', 'audience', 'method', 'path', 'toolName', 'bodyDigest', 'pageStudioLogin', 'principalType'
   ])
   if (keys.some(key => !permittedKeys.has(key))) return null
   const scope = normalizeScopes(claim.scope)
+  const principalType = parseMcpPrincipalType(claim.principalType)
   if (
     typeof claim.uid !== 'string'
     || claim.uid.length < 1
     || claim.uid.length > 128
     || !scope
+    || !principalType
+    || (principalType === 'client_user' && (scope.length !== 1 || claim.godMode !== false || claim.pageStudioLogin !== undefined))
     || typeof claim.godMode !== 'boolean'
     || typeof claim.jti !== 'string'
     || !uuidPattern.test(claim.jti)
@@ -136,6 +141,7 @@ function parseClaim(value: unknown): McpRequestClaim | null {
   if (proof === null) return null
 
   return {
+    ...(claim.principalType !== undefined ? { principalType } : {}),
     ...(proof ? { pageStudioLogin: proof } : {}),
     uid: claim.uid,
     scope,

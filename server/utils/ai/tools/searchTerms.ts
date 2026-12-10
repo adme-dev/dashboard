@@ -117,7 +117,7 @@ export async function getSearchTerms(args: Args, ctx: ToolContext, deps: SearchT
       coverageReason: snapshot.coverageReason,
       dataStatus,
       asOf: snapshot.asOf,
-      unavailableReason: snapshot.lastError,
+      unavailableReason: ctx.mcpClientPortalAuthority && snapshot.lastError ? 'The stored snapshot could not be refreshed.' : snapshot.lastError,
       refresh: { ...refresh, ...(!scope.ownerRefreshAllowed ? { unavailableReason: 'Refresh requires a reviewed owner operation.' } : {}) },
       sourceCap: SEARCH_TERM_SOURCE_CAP,
       terms: page.items.map(term => ({

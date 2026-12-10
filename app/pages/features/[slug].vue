@@ -2047,6 +2047,30 @@ const features: Record<string, Feature> = {
   },
 
   // ─── Client Portal ────────────────────────────────────────────
+  'portal-reports-riley': {
+    title: 'Client Reports with Riley',
+    slug: 'portal-reports-riley',
+    icon: 'i-lucide-chart-no-axes-combined',
+    category: 'Client Portal',
+    categoryIcon: 'i-lucide-briefcase',
+    categoryIconBg: 'bg-rose-50',
+    categoryIconColor: 'text-rose-600',
+    description: 'Use your Client Portal account to read and discuss your dealership’s reports with Riley. Release validation is in progress.',
+    details: [
+      {
+        title: 'Sign in with your portal account',
+        content: 'Use your existing Client Portal login and confirm read-only reporting access. Your account and dealership must be active, and your account needs analytics permission.'
+      },
+      {
+        title: 'Open your dealership’s reports',
+        content: 'Review report summaries, campaign evidence, enquiries, platform coverage, ad creative and Google Ads search terms for your dealership.'
+      },
+      {
+        title: 'Ask Riley about the figures',
+        content: 'Ask about the figures in your reports. XeroFlow checks reporting access on each request and keeps agency operations and financial records private.'
+      }
+    ]
+  },
   'dedicated-login': {
     title: 'Passwordless Client Login',
     slug: 'dedicated-login',

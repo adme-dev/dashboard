@@ -8,8 +8,7 @@ export const PRERENDER_PUBLIC_EXACT_ROUTES = [
   '/creativity',
   '/ai-training',
   '/ai-assistants',
-  '/voice-ai',
-  '/sign-in'
+  '/voice-ai'
 ] as const
 
 export const PRERENDER_PUBLIC_ROUTE_ROOTS = [

@@ -2,6 +2,19 @@ import { describe, it, expect } from 'vitest'
 import { buildConsentHtml } from '~~/server/utils/ai/mcp/consent'
 
 describe('buildConsentHtml', () => {
+  it('renders read-only portal consent and escapes the member and dealership names', () => {
+    const html = buildConsentHtml({
+      userName: 'Portal <member>',
+      clientName: 'Example & "Dealer"',
+      allowUrl: '/a?scope=mcp:read&state=abc',
+      cancelUrl: '/c'
+    })
+    expect(html).toContain('Portal &lt;member&gt;')
+    expect(html).toContain('Example &amp; &quot;Dealer&quot;')
+    expect(html).toContain('/a?scope=mcp:read&amp;state=abc')
+    expect(html).toContain('Allow read-only access')
+    expect(html).not.toMatch(/mcp:write|Allow read \+ write|grant write access|God Mode/)
+  })
   it('includes the user name, read-only + read+write + cancel URLs, and both framings', () => {
     const html = buildConsentHtml({
       userName: 'Jane Doe',

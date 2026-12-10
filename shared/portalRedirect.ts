@@ -1,6 +1,9 @@
 export function normalizePortalRedirect(value?: unknown): string {
   if (typeof value !== 'string' || !value.trim()) return '/portal'
 
+  // OAuth state and callback parameters must survive the email round trip byte for byte.
+  if (isPortalMcpContinuation(value)) return value
+
   let candidate = value.trim()
   try {
     candidate = decodeURIComponent(candidate)
@@ -20,4 +23,9 @@ export function normalizePortalRedirect(value?: unknown): string {
   } catch {
     return '/portal'
   }
+}
+
+export function isPortalMcpContinuation(value: string): boolean {
+  return value.startsWith('/api/mcp/authorize?') && !/[\\#\s]/.test(value)
+    && [...value].every(character => character.charCodeAt(0) >= 0x20 && character.charCodeAt(0) !== 0x7f)
 }

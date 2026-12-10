@@ -69,6 +69,13 @@ export default defineEventHandler(async (event) => {
     userId
   )
 
+  if (claim.principalType === 'client_user') {
+    const { resolveMcpClientPortalAuthority } = await import('~~/server/utils/ai/mcp/clientPortalAuthority')
+    const { projectMcpClientPortalTools } = await import('~~/server/utils/ai/mcp/clientPortalPolicy')
+    await resolveMcpClientPortalAuthority(userId)
+    return manifestResponse(projectMcpClientPortalTools())
+  }
+
   const authority = getMcpRequestGodModeAuthority(event, userId)
   // Legacy opt-in: only labels the owner's scope bypass below; ordinary staff always need mcp:write.
   const requireWriteScope = runtime.legacyRequireWriteScope

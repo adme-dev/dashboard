@@ -315,7 +315,47 @@ describe('standalone MCP Worker request authority', () => {
     mocks.completeAuthorization.mockResolvedValue({ redirectTo: 'https://client.test/callback' })
     const auth = (workerModule.default as unknown as { options: { defaultHandler: { fetch: (request: Request, env: unknown) => Promise<Response> } } }).options.defaultHandler
     await auth.fetch(new Request(`https://mcp.test/callback?state=${state}&assertion=oauth-assertion`), env())
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toEqual({ assertion: 'oauth-assertion', state })
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toEqual({ assertion: 'oauth-assertion', state, supportsClientPrincipal: true })
+  })
+
+  it('forwards only supported login hints', async () => {
+    const auth = (workerModule.default as unknown as { options: { defaultHandler: { fetch: (request: Request, env: unknown) => Promise<Response> } } }).options.defaultHandler
+    for (const hint of ['client', 'staff', 'unknown']) {
+      const result = await auth.fetch(new Request(`https://mcp.test/authorize?login_hint=${hint}`), env())
+      expect(new URL(result.headers.get('location')!).searchParams.get('login_hint')).toBe(hint === 'unknown' ? null : hint)
+    }
+  })
+
+  it('stores a distinct read-only portal OAuth subject and signs it into both internal requests', async () => {
+    const state = Buffer.from(JSON.stringify({ clientId: 'client-1', scope: ['mcp:read', 'mcp:write'] })).toString('base64url')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(responseJson({ userId: USER_ID, principalType: 'client_user', scope: ['mcp:read', 'mcp:write'], godMode: true }))
+      .mockResolvedValueOnce(responseJson({ tools: [] }))
+      .mockResolvedValueOnce(responseJson({ ok: true, data: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    mocks.completeAuthorization.mockResolvedValue({ redirectTo: 'https://client.test/callback' })
+    const auth = (workerModule.default as unknown as { options: { defaultHandler: { fetch: (request: Request, env: unknown) => Promise<Response> } } }).options.defaultHandler
+    await auth.fetch(new Request(`https://mcp.test/callback?state=${state}&assertion=portal-assertion`), env())
+    const authorization = mocks.completeAuthorization.mock.calls[0]![0]
+    expect(authorization).toMatchObject({
+      userId: `client_user-${USER_ID}`, scope: ['mcp:read'],
+      props: { userId: USER_ID, principalType: 'client_user', godMode: false, scope: ['mcp:read'] }
+    })
+    const agent = new XeroFlowMcpAgent() as unknown as { env: ReturnType<typeof env>, props: unknown, init: () => Promise<void> }
+    agent.env = env()
+    agent.props = authorization.props
+    await agent.init()
+    await mocks.handlers.get(mocks.listSchema)!({}, { requestId: 1 })
+    await mocks.handlers.get(mocks.callSchema)!({ params: { name: 'list_report_clients', arguments: {} } }, { requestId: 2 })
+    for (const [, init] of fetchMock.mock.calls.slice(1)) {
+      const body = JSON.parse(String(init.body))
+      const claim = await verifyMcpRequestClaim(new Headers(init.headers).get('x-mcp-assertion')!, SIGNING_SECRET)
+      expect(body).toMatchObject({ principalType: 'client_user', userId: USER_ID })
+      expect(claim).toMatchObject({
+        principalType: 'client_user', uid: USER_ID, scope: ['mcp:read'], godMode: false,
+        bodyDigest: await digestMcpRequestBody(body)
+      })
+    }
   })
 
   it('stores only the exchange-derived owner bit and a persistent OAuth session ID in token props', async () => {

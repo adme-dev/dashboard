@@ -18,6 +18,22 @@ export type MarketingReadScope = Readonly<{
 }>
 type Family = 'campaigns' | 'ads' | 'creatives' | 'search_terms' | 'pacing' | 'social' | 'clients' | 'lead_summary'
 export async function resolveMarketingReadScope(ctx: ToolContext): Promise<MarketingReadScope> {
+  const portal = ctx.mcpClientPortalAuthority
+  if (portal) {
+    if (ctx.source !== 'mcp' || ctx.userId !== portal.userId || ctx.clientScope !== portal.clientId) {
+      throw createError({ statusCode: 403, statusMessage: 'Client Portal reporting actor mismatch' })
+    }
+    return Object.freeze({
+      actorUserId: portal.userId,
+      clientIds: [portal.clientId],
+      activeClientsOnly: true,
+      ownerVerified: false,
+      permissionGroups: [],
+      reportingGranted: true,
+      financialReadAllowed: false,
+      ownerRefreshAllowed: false
+    })
+  }
   const application = ctx.source !== 'mcp'
   let authority = ctx
   const ownerVerified = ctx.userRole === 'owner' && isActiveGodModeAuthority(await resolveGodModeAuthority(ctx.event, ctx.userId), ctx.userId)

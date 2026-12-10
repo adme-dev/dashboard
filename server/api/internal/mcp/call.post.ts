@@ -127,6 +127,13 @@ export default defineEventHandler(async (event) => {
   ))
   event.context.reportTimingId = timingId
 
+  if (claim.principalType === 'client_user') {
+    const { resolveMcpClientPortalAuthority } = await import('~~/server/utils/ai/mcp/clientPortalAuthority')
+    const { executeMcpClientPortalTool } = await import('~~/server/utils/ai/mcp/clientPortalPolicy')
+    const portal = await resolveMcpClientPortalAuthority(userId)
+    return await executeMcpClientPortalTool(event, portal, toolName, body?.args ?? {})
+  }
+
   // Count before branching into ordinary vs God-mode execution so owner authority never bypasses
   // billing/inspection traffic controls. God-mode attempts live in their immutable audit table;
   // ordinary attempts live in ai_action_audit.

@@ -19,7 +19,7 @@ afterEach(() => vi.useRealTimers())
 describe('original Page Studio login proof over MCP', () => {
   it('preserves the actual original login identity through the signed OAuth handshake', async () => {
     const assertion = await signMcpAssertion(uid, secret, { now, pageStudioLogin: proof })
-    expect(await verifyMcpAssertion(assertion, secret, { now })).toEqual({ uid, scope: ['mcp:read'], pageStudioLogin: proof })
+    expect(await verifyMcpAssertion(assertion, secret, { now })).toEqual({ uid, principalType: 'staff', scope: ['mcp:read'], pageStudioLogin: proof })
     for (const invalid of [{ ...proof, userId: other }, { ...proof, role: 'client' }, { ...proof, tokenHash: 'raw-token' }, { ...proof, expiresAt: proof.issuedAt }, { ...proof, credential: 'secret' }]) {
       await expect(signMcpAssertion(uid, secret, { now, pageStudioLogin: invalid as typeof proof })).rejects.toThrow()
     }

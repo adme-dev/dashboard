@@ -7,6 +7,14 @@ import { queryOneFresh } from '~~/server/utils/db'
 import { digestPortalSessionToken } from '~~/server/utils/portalSession'
 import type { H3Event } from 'h3'
 
+/** In-process Nitro request context. No HTTP header or cookie can carry this symbol. */
+export const mcpPortalReadIdentity = Symbol('mcpPortalReadIdentity')
+
+interface McpPortalReadIdentity {
+  userId: string
+  clientId: string
+}
+
 export interface ServerClientUser {
   id: string
   email: string
@@ -42,20 +50,23 @@ export interface ServerClientUser {
   }
 }
 
-export async function requireClientAuth(event: H3Event): Promise<ServerClientUser> {
+export async function requireClientAuth(event: H3Event, options: { reporting?: boolean } = {}): Promise<ServerClientUser> {
+  const request = event.node?.req as { __unenv__?: { [mcpPortalReadIdentity]?: McpPortalReadIdentity } } | undefined
+  const internal = request?.__unenv__?.[mcpPortalReadIdentity]
+  const reporting = options.reporting === true || internal !== undefined
   const cached = (event.context as { clientPortalUser?: ServerClientUser }).clientPortalUser
-  if (cached) return cached
+  if (cached && !reporting) return cached
 
-  const sessionToken = getCookie(event, 'client_session_token')
+  const sessionToken = internal ? undefined : getCookie(event, 'client_session_token')
 
-  if (!sessionToken) {
+  if (!sessionToken && !internal) {
     throw createError({
       statusCode: 401,
       statusMessage: 'Not authenticated'
     })
   }
 
-  const sessionDigest = await digestPortalSessionToken(sessionToken)
+  const values = internal ? [internal.userId, internal.clientId] : [await digestPortalSessionToken(sessionToken!)]
   const user = await queryOneFresh(`
     SELECT
       cu.id,
@@ -65,6 +76,7 @@ export async function requireClientAuth(event: H3Event): Promise<ServerClientUse
       cu.phone,
       cu.avatar_url,
       cu.role,
+      cu.status,
       cu.is_primary_contact,
       cu.can_manage_lead_outcomes,
       cu.can_view_projects,
@@ -88,15 +100,13 @@ export async function requireClientAuth(event: H3Event): Promise<ServerClientUse
       c.logo_url as client_logo,
       c.lead_capture_mode,
       c.is_active as client_is_active
-    FROM client_sessions cs
-    JOIN client_users cu ON cu.id = cs.client_user_id
+    FROM client_users cu
+    ${internal ? '' : 'JOIN client_sessions cs ON cu.id = cs.client_user_id'}
     JOIN agency_clients c ON c.id = cu.client_id
-    WHERE cs.token_hash = $1
-      AND cs.expires_at > NOW()
-      AND cu.status = 'active'
-      AND c.is_active = TRUE
+    WHERE ${internal ? 'cu.id = $1 AND c.id = $2' : 'cs.token_hash = $1 AND cs.expires_at > NOW()'}
+      ${reporting ? '' : `AND cu.status = 'active' AND c.is_active = TRUE`}
     LIMIT 1
-  `, [sessionDigest])
+  `, values)
 
   // Legacy bcrypt session hashes cannot be looked up without scanning and
   // comparing every active session. Reject them so forged cookies cannot turn
@@ -109,6 +119,10 @@ export async function requireClientAuth(event: H3Event): Promise<ServerClientUse
     })
   }
 
+  if (reporting && (user.status !== 'active' || user.client_is_active !== true
+    || user.can_view_analytics !== true || user.email.toLowerCase().endsWith('@portal-access.local'))) {
+    throw createError({ statusCode: 403, statusMessage: 'Client Portal reporting access is unavailable for this account' })
+  }
   // A session is no authority after its tenant is deactivated. The fresh query
   // should normally filter it out; retain this guard for replicas/mocks and any
   // future query refactor that exposes the active flag.
@@ -141,7 +155,7 @@ export async function requireClientAuth(event: H3Event): Promise<ServerClientUse
       canViewInvoices: user.can_view_invoices,
       canApproveWork: user.can_approve_work,
       canViewTimeEntries: user.can_view_time_entries,
-      canViewBudgets: user.can_view_budgets,
+      canViewBudgets: reporting ? false : user.can_view_budgets,
       canAddComments: user.can_add_comments,
       canUploadFiles: user.can_upload_files,
       canInviteUsers: user.can_invite_users,
