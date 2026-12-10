@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
 }))
 const edges = vi.hoisted(() => ({
   owner: vi.fn(), staff: vi.fn(), nonce: vi.fn(), localCall: vi.fn(),
-  loadCreative: vi.fn(), loadCampaign: vi.fn(), loadAd: vi.fn(), loadTerms: vi.fn()
+  readFranchise: vi.fn(), loadCreative: vi.fn(), loadCampaign: vi.fn(), loadAd: vi.fn(), loadTerms: vi.fn()
 }))
 vi.mock('~~/server/utils/db', async importOriginal => ({
   ...await importOriginal<typeof import('~~/server/utils/db')>(),
@@ -20,6 +20,7 @@ vi.mock('~~/server/utils/godMode/authority', async importOriginal => ({
   resolveGodModeAuthority: edges.owner
 }))
 vi.mock('~~/server/utils/ai/mcp/staffAuthority', () => ({ resolveMcpStaffContext: edges.staff }))
+vi.mock('~~/server/utils/driveagent/reportFranchise', () => ({ readReportFranchise: edges.readFranchise }))
 vi.mock('~~/server/utils/ai/marketing/campaignReads', () => ({
   readCampaignAnalytics: edges.loadCampaign,
   readLeadAttribution: vi.fn(async () => ({ totalSubmissions: 0, campaignAttributed: 0, adAttributed: 0 }))
@@ -130,6 +131,31 @@ describe('Client Portal MCP endpoints', () => {
     expect(db.queryOneFresh).toHaveBeenCalledWith(expect.stringContaining('FROM client_users'), [member])
     expect(edges.owner).not.toHaveBeenCalled()
     expect(edges.staff).not.toHaveBeenCalled()
+  })
+
+  it('provides the report workspace actor without staff capabilities', async () => {
+    await expect(invoke('get_capabilities', { projection: 'reportNavigation' })).resolves.toMatchObject({
+      ok: true, data: {
+        identity: { id: member, principalType: 'client_user' },
+        principalType: 'client_user', marketingNavigation: false, tools: []
+      }
+    })
+    await expect(invoke('get_capabilities')).resolves.toMatchObject({ ok: false, code: 'forbidden' })
+    expect(edges.staff).not.toHaveBeenCalled()
+    expect(edges.owner).not.toHaveBeenCalled()
+  })
+
+  it('returns franchise codes only for an explicit client portal read of the linked client', async () => {
+    edges.readFranchise.mockResolvedValue({ status: 'mapped', oemCodes: ['kia', 'ford'] })
+    await expect(invoke('list_report_clients', { clientId: other, campaignWatchBrands: true }))
+      .resolves.toMatchObject({ ok: false, code: 'forbidden' })
+    await invoke('list_report_clients', { campaignWatchBrands: true })
+    expect(edges.readFranchise).not.toHaveBeenCalled()
+    await expect(invoke('list_report_clients', { clientId: client.id, campaignWatchBrands: true }))
+      .resolves.toMatchObject({ ok: true, data: { clients: [{
+        clientId: client.id, campaignWatchFranchise: { status: 'mapped', oemCodes: ['kia', 'ford'] }
+      }] } })
+    expect(edges.readFranchise).toHaveBeenCalledExactlyOnceWith(expect.anything(), client.id)
   })
 
   it('checks identity, analytics permission and client activity again for list and call', async () => {
