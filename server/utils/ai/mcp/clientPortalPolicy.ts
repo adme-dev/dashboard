@@ -1,4 +1,5 @@
 import type { H3Event } from 'h3'
+import { readReportFranchise } from '~~/server/utils/driveagent/reportFranchise'
 import { execute } from '~~/server/utils/db'
 import { clientReportDirectoryTool } from '../tools/clientReportDirectory'
 import { clientDefaultReportTool } from '../tools/clientDefaultReport'
@@ -75,7 +76,13 @@ export async function executeMcpClientPortalTool(
     }
     if (args.refresh !== undefined && args.refresh !== false) return fail('Only stored reporting reads are available.', 'forbidden')
     if (toolName === 'list_report_clients') {
-      const client = { id: authority.clientId, clientId: authority.clientId, name: authority.clientName }
+      const franchise = args.campaignWatchBrands === true && args.clientId === authority.clientId
+        ? await readReportFranchise(event, authority.clientId)
+        : undefined
+      const client = {
+        id: authority.clientId, clientId: authority.clientId, name: authority.clientName,
+        ...(franchise && { campaignWatchFranchise: franchise })
+      }
       return ok({
         clients: [client],
         actorId: authority.userId,
