@@ -15,6 +15,7 @@ it('switches mounted artboards between overview and single edit without replacin
   studio.loadProject({ id: 'workspace', canvasData: Object.fromEntries(['custom_1080x1920', 'custom_1200x1200', 'custom_1920x1080'].map(key => [key, { layers: [] }])) } as any)
   vi.stubGlobal('useBannerStudio', () => studio)
   vi.stubGlobal('useBannerRealtime', () => ({ sendCursorMove: vi.fn() }))
+  vi.stubGlobal('useBannerTimeline', () => ({ pauseTimeline: vi.fn() }))
   const kit = Vue.ref<BannerBrandKit | undefined>(undefined)
   vi.stubGlobal('useBannerProjectBrand', () => ({ kit }))
   vi.stubGlobal('useToast', () => ({ add: vi.fn() }))

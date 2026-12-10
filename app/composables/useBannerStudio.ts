@@ -2,6 +2,7 @@ import { readBannerLayers, storeBannerLayers } from '~/utils/banner-layer-clipbo
 import { bannerPosterTime } from '~~/shared/bannerPosterTime'
 import { retimeLayerPresence } from '~/utils/banner-timeline-edit'
 import { editSlides, layerSlideId, resolveSlides, slideAtTime, slideRanges, type SlideEdit } from '~/utils/banner-slides'
+import { copyLayerMotion, hasLayoutAnimation, matchingLayoutLayers } from '~/utils/banner-layout-layers'
 import { layerRotationChange } from '~/utils/banner-transform'
 import type { Layer, ArtboardState, BannerProject, BannerAsset, BrandKitLogo, UndoAction, BannerBrandKit, AnimInType, AnimOutType, MotionPathPoint, MotionPathTween } from '~/types/banner-studio'
 import { toRaw } from 'vue'
@@ -103,13 +104,17 @@ export function useBannerStudio() {
     const board = state.sets[state.activeKey]
     const slide = currentSlide.value
     if (!slide || !board) return []
+    return layersOnSlide(board, slide, activeSlides.value)
+  })
+
+  function layersOnSlide(board: ArtboardState, slide: ReturnType<typeof slideRanges>[number], ranges: ReturnType<typeof slideRanges>) {
     return board.layers.filter(layer => {
       if (layer.slideTransitionFor) return false
-      const owner = layerSlideId(board, layer, activeSlides.value)
+      const owner = layerSlideId(board, layer, ranges)
       if (owner) return owner === slide.id
       return !layer.clipToPresence || (layer.startTime < slide.end && layer.endTime > slide.start)
     }).sort((a, b) => a.zIndex - b.zIndex).reverse()
-  })
+  }
 
   function changeSlides(edit: SlideEdit) {
     const peers = typeof useBannerRealtime === 'function' ? useBannerRealtime().remoteUsers?.value : []
@@ -626,50 +631,80 @@ export function useBannerStudio() {
     try { useBannerRealtime().sendLayerUpdate(id, state.activeKey, props) } catch {}
   }
 
-  function reorderLayer(id: number, newZIndex: number) {
-    const layer = activeLayers.value.find(l => l.id === id)
-    if (!layer) return
-    pushUndo({ type: 'reorderLayer', before: { id, zIndex: layer.zIndex }, after: { id, zIndex: newZIndex } })
-    layer.zIndex = newZIndex
-    state.isDirty = true
+  function moveLayerInStack(stack: Layer[], id: number, targetId: number, slideIndex: number) {
+    const from = stack.findIndex(layer => layer.id === id)
+    const to = stack.findIndex(layer => layer.id === targetId)
+    const layer = stack[from]
+    const realtime = typeof useBannerRealtime === 'function' ? useBannerRealtime() : undefined
+    if (!layer || to < 0 || from === to || layer.locked || realtime?.isLayerLockedByOther(id)) return
+    const forward = to < from
+    const changes: { key: string, layer: Layer, zIndex: number }[] = []
 
-    // Broadcast to collaborators
-    try { useBannerRealtime().sendLayerReorder(id, state.activeKey, newZIndex) } catch {}
-  }
+    function planOrder(key: string, ordered: Layer[], moved: Layer, anchor: Layer) {
+      const before = ordered.indexOf(moved)
+      const at = ordered.indexOf(anchor)
+      if (before < 0 || at < 0 || moved === anchor || (key !== state.activeKey && (forward ? before < at : before > at))) return
+      const slots = ordered.map(item => item.zIndex).reverse()
+      const reordered = ordered.filter(item => item !== moved)
+      reordered.splice(reordered.indexOf(anchor) + (forward ? 0 : 1), 0, moved)
+      let previous = -Infinity
+      reordered.reverse().forEach((item, index) => {
+        const zIndex = Math.max(slots[index]!, previous + 1)
+        previous = zIndex
+        if (item.zIndex !== zIndex) changes.push({ key, layer: item, zIndex })
+      })
+    }
 
-  function bringToFront(id: number) {
-    const maxZ = activeLayers.value.length ? Math.max(0, ...activeLayers.value.filter(l => !l.slideTransitionFor).map(l => l.zIndex)) : 0
-    reorderLayer(id, maxZ + 1)
+    const anchor = stack[to]!
+    planOrder(state.activeKey, stack, layer, anchor)
+    if (state.layoutView === 'all') {
+      const source = state.sets[state.activeKey]!
+      // If the exact drop target is absent, use another layer crossed by this move.
+      const crossed = stack.slice(Math.min(from, to), Math.max(from, to) + 1).filter(item => item !== layer)
+      if (!forward) crossed.reverse()
+      for (const key of state.setKeys) {
+        const board = state.sets[key]
+        if (!board || key === state.activeKey) continue
+        const ranges = slideRanges(resolveSlides(board))
+        const slide = ranges[slideIndex]
+        if (!slide) continue
+        const ordered = layersOnSlide(board, slide, ranges)
+        const matches = matchingLayoutLayers(source, board)
+        const peer = matches.get(layer)
+        const reference = crossed.map(item => matches.get(item)).find(item => item && ordered.includes(item))
+        if (peer && reference && !peer.locked && !realtime?.isLayerLockedByOther(peer.id)) {
+          planOrder(key, ordered, peer, reference)
+        }
+      }
+    }
+    if (!changes.length) return
+    withCanvasUndo(() => changes.forEach(change => { change.layer.zIndex = change.zIndex }))
+    changes.forEach(change => realtime?.sendLayerReorder(change.layer.id, change.key, change.zIndex))
   }
 
   function moveSlideLayer(id: number, targetId: number) {
-    const ordered = slideLayers.value.filter(layer => !(layer.type === 'audio' && layer.audioAcrossSlides))
-    const from = ordered.findIndex(layer => layer.id === id)
-    const to = ordered.findIndex(layer => layer.id === targetId)
-    if (from < 0 || to < 0 || from === to || ordered[from]!.locked) return
-    // Reuse the slide's stacking slots. Imported layers may share a z-index.
-    const slots = ordered.map(layer => layer.zIndex).reverse()
-    ordered.splice(to, 0, ordered.splice(from, 1)[0]!)
-    withCanvasUndo(() => {
-      let previous = -Infinity
-      ordered.reverse().forEach((layer, index) => {
-        const z = Math.max(slots[index]!, previous + 1)
-        previous = z
-        if (layer.zIndex === z) return
-        layer.zIndex = z
-        try { useBannerRealtime().sendLayerReorder(layer.id, state.activeKey, z) } catch {}
-      })
-    })
+    const stack = slideLayers.value.filter(layer => layer.type !== 'audio' || !layer.audioAcrossSlides)
+    moveLayerInStack(stack, id, targetId, activeSlides.value.findIndex(slide => slide.id === currentSlide.value?.id))
+  }
+
+  function moveLayerToEdge(id: number, front: boolean) {
+    const board = state.sets[state.activeKey]
+    const layer = activeLayers.value.find(item => item.id === id)
+    if (!board || !layer || layer.slideTransitionFor || (layer.type === 'audio' && layer.audioAcrossSlides)) return
+    const owner = layerSlideId(board, layer, activeSlides.value)
+    const slide = activeSlides.value.find(item => item.id === owner) ?? currentSlide.value
+    if (!slide) return
+    const stack = layersOnSlide(board, slide, activeSlides.value).filter(item => item.type !== 'audio' || !item.audioAcrossSlides)
+    const anchor = front ? stack[0] : stack.at(-1)
+    if (anchor) moveLayerInStack(stack, id, anchor.id, activeSlides.value.indexOf(slide))
+  }
+
+  function bringToFront(id: number) {
+    moveLayerToEdge(id, true)
   }
 
   function sendToBack(id: number) {
-    const layer = activeLayers.value.find(l => l.id === id)
-    if (!layer) return
-    layer.zIndex = 1
-    activeLayers.value.filter(l => l.id !== id).forEach((l, i) => {
-      l.zIndex = i + 2
-    })
-    state.isDirty = true
+    moveLayerToEdge(id, false)
   }
 
   const selectedGroup = computed(() => {
@@ -1001,36 +1036,39 @@ export function useBannerStudio() {
 
   function copyAnimationToSizes() {
     const source = selectedLayer.value
-    if (!source || source.type === 'audio' || source.slideTransitionFor) return 0
-    const sourceBoard = state.sets[state.activeKey]!
-    const owner = layerSlideId(sourceBoard, source)
-    const sourceSlide = resolveSlides(sourceBoard).findIndex(slide => slide.id === owner)
-    const uniqueName = sourceBoard.layers.filter(layer => layer.type === source.type && layer.name === source.name
-      && layerSlideId(sourceBoard, layer) === owner).length === 1
+    const sourceBoard = state.sets[state.activeKey]
+    if (!source || !sourceBoard || source.type === 'audio' || source.slideTransitionFor) return 0
     const realtime = useBannerRealtime()
     const changes = state.setKeys.filter(key => key !== state.activeKey).flatMap(key => {
-      const board = state.sets[key]!
-      const slide = resolveSlides(board)[sourceSlide]
-      const peers = board.layers.filter(layer => layer.type === source.type && !layer.slideTransitionFor)
-      const linked = source.linkId ? peers.filter(layer => layer.linkId === source.linkId) : []
-      const matches = linked.length ? linked : peers.filter(layer => uniqueName && (sourceSlide < 0 || !!slide) && (!source.linkId || !layer.linkId)
-        && layer.name === source.name && layerSlideId(board, layer) === slide?.id)
-      if (matches.length !== 1) return []
-      const target = matches[0]!
+      const target = matchingLayoutLayers(sourceBoard, state.sets[key]!).get(source)
+      if (!target) return []
       if (target.locked || realtime.isLayerLockedByOther(target.id)) throw new Error('Unlock the matching layers before copying their animation.')
-      // Fit the source motion to the destination layer’s own time window.
-      const retimed = retimeLayerPresence(source, target.startTime, target.endTime)
-      const animation = { ...source, ...retimed }
-      const fields = ['animIn', 'animOut', 'ease', 'animOutEase', 'animInStart', 'animInDur', 'animOutStart', 'outDur',
-        'dur', 'wordPop', 'reveal', 'keyframes', 'animationClips', 'motionPath', 'motionPathTweens', 'motionPathCurviness', 'motionPathAutoRotate'] as const
-      const patch = Object.fromEntries(fields.map(field => [field, animation[field] == null ? undefined : JSON.parse(JSON.stringify(animation[field]))])) as Partial<Layer>
-      patch.opacityTrackSource = undefined
-      return [{ key, target, patch }]
+      return [{ key, target, patch: copyLayerMotion(source, target) }]
     })
     if (!changes.length) return 0
     withCanvasUndo(() => changes.forEach(({ target, patch }) => Object.assign(target, patch)))
     changes.forEach(({ key, target, patch }) => realtime.sendLayerUpdate(target.id, key, patch))
     return changes.length
+  }
+
+  function copyLayoutAnimations(targetKey: string) {
+    const source = state.sets[state.activeKey]
+    const target = state.sets[targetKey]
+    const sourceFormat = resolveBannerFormat(state.activeKey)
+    const targetFormat = resolveBannerFormat(targetKey)
+    if (!source || !target || !sourceFormat || !targetFormat || targetKey === state.activeKey) return { copied: 0, skipped: 0 }
+    const realtime = useBannerRealtime()
+    if (realtime.remoteUsers?.value.length) throw new Error('Try again when the other designer has finished editing this project.')
+    const matches = matchingLayoutLayers(source, target)
+    const animated = source.layers.filter(hasLayoutAnimation)
+    const changes = animated.flatMap(layer => {
+      const peer = matches.get(layer)
+      if (!peer || peer.locked || realtime.isLayerLockedByOther(peer.id)) return []
+      const patch = copyLayerMotion(layer, peer, targetFormat.w / sourceFormat.w, targetFormat.h / sourceFormat.h)
+      return [{ peer, patch }]
+    })
+    if (changes.length) withCanvasUndo(() => changes.forEach(({ peer, patch }) => Object.assign(peer, patch)))
+    return { copied: changes.length, skipped: animated.length - changes.length }
   }
 
   function pasteAnimation() {
@@ -1631,7 +1669,6 @@ export function useBannerStudio() {
     duplicateLayer,
     updateLayer,
     replaceBackgroundImage,
-    reorderLayer,
     bringToFront,
     sendToBack,
     selectLayer,
@@ -1654,6 +1691,7 @@ export function useBannerStudio() {
     copyAnimation,
     pasteAnimation,
     copyAnimationToSizes,
+    copyLayoutAnimations,
     animClipboard,
     // Clipboard
     copyLayer,

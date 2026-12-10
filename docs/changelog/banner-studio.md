@@ -1,5 +1,12 @@
 # Banner Studio change log
 
+## 10 December 2026 — Layer order and animation across sizes
+
+- In **All layouts**, drag a row or use the move arrows in the **Layers** panel to move matched layers across sizes. The editor uses the corresponding slide and leaves size-specific layers in their existing relative order. Use **Single edit** for an exception.
+- To copy motion, activate the source size and choose a destination under **Copy animations to size**. This replaces animation on matched, unlocked visual layers across the project. The destination keeps its artwork, placement and layer time windows. The editor fits the motion to those windows and scales position offsets for the destination artboard.
+- The editor matches linked layers first. Older layers can match by a unique name and type on the corresponding slide. It skips ambiguous matches and locked destinations. Undo reverses each operation in one step.
+- Slide edits recover stale slide references in older banners. The horizontal entrance labels and arrows now show the direction of travel.
+
 ## 2 December 2026 — Shared audio, image selection and timeline sizing
 
 The HTML client viewer starts the soundtrack from Play and gives audible tracks
