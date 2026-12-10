@@ -5,6 +5,7 @@ const request: CampaignRequest = { platform: 'meta', accountId: '11', campaignId
 const month: EvidenceMonth = { period: '2026-11', connection: 'c', token: 'example', status: 'active', expiry: null,
   currency: 'AUD', objective: null, days: [{ day: '2026-11-03', impressions: 50, clicks: 0, spend: 1 }], asOf: '2026-12-02' }
 const row = { account_id: '11', campaign_id: '22', date_start: request.startDate, date_stop: request.endDate }
+const hourlyBreakdown = 'hourly_stats_aggregated_by_advertiser_time_zone'
 
 it('withholds unowned, discontinuous and expired provider scope before fetching', async () => {
   const read = vi.fn()
@@ -36,6 +37,100 @@ it('isolates failed breakdowns and suppresses small or missing reach without inv
     region: { status: 'unavailable', rows: [] }, placementDevice: { status: 'unavailable' } } })
 })
 
+it('returns gender metrics with provider-default attribution and suppresses reach below ten or missing', async () => {
+  const read = vi.fn(async (_edge: string, q: Record<string, string>) => {
+    if (q.breakdowns !== 'gender') return []
+    return [
+      {
+        ...row, gender: 'female', reach: '10', impressions: '18', account_currency: 'AUD', spend: '2.5', inline_link_clicks: '4',
+        actions: [
+          { action_type: 'landing_page_view', value: '3' },
+          { action_type: 'onsite_conversion.lead_grouped', value: '1' },
+          { action_type: 'offsite_conversion.fb_pixel_lead', value: '2' }
+        ]
+      },
+      { ...row, gender: 'male', reach: '9', impressions: '50' },
+      { ...row, gender: 'unknown', impressions: '50' }
+    ]
+  })
+  const report = await campaignEvidence({ ...request, campaignSection: 'audience' }, [month], read)
+  expect(report).toMatchObject({ audience: { gender: {
+    status: 'partial',
+    rows: [{
+      gender: 'female', currency: 'AUD', spend: 2.5, impressions: 18, reach: 10, linkClicks: 4,
+      attributionWindow: 'provider_default', landingPageViews: 3, onsiteLeads: 1, websiteLeads: 2
+    }]
+  } } })
+})
+
+it.each([false, true])('requests hourly fields without reach, with metrics-only fallback %s', async (fallback) => {
+  const read = vi.fn(async (_edge: string, q: Record<string, string>) => {
+    if (q.breakdowns !== hourlyBreakdown) return []
+    if (fallback && q.fields?.includes('actions')) throw new Error('Hourly actions unavailable')
+    return [
+      { ...row, [hourlyBreakdown]: '23:00:00 - 23:59:59', impressions: '15' },
+      { ...row, [hourlyBreakdown]: '02:00:00 - 02:59:59', impressions: '9', reach: '30' },
+      { ...row, [hourlyBreakdown]: '12:00:00 - 12:59:59', impressions: 12 },
+      { ...row, [hourlyBreakdown]: '00:00:00 - 00:59:59', impressions: '10', inline_link_clicks: '0' },
+      { ...row, [hourlyBreakdown]: '13:00:00 - 13:59:59' }
+    ]
+  })
+  const report = await campaignEvidence({ ...request, campaignSection: 'audience' }, [month], read)
+  const fields = 'account_id,campaign_id,account_currency,impressions,spend,inline_link_clicks'
+  const hourlyCalls = read.mock.calls.filter(([, q]) => q.breakdowns === hourlyBreakdown).map(([, q]) => q.fields)
+  expect(hourlyCalls).toEqual(fallback ? [fields + ',actions', fields] : [fields + ',actions'])
+  expect(report).toMatchObject({ audience: { hourly: {
+    status: 'partial',
+    rows: [
+      { hourIndex: 0, hour: '00:00 - 00:59', impressions: 10, linkClicks: 0, websiteLeads: null },
+      { hourIndex: 12, hour: '12:00 - 12:59', impressions: 12 },
+      { hourIndex: 23, hour: '23:00 - 23:59', impressions: 15 }
+    ]
+  } } })
+})
+
+it.each(['gender', hourlyBreakdown])('isolates a rejected %s dimension from other audience evidence', async (breakdown) => {
+  const read = vi.fn(async (_edge: string, q: Record<string, string>) => {
+    if (q.breakdowns === breakdown) throw new Error('Breakdown unavailable')
+    return [{
+      ...row, age: '25-34', gender: 'female', region: 'Example region', publisher_platform: 'facebook',
+      platform_position: 'feed', impression_device: 'desktop', reach: 10, impressions: 10,
+      [hourlyBreakdown]: '00:00:00 - 00:59:59'
+    }]
+  })
+  const report = await campaignEvidence({ ...request, campaignSection: 'audience' }, [month], read)
+  const rejectedKey = breakdown === 'gender' ? 'gender' : 'hourly'
+  const otherKey = breakdown === 'gender' ? 'hourly' : 'gender'
+  expect(report).toMatchObject({ audience: {
+    [rejectedKey]: { status: 'unavailable', rows: [] },
+    [otherKey]: { status: 'observed' },
+    age: { status: 'observed', rows: [{ age: '25-34', reach: 10 }] },
+    region: { status: 'observed', rows: [{ region: 'Example region', reach: 10 }] },
+    placementDevice: { status: 'observed', rows: [{ publisher_platform: 'facebook', platform_position: 'feed', impression_device: 'desktop', reach: 10 }] }
+  } })
+})
+
+it('fills missing breakdowns in legacy audience snapshots without replacing saved evidence', async () => {
+  const legacy = {
+    age: { status: 'observed', rows: [{ age: '25-34', reach: 10 }] },
+    region: { status: 'withheld', rows: [] },
+    placementDevice: { status: 'unavailable', rows: [] }
+  }
+  const saved = { ...month, snapshot: { asOf: month.asOf, data: { audience: legacy } } }
+  const read = vi.fn(async (_edge: string, q: Record<string, string>) => {
+    if (q.breakdowns === 'gender') return [{ ...row, gender: 'female', reach: 10 }]
+    if (q.breakdowns === hourlyBreakdown) return [{ ...row, [hourlyBreakdown]: '24:00:00 - 24:59:59', impressions: 10 }]
+    throw new Error('Expected saved evidence to be reused')
+  })
+  const report = await campaignEvidence({ ...request, campaignSection: 'audience' }, [saved], read)
+  expect(report).toMatchObject({ audience: {
+    ...legacy,
+    gender: { status: 'observed', rows: [{ gender: 'female', reach: 10 }] },
+    hourly: { status: 'unavailable', rows: [] }
+  } })
+  expect(read.mock.calls.map(([, q]) => q.breakdowns)).toEqual(['gender', hourlyBreakdown])
+})
+
 it('matches the current ad to period delivery and never returns a provider media URL', async () => {
   const hash = 'a'.repeat(32)
   const read = vi.fn(async (edge: string) => edge === 'adimages' ? [{ hash, url_128: 'https://example.test/signed' }] : edge === 'ads'
@@ -52,6 +147,28 @@ it('matches the current ad to period delivery and never returns a provider media
       .toMatchObject({ status: 'unavailable' })
     expect(fetch).not.toHaveBeenCalled()
   } finally { fetch.mockRestore() }
+})
+
+it('returns only image bytes from an approved preview host and refuses media redirects', async () => {
+  const hash = 'a'.repeat(32)
+  const url = 'https://example.fbcdn.net/signed'
+  const read = vi.fn(async (edge: string) => {
+    if (edge === 'adimages') return [{ hash, url_128: url }]
+    if (edge === 'ads') return [{ ...row, id: '33', creative: { id: '55', image_hash: hash } }]
+    return [{ ...row, ad_id: '33', impressions: '10' }]
+  })
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'content-type': 'image/jpeg' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://example.test/elsewhere' } }))
+  try {
+    const preview = { ...request, campaignSection: 'preview' as const, adId: '33', creativeId: '55' }
+    expect(await campaignEvidence(preview, [month], read)).toEqual({ status: 'observed', image: { mime: 'image/jpeg', base64: '/9j/' } })
+    expect(await campaignEvidence(preview, [month], read)).toEqual({ status: 'unavailable', rows: [] })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true)
+  } finally {
+    fetch.mockRestore()
+  }
 })
 
 it('aggregates only additive Google location rows and retains unknown clicks', async () => {
