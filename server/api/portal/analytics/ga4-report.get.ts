@@ -16,6 +16,7 @@ import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { queryOne, queryRows } from '~~/server/utils/db'
+import { buildGa4ReportDimensions, type Ga4DimensionRow } from '~~/server/utils/ga4AiAssistants'
 import { ensureFreshGa4Token } from '~~/server/utils/ga4Sync'
 import { resolveGoogleOAuthRuntimeConfig } from '~~/server/utils/googleOAuthRuntimeConfig'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
@@ -277,6 +278,41 @@ function formatTodayInTimezone(timezone: string): string {
   }
 }
 
+async function readReportDimensions(clientId: string, propertyIds: string[], startDate: string, endDate: string) {
+  try {
+    const rows = await queryRows<Ga4DimensionRow>(
+      `WITH dimension_totals AS (
+         SELECT dimension_type, dimension_value,
+                COALESCE(SUM(sessions), 0)::float8 AS sessions,
+                COALESCE(SUM(engaged_sessions), 0)::float8 AS engaged_sessions,
+                COALESCE(SUM(new_users), 0)::float8 AS new_users,
+                COALESCE(SUM(key_events), 0)::float8 AS key_events,
+                SUM(sessions) FILTER (WHERE avg_session_duration IS NOT NULL AND sessions > 0) AS duration_sessions,
+                SUM(avg_session_duration * sessions) FILTER (WHERE sessions > 0) AS duration_total
+         FROM ga4_daily_dimension
+         WHERE client_id = $1
+           AND property_id = ANY($2::text[])
+           AND metric_date BETWEEN $3::date AND $4::date
+           AND dimension_type IN ('sourceMedium', 'device', 'landingPage')
+         GROUP BY dimension_type, dimension_value
+       ), selected_dimensions AS (
+         SELECT * FROM dimension_totals WHERE dimension_type <> 'landingPage'
+         UNION ALL
+         (SELECT * FROM dimension_totals WHERE dimension_type = 'landingPage'
+          ORDER BY sessions DESC, dimension_value ASC LIMIT 8)
+       )
+       SELECT dimension_type, dimension_value, sessions, engaged_sessions, new_users, key_events,
+              COALESCE(duration_sessions, 0)::float8 AS duration_sessions,
+              (duration_total / NULLIF(duration_sessions, 0))::float8 AS avg_session_duration
+       FROM selected_dimensions`,
+      [clientId, propertyIds, startDate, endDate]
+    )
+    return buildGa4ReportDimensions(rows)
+  } catch {
+    return buildGa4ReportDimensions([])
+  }
+}
+
 export default defineEventHandler(async (event) => {
   const client = await requireClientAuth(event)
   if (!client.permissions.canViewAnalytics) {
@@ -292,6 +328,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const { startDate, endDate, scope, propertyId, level, format } = parsed.data
+  const includeDimensions = scope === 'all' && format === 'json'
   const { prevStart, prevEnd, isFullCalendarMonth } = computeComparisonWindow(startDate, endDate)
 
   const mappedProperties = await loadDealerGa4Properties(client.clientId)
@@ -327,7 +364,8 @@ export default defineEventHandler(async (event) => {
       historyBounds: { minDate: null, maxDate: null, latestSyncedAt: null },
       totals: [],
       channels: [],
-      daily: { selected: [], previous: [] }
+      daily: { selected: [], previous: [] },
+      ...(includeDimensions ? { dimensions: buildGa4ReportDimensions([]) } : {})
     }
   }
 
@@ -341,7 +379,7 @@ export default defineEventHandler(async (event) => {
     ? [client.clientId, activePropertyIds, startDate, endDate, GA4_PAID_SEARCH_CHANNEL]
     : [client.clientId, activePropertyIds, startDate, endDate]
 
-  const [allDailyRows, storedChannelRows, historyBounds] = await Promise.all([
+  const [allDailyRows, storedChannelRows, historyBounds, dimensions] = await Promise.all([
     queryRows<StoredDailyRow>(
       `SELECT metric_date::text AS day,
               COALESCE(SUM(sessions), 0)::float8 AS sessions,
@@ -387,7 +425,8 @@ export default defineEventHandler(async (event) => {
        FROM ga4_daily_channel
        WHERE client_id = $1 AND property_id = ANY($2::text[])`,
       [client.clientId, activePropertyIds]
-    )
+    ),
+    includeDimensions ? readReportDimensions(client.clientId, activePropertyIds, startDate, endDate) : undefined
   ])
 
   const selectedDaily = allDailyRows.filter(r => r.day >= startDate && r.day <= endDate)
@@ -592,6 +631,7 @@ export default defineEventHandler(async (event) => {
     daily: {
       selected: selectedDaily,
       previous: previousDaily
-    }
+    },
+    ...(dimensions ? { dimensions } : {})
   }
 })
