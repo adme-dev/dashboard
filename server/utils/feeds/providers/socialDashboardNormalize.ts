@@ -41,6 +41,12 @@ function firstString(value: unknown): string | null {
   return null
 }
 
+function productIdentity(value: unknown): string | null {
+  const id = typeof value === 'string' ? value.trim() : Number.isSafeInteger(value) ? String(value) : ''
+  // Match the CRM identity limit without truncating two distinct upstream IDs to the same key.
+  return id && id.length <= 512 && !/\p{Cc}/u.test(id) ? id : null
+}
+
 function safeHttpUrl(value: unknown): string | null {
   const raw = firstString(value)?.trim()
   if (!raw || raw.length > 2048) return null
@@ -64,7 +70,8 @@ function num(...vals: unknown[]): number | null {
 
 export function normalizeVehicle(raw: unknown): VehicleSummary {
   const value = asRecord(raw)
-  const vin = firstString(value.vin) || firstString(value.vehicle_vin)
+  const vin = productIdentity(firstString(value.vin)) ?? productIdentity(firstString(value.vehicle_vin))
+  const stockNumber = productIdentity(value.stock_number) ?? productIdentity(value.stockNumber)
   const image = safeHttpUrl(firstString(value.images)
     || firstString(value.photos)
     || firstString(value.photo_urls)
@@ -74,14 +81,15 @@ export function normalizeVehicle(raw: unknown): VehicleSummary {
     || firstString(value['g:image_link'])
     || null)
   return {
-    id: String(value.id ?? ''),
+    id: productIdentity(value.id) ?? productIdentity(value.vehicleId) ?? productIdentity(value.vehicle_id)
+      ?? vin ?? stockNumber ?? '',
     ...(vin ? { vin } : {}),
     make: String(value.make ?? ''),
     model: String(value.model ?? ''),
     year: num(value.build_year, value.year),
     price: num(value.dap_price, value.price),
     condition: firstString([value.listing_type, value.condition, value.category, value.stock_type]),
-    stockNumber: firstString(value.stock_number),
+    stockNumber,
     url: safeHttpUrl(value.url),
     image
   }

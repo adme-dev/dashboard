@@ -115,7 +115,7 @@ export interface FeedProvider {
   listFeeds(ctx: FeedProviderContext, link: DealerLink): Promise<FeedSummary[]>
   getFeed(ctx: FeedProviderContext, ref: FeedRef): Promise<FeedDetail>
   previewFeed(ctx: FeedProviderContext, link: DealerLink, ref: FeedRef, opts: { limit?: number, offset?: number, search?: string }): Promise<FeedPreviewResult>
-  previewInventory(ctx: FeedProviderContext, link: DealerLink, spec: PreviewInventorySpec, opts: { limit?: number, offset?: number }): Promise<FeedPreviewResult>
+  previewInventory(ctx: FeedProviderContext, link: DealerLink, spec: PreviewInventorySpec, opts: { limit?: number, offset?: number, validate?: boolean }): Promise<FeedPreviewResult>
   searchInventory(ctx: FeedProviderContext, link: DealerLink, filters: Record<string, unknown>): Promise<{ total: number, items: VehicleSummary[] }>
   createFeed(ctx: FeedProviderContext, link: DealerLink, spec: CreateFeedSpec): Promise<FeedRef>
   updateFeed(ctx: FeedProviderContext, ref: FeedRef, patch: Record<string, unknown>): Promise<void>

@@ -99,7 +99,10 @@ interface CatalogSyncDeps {
   fetch: typeof globalThis.fetch
   queryOne: typeof queryOne
   transaction: <T>(callback: (db: SqlClient) => Promise<T>) => Promise<T>
-  loadRows?: (source: CatalogSourceRow) => Promise<Array<Record<string, unknown>>>
+  loadRows?: (source: CatalogSourceRow) => Promise<{
+    rows: Array<Record<string, unknown>>
+    hasPaginationOverlap: boolean
+  }>
 }
 
 export const catalogSyncAttemptedTodaySql = `EXISTS (
@@ -880,11 +883,17 @@ async function loadSourceRows(
   source: CatalogSourceRow,
   deps: CatalogSyncDeps,
   requireComplete: boolean
-): Promise<{ rows: Array<Record<string, unknown>>, rawCount: number, warning: string | null }> {
+): Promise<{ rows: Array<Record<string, unknown>>, rawCount: number, warning: string | null, preserveMissing?: boolean }> {
   if (source.source_type === 'dealer_feed') {
     if (!deps.loadRows) throw new CatalogFeedError('Dealer Feed loader is unavailable', 503)
-    const rows = await deps.loadRows(source)
-    return { rows, rawCount: rows.length, warning: null }
+    const { rows, hasPaginationOverlap } = await deps.loadRows(source)
+    return {
+      rows,
+      rawCount: rows.length,
+      // An offset shift can repeat a vehicle and hide another. Only upsert what we observed.
+      preserveMissing: hasPaginationOverlap,
+      warning: hasPaginationOverlap ? 'Dealer Feed returned overlapping pages; removals were skipped' : null
+    }
   }
   if (source.source_type === 'supabase') {
     const rawRows = await fetchSupabaseRows(source, deps.fetch, requireComplete)
@@ -1032,7 +1041,7 @@ export async function syncCatalogSource(
       source.field_mapping ?? {},
       source.source_type === 'feed' ? source.connection_config?.governance : undefined
     )
-    if (schedule?.daily && items.length !== rows.length) {
+    if ((schedule?.daily || source.source_type === 'dealer_feed') && items.length !== rows.length) {
       throw new CatalogFeedError('Inventory contains unidentifiable, duplicate or excess products')
     }
     if (!items.length && !catalogSelectionCanRetireAll(source.source_type, loaded.rawCount, 0)) {
@@ -1151,8 +1160,10 @@ export async function syncCatalogSource(
         )
       }
 
-      const removed = await db.query(
-        `UPDATE crm_products
+      const removed = loaded.preserveMissing
+        ? null
+        : await db.query(
+            `UPDATE crm_products
             SET availability = 'removed',
                 deleted_at = CASE WHEN availability IN ('sold', 'removed') THEN updated_at ELSE NOW() END,
                 updated_at = NOW()
@@ -1161,8 +1172,8 @@ export async function syncCatalogSource(
             AND source_product_id <> ALL($3::text[])
             AND deleted_at IS NULL
           RETURNING id`,
-        [clientId, sourceId, items.map(item => item.source_product_id)]
-      )
+            [clientId, sourceId, items.map(item => item.source_product_id)]
+          )
       await db.query(
         `UPDATE crm_catalog_sync_runs
             SET status = 'succeeded',
@@ -1172,7 +1183,7 @@ export async function syncCatalogSource(
                 error_message = $6,
                 completed_at = NOW()
           WHERE client_id = $1 AND id = $2`,
-        [clientId, runId, loaded.rawCount, productBySourceId.size, removed.rows?.length ?? 0, loaded.warning]
+        [clientId, runId, loaded.rawCount, productBySourceId.size, removed?.rows?.length ?? 0, loaded.warning]
       )
       await db.query(
         `UPDATE crm_catalog_sources
@@ -1187,7 +1198,7 @@ export async function syncCatalogSource(
       )
       return {
         upserted: productBySourceId.size,
-        removed: removed.rows?.length ?? 0
+        removed: removed?.rows?.length ?? 0
       }
     })
     return { runId, fetched: loaded.rawCount, ...result }
