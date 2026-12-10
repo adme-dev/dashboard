@@ -2,10 +2,12 @@
 
 The exact-client XeroFlow MCP directory read accepts `campaignWatchBrands: true` alongside `clientId`. Once staff assignment or Client Portal membership authorizes that ID, the directory reads `driveagent_bridge_links`. For a mapped dealer it asks DriveAgent for the primary and additional OEM codes over a signed, read-only HTTPS endpoint. XeroFlow uses its own database connection for the bridge and has no DriveAgent database login.
 
-Set these Dashboard runtime values for production and staging (preview) at rollout.
+Dashboard publishes `DRIVEAGENT_FRANCHISE_API_ORIGIN` from `wrangler.toml` on Direct Upload.
 
-- `DRIVEAGENT_FRANCHISE_API_ORIGIN` holds the matching DriveAgent environment's public HTTPS origin. Use a bare origin such as `https://driveagent.example`.
-- `DRIVEAGENT_FRANCHISE_READ_SECRET` holds the endpoint's matching HMAC secret and requires at least 32 UTF-8 bytes. Store it as a Cloudflare secret and configure each environment independently.
+- Production uses `https://admin.engagr.com.au`.
+- Staging (preview) uses `https://dealer-network-staging.pages.dev`.
+
+Set only `DRIVEAGENT_FRANCHISE_READ_SECRET` out of band during rollout. Store it as a Cloudflare secret for the matching environment. Use the same value as the DriveAgent endpoint in that environment and at least 32 UTF-8 bytes. Keep the production and staging values independent.
 
 The lookup signs the Unix timestamp and the bridge dealer ID and code with HMAC-SHA256. It sends the signature and timestamp in headers on `GET /api/internal/xeroflow/dealer-franchise`. Requests have a four-second timeout, an 8 KB response limit and redirects disabled. Keep credentials and signatures out of logs.
 
