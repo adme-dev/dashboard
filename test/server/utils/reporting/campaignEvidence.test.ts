@@ -91,3 +91,24 @@ it('serves exact preview evidence only for a matched creative with a current con
   expect(await campaignEvidence(preview, [{ ...saved, token: null }], read)).toMatchObject({ status: 'unavailable' })
   expect(await campaignEvidence({ ...preview, adId: '34' }, [saved], read)).toMatchObject({ status: 'unavailable' })
 })
+
+it('uses Workers-compatible redirect manual mode and fails closed on 3xx responses', async () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    if (init?.redirect === 'error') throw new TypeError('Invalid redirect value')
+    return new Response(null, { status: 302, headers: { location: 'https://example.test/elsewhere' } })
+  })
+  try {
+    const report = await campaignEvidence({ ...request, campaignSection: 'audience' }, [month])
+    expect(report).toMatchObject({
+      audience: {
+        age: { status: 'unavailable', rows: [] },
+        region: { status: 'unavailable', rows: [] },
+        placementDevice: { status: 'unavailable', rows: [] }
+      }
+    })
+    expect(fetchSpy).toHaveBeenCalled()
+    expect(fetchSpy.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true)
+  } finally {
+    fetchSpy.mockRestore()
+  }
+})

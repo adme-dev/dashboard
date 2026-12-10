@@ -273,7 +273,9 @@ export async function synchronizeCatalogSource(
     const signal = schedule ? AbortSignal.timeout(20_000) : null
     const socialDashboardClient = await getSocialDashboardClient({
       runtimeEnv: cloudflareRuntimeEnv(event),
-      ...(signal ? { fetchImpl: (input, init) => fetch(input, { ...init, signal, redirect: 'error' }) } : {})
+      // Workers (compatibility_date 2024-12-01) rejects `redirect: 'error'` at fetch time.
+      // `manual` preserves the fail-closed policy because every 3xx response fails `res.ok`.
+      ...(signal ? { fetchImpl: (input, init) => fetch(input, { ...init, signal, redirect: 'manual' }) } : {})
     })
     if (!socialDashboardClient) throw new CatalogFeedError('Dealer Feed provider is not configured', 503)
     const provider = getFeedProvider(link.providerId, { socialDashboardClient })
