@@ -8,6 +8,7 @@ compatibility_date = "2025-12-01"
 [triggers]
 crons = [
   "0 * * * *",    # anomaly-detection + ga4-sync
+  "15 * * * *",   # /api/cron/catalog-feed-sync drains up to 20 due crm_catalog_sources per hourly tick, with at most one scheduled attempt per source per UTC day
   "30 * * * *",   # ga4-dimensions
   "*/5 * * * *",  # office-assistant
   "45 * * * *",   # xero-customer-sync (hourly delta cache refresh; was */15 — quota burner)

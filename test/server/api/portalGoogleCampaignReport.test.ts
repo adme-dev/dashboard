@@ -5,7 +5,7 @@ import detail from '~~/server/api/portal/analytics/google-campaign-detail.get'
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), db: vi.fn(), google: vi.fn() }))
 vi.mock('~~/server/utils/clientAuth', () => ({ requireClientAuth: mocks.auth }))
-vi.mock('~~/server/utils/db', () => ({ queryRows: mocks.db }))
+vi.mock('~~/server/utils/db', () => ({ queryRows: mocks.db, queryOneFresh: async () => null }))
 vi.mock('~~/server/utils/googleAds/query', () => ({ executeGoogleAdsQuery: mocks.google }))
 vi.mock('~~/server/utils/googleAiMaxConnections', () => ({ resolveGoogleReportAccountAuth: async () => ({}) }))
 vi.mock('~~/server/utils/spendSync', () => ({ resolveGoogleAdsRuntimeConfig: () => ({}) }))

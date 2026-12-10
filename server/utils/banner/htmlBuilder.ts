@@ -8,7 +8,7 @@ import { addBannerTextMotion } from '~~/shared/bannerTextMotion.mjs'
 import { bannerSlideGroups } from '~~/shared/bannerSlideFade'
 import { mediaMaskCss, revealCommands, safeWordEntrance, wordEntranceSteps, REVEAL_WRAPPER_STYLE, REVEAL_GLOW_STYLE, revealContentStyle } from '~~/shared/bannerImportedMotion'
 import { bannerAnimationTiming } from '~~/app/utils/banner-animation-timing'
-import { bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
+import { bannerFontFallbackStack, bannerFontFamily, bannerFontTargets } from '~~/shared/banner/fonts'
 import { buildBannerGoogleFontLinks } from '~~/shared/banner/googleFonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
 import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
@@ -307,7 +307,7 @@ export function buildBannerHTML(
       if (l.type === 'text') {
         style += 'white-space:pre-wrap;word-break:break-word;'
         if (l.textAntialias) style += '-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;'
-        style += `font-size:${l.fontSize || 16}px;font-weight:${l.fontWeight || 400};font-family:'${bannerFontFamily(l.fontFamily, l.fontAssetId)}',sans-serif;color:${l.color || '#fff'};`
+        style += `font-size:${l.fontSize || 16}px;font-weight:${l.fontWeight || 400};font-family:'${bannerFontFamily(l.fontFamily, l.fontAssetId)}',${bannerFontFallbackStack(l.fontFamily, l.fontAssetId)}sans-serif;color:${l.color || '#fff'};`
         if (l.textTransform) style += `text-transform:${l.textTransform};`
         if (l.letterSpacing) style += `letter-spacing:${bannerLetterSpacing(l.letterSpacing)};`
         style += `line-height:${l.lineHeight || 1.2};`
@@ -333,7 +333,7 @@ export function buildBannerHTML(
       }
       if (l.type === 'button') {
         style += bannerEffectCss({ visualFilter: l.visualFilter })
-        style += `font-size:${l.fontSize || 12}px;font-weight:${l.fontWeight || 700};font-family:'${bannerFontFamily(l.fontFamily, l.fontAssetId)}',sans-serif;`
+        style += `font-size:${l.fontSize || 12}px;font-weight:${l.fontWeight || 700};font-family:'${bannerFontFamily(l.fontFamily, l.fontAssetId)}',${bannerFontFallbackStack(l.fontFamily, l.fontAssetId)}sans-serif;`
         style += `background:${l.bgColor || '#e8c84a'};color:${l.textColor || '#000'};`
         style += `display:flex;align-items:center;justify-content:center;cursor:pointer;box-sizing:border-box;white-space:nowrap;line-height:${l.lineHeight || 1};`
         if (l.borderWidth !== undefined) style += `border:${l.borderWidth}px solid ${l.borderColor || 'transparent'};`

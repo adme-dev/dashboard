@@ -11,6 +11,9 @@ interface ConversionActionSummary {
   allConversions: number
   nonPrimaryDelta: number
   isLocalOrGoogleHosted: boolean
+  primaryForGoal?: boolean | null
+  includeInConversionsMetric?: boolean | null
+  configuredRoleLabel?: string
 }
 
 interface ServerRoutingRow {
@@ -46,6 +49,7 @@ const actionColumns = [
   { accessorKey: 'actionName', header: 'Conversion action' },
   { accessorKey: 'categoryLabel', header: 'Category' },
   { accessorKey: 'externalSourceLabel', header: 'Data source' },
+  { accessorKey: 'configuredRoleLabel', header: 'Goal role' },
   { accessorKey: 'localFlag', header: 'Local / Google hosted' },
   { accessorKey: 'channels', header: 'Channels' },
   { accessorKey: 'campaignCount', header: 'Campaigns' },
@@ -59,6 +63,7 @@ const actionRows = computed(() =>
     actionName: a.actionName,
     categoryLabel: a.categoryLabel,
     externalSourceLabel: a.externalSourceLabel,
+    configuredRoleLabel: a.configuredRoleLabel || '—',
     localFlag: a.isLocalOrGoogleHosted ? 'Yes (Local / Google hosted)' : 'No',
     channels: a.channels.join(', '),
     campaignCount: intFmt.format(a.campaignCount),
@@ -145,7 +150,7 @@ const canExportCsv = computed(() =>
           Conversions (Primary)
         </p>
         <p class="text-muted">
-          Counts actions marked “Include in Conversions” in Google Ads and used by Smart Bidding. Data-driven attribution can produce fractional totals.
+          Counts actions marked “Include in Conversions” in Google Ads and used by Smart Bidding. Data-driven attribution can produce fractional totals, and newly added multi-source API actions can report in All Conversions only during Google’s 14-day trial window.
         </p>
       </div>
       <div class="rounded-lg border border-default bg-elevated/30 p-3 space-y-1">

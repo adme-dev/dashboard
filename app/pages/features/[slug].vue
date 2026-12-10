@@ -2262,6 +2262,10 @@ const features: Record<string, Feature> = {
         content: 'Campaign reporting includes portal-visible lead volume, contacted and uncontacted states, won outcomes, response time, and cost-per-lead context. This keeps media delivery and commercial follow-up in the same client conversation.'
       },
       {
+        title: 'Product Ads and Inventory',
+        content: 'The campaign reporting API combines available Google or Meta product ad metrics with the connected inventory feed. A feed drop-off can indicate a potential sale, transfer, or withdrawal. Confirm sales in the dealer management system.'
+      },
+      {
         title: 'Access-Controlled Reporting',
         content: 'Analytics navigation, reports, and exports appear only for client users with analytics permission. The same permission is rechecked by the server, so hiding a menu item is never the only access control.'
       }

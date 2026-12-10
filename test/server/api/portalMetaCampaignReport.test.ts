@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('~~/server/utils/clientAuth', () => ({ requireClientAuth: mocks.auth }))
-vi.mock('~~/server/utils/db', () => ({ queryRows: mocks.queryRows, queryOne: mocks.queryOne }))
+vi.mock('~~/server/utils/db', () => ({ queryRows: mocks.queryRows, queryOne: mocks.queryOne, queryOneFresh: async () => null }))
 vi.mock('~~/server/utils/tracking/analytics-window', () => ({ resolveClientTimezone: mocks.timezone }))
 vi.mock('ofetch', () => ({ ofetch: mocks.ofetch }))
 

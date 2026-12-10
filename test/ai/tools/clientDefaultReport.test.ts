@@ -65,6 +65,39 @@ function deps(): ClientDefaultReportDeps {
 }
 
 describe('getClientDefaultReport', () => {
+  it.each(['overview', 'full', 'summary'] as const)('reads only the selected paid sources for a %s campaign grant', async (detail) => {
+    const dependencies = deps()
+    dependencies.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+    dependencies.readPaidGrant = vi.fn().mockResolvedValue({ admitted: true, ownerName: 'Parent Group' })
+    const period = { startDate: args.startDate, endDate: args.endDate }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce({
+      cover: { clientId: args.clientId, period, paidCampaignReportOnly: true }
+    })
+    const result = await getClientDefaultReport({ ...args, detail }, ctx, dependencies)
+    expect(result).toMatchObject({ ok: true, data: { detail, sources: {
+      googlePmax: { available: true }, googleSearch: { available: true }, meta: { available: true },
+      dealerContext: { available: false, data: null }, googleCalls: { available: false, data: null },
+      tiktok: { available: false, data: null }, gbp: { available: false, data: null },
+      ga4All: { available: false, data: null }, ga4Events: { available: false, data: null }
+    } } })
+    expect(dependencies.loadSources).not.toHaveBeenCalled()
+    expect(vi.mocked(dependencies.fetch).mock.calls.map(([, path, query]) => [path.split('/').pop(), query])).toEqual([
+      ['client-report', period],
+      ['google-campaign-report', { ...period, channel: 'PERFORMANCE_MAX' }],
+      ['google-campaign-report', { ...period, channel: 'SEARCH' }],
+      ['meta-campaign-report', period]
+    ])
+  })
+
+  it('rejects a grant report with a mismatched or ordinary core response', async () => {
+    const dependencies = deps()
+    dependencies.readPaidGrant = vi.fn().mockResolvedValue({ admitted: true, ownerName: 'Parent Group' })
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce({
+      cover: { clientId: args.clientId, period: args, paidCampaignReportOnly: false }
+    })
+    expect(await getClientDefaultReport(args, ctx, dependencies)).toMatchObject({ ok: false, code: 'REPORT_SCOPE_MISMATCH' })
+  })
+
   it('uses the scoped enquiries read on demand and verifies the returned filter', async () => {
     const dependencies = deps()
     const request = { ...args, detail: 'enquiries' as const, enquiryHour: 9 }
@@ -83,6 +116,17 @@ describe('getClientDefaultReport', () => {
     expect(report.ok).toBe(true)
     expect(dependencies.loadSources).not.toHaveBeenCalled()
     expect((await getClientDefaultReport(query, ctx, dependencies)).ok).toBe(false)
+  })
+
+  it('forwards the products section and preserves its campaign evidence', async () => {
+    const dependencies = deps()
+    const query = { ...args, detail: 'campaign' as const, platform: 'google' as const,
+      accountId: '11', campaignId: '22', campaignSection: 'products' as const }
+    const evidence = { ...query, products: { feedStatus: 'linked_unsynced', items: [{ productId: 'synthetic-item' }] } }
+    vi.mocked(dependencies.fetch).mockResolvedValueOnce(evidence)
+    expect(await getClientDefaultReport(query, ctx, dependencies)).toMatchObject({ ok: true, data: { evidence } })
+    expect(dependencies.fetch).toHaveBeenCalledWith(expect.any(String), '/api/portal/analytics/campaign-evidence',
+      expect.objectContaining({ campaignSection: 'products', campaignId: '22' }))
   })
 
   it('uses audited AM authority and the shared print loader without exposing its session token', async () => {

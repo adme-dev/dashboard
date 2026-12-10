@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { authenticateBridge, bridgeConsent, messageSchema } from '../../server/utils/driveagent/contract'
+import { normalizeBridgedAttribution, resolveBridgedCampaign } from '../../server/utils/driveagent/ingest'
+import type { LeadTransactionClient } from '../../server/utils/leads/db'
 import { configureSchema } from '../../server/utils/driveagent/management'
 import { marketingBridgeTools, resolveOwnerBridgeMcpExecutions, runBridgeTool } from '../../server/utils/ai/mcp/bridgeTools'
 import { isWriteScopeToolName } from '../../server/utils/ai/mcp/scope'
@@ -50,5 +52,100 @@ describe('DriveAgent MCP authority', () => {
     expect((await write.tool.handler(input, {} as ToolContext)).ok).toBe(false)
     for (const name of ['owner_configure_driveagent_bridge', 'marketing_configure_driveagent_bridge'])
       expect((await runBridgeTool(name, input, { event: { context: {} } } as ToolContext)).ok).toBe(false)
+  })
+})
+
+describe('DriveAgent bridged attribution and campaign resolution', () => {
+  it('infers google/cpc and facebook/paid_social for paid click IDs when UTMs are missing or direct/none', () => {
+    expect(normalizeBridgedAttribution({ gclid: 'EAIaIQobChMI123', utm_source: 'direct', utm_medium: 'none' }))
+      .toEqual({ gclid: 'EAIaIQobChMI123', utm_source: 'google', utm_medium: 'cpc' })
+    expect(normalizeBridgedAttribution({ gbraid: '0AAAAAD_test' }))
+      .toEqual({ gbraid: '0AAAAAD_test', utm_source: 'google', utm_medium: 'cpc' })
+    expect(normalizeBridgedAttribution({ fbclid: 'IwZXh0bg', utm_source: 'direct', utm_medium: 'none' }))
+      .toEqual({ fbclid: 'IwZXh0bg', utm_source: 'facebook', utm_medium: 'paid_social' })
+    expect(normalizeBridgedAttribution({
+      gclid: 'EAIaIQobChMI123', utm_source: 'google', utm_medium: 'pmax', utm_campaign: 'Brand_PMax'
+    })).toEqual({
+      gclid: 'EAIaIQobChMI123', utm_source: 'google', utm_medium: 'pmax', utm_campaign: 'Brand_PMax'
+    })
+  })
+
+  it('resolves explicit utm_campaign against media_spend and falls back to utm_campaign when unmatched', async () => {
+    const mockDb = (rows: unknown[]): LeadTransactionClient => ({
+      query: async (sql: string) => {
+        if (sql.includes('to_regclass')) return { rows: [{ exists: true }] }
+        return { rows }
+      }
+    } as unknown as LeadTransactionClient)
+
+    await expect(resolveBridgedCampaign(
+      mockDb([{ campaign_id: '120253983840800134', campaign_name: 'Capture_Rolling_Meta_AIA_NorthernKia_New_Demo' }]),
+      'client-1',
+      '2026-12-06T03:00:00.000Z',
+      { utm_campaign: 'Capture_Rolling_Meta_AIA_NorthernKia_New_Demo' }
+    )).resolves.toEqual({
+      campaignId: '120253983840800134',
+      campaignName: 'Capture_Rolling_Meta_AIA_NorthernKia_New_Demo'
+    })
+
+    await expect(resolveBridgedCampaign(
+      mockDb([]),
+      'client-1',
+      '2026-12-06T03:00:00.000Z',
+      { utm_campaign: 'Unmatched_Campaign' }
+    )).resolves.toEqual({
+      campaignId: null,
+      campaignName: 'Unmatched_Campaign'
+    })
+  })
+
+  it('matches unambiguous single active google_ads campaign for gclid and stays null when ambiguous or missing media_spend', async () => {
+    const singleDb = {
+      query: async (sql: string, params: unknown[]) => {
+        if (sql.includes('to_regclass')) return { rows: [{ exists: true }] }
+        expect(params).toEqual(['client-1', 'google_ads', '2026-12'])
+        return { rows: [{ campaign_id: '23363941649', campaign_name: 'Capture_Rolling_Google_PMaxInventory_NorthernKia_New_Demo' }] }
+      }
+    } as unknown as LeadTransactionClient
+
+    await expect(resolveBridgedCampaign(
+      singleDb,
+      'client-1',
+      '2026-12-06T03:00:00.000Z',
+      { gclid: 'EAIaIQobChMI123' }
+    )).resolves.toEqual({
+      campaignId: '23363941649',
+      campaignName: 'Capture_Rolling_Google_PMaxInventory_NorthernKia_New_Demo'
+    })
+
+    const ambiguousDb = {
+      query: async (sql: string) => {
+        if (sql.includes('to_regclass')) return { rows: [{ exists: true }] }
+        return {
+          rows: [
+            { campaign_id: '111', campaign_name: 'Campaign A' },
+            { campaign_id: '222', campaign_name: 'Campaign B' }
+          ]
+        }
+      }
+    } as unknown as LeadTransactionClient
+
+    await expect(resolveBridgedCampaign(
+      ambiguousDb,
+      'client-1',
+      '2026-12-06T03:00:00.000Z',
+      { gclid: 'EAIaIQobChMI123' }
+    )).resolves.toEqual({ campaignId: null, campaignName: null })
+
+    const noTableDb = {
+      query: async () => ({ rows: [{ exists: false }] })
+    } as unknown as LeadTransactionClient
+
+    await expect(resolveBridgedCampaign(
+      noTableDb,
+      'client-1',
+      '2026-12-06T03:00:00.000Z',
+      { gclid: 'EAIaIQobChMI123' }
+    )).resolves.toEqual({ campaignId: null, campaignName: null })
   })
 })

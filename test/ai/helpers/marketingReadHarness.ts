@@ -79,6 +79,13 @@ export function resetHarness() {
     throw Error(`Unhandled one SQL: ${sql.slice(0, 90)}`)
   })
   fixture.queryRowsFresh.mockImplementation(async (sql: string, params: any[] = []) => {
+    if (sql.includes('FROM paid_campaign_report_grants g') && sql.includes('ORDER BY granted DESC')) {
+      expect(sql).toContain('WHERE c.is_active AND lower(c.name) = lower($1)')
+      expect(params).toHaveLength(1)
+      // Both tenants have ordinary reporting ownership and no shared paid campaign grants.
+      return [{ id: B, name: 'Forbidden B', granted: false }, { id: A, name: 'Client A', granted: false }]
+        .filter(row => row.name.toLowerCase() === String(params[0]).toLowerCase())
+    }
     if (sql.includes('FROM agency_clients c') && sql.includes('agency_client_aliases')) {
       assertScoped(sql, params, 'c.id')
       assertScoped(sql, params, 'parent.id')

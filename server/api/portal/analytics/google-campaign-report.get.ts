@@ -1,9 +1,10 @@
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
 import { z } from 'zod'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
-import { queryRows } from '~~/server/utils/db'
+import { queryRows, queryRowsFresh } from '~~/server/utils/db'
 import { buildClientCondition } from '~~/server/utils/analyticsMetrics'
 import { serializeSafeCsv } from '~~/server/utils/safeCsv'
+import { paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
 
 import { confirmedGoogleDeliverySql, previousReportStartSql } from '~~/server/utils/googleCampaignReportCoverage'
 
@@ -42,13 +43,17 @@ export default defineEventHandler(async (event) => {
   const parsed = filters.safeParse(getQuery(event))
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Choose a valid channel and a date range of up to one year' })
   const { startDate, endDate, channel, format } = parsed.data
+  setResponseHeader(event, 'Cache-Control', 'private, no-store')
+  const grant = await readPaidCampaignGrant(client.clientId, startDate, endDate)
 
   // A full calendar month compares to the full preceding month, including February.
-  const rows = await queryRows<ReportRow>(`
+  const rows = await (grant ? queryRowsFresh : queryRows)<ReportRow>(`
     WITH windows(period, first_day, last_day) AS (
-      VALUES ('Selected', $1::date, $2::date),
+      VALUES ('Selected', $1::date, $2::date)${grant
+        ? ''
+        : `,
         ('Previous period',
-          ${previousReportStartSql('$1', '$2')}, $1::date - 1)
+          ${previousReportStartSql('$1', '$2')}, $1::date - 1)`}
     ), facts AS (
       SELECT ds.*, sc.account_id, ms.campaign_name, ms.campaign_id, ms.connection_id, ms.synced_at,
         upper(trim(coalesce(sc.metadata->>'currencyCode', sc.metadata->>'currency', sc.metadata->>'currency_code'))) AS currency
@@ -56,7 +61,7 @@ export default defineEventHandler(async (event) => {
       LEFT JOIN social_connections sc ON sc.id = ms.connection_id
       WHERE ms.platform = 'google_ads' AND ms.campaign_type = $4
         AND ds.spend_date BETWEEN (SELECT MIN(first_day) FROM windows) AND $2::date
-        AND ${buildClientCondition(3)}
+        AND ${grant ? paidCampaignGrantSql(3, 1, 2) : buildClientCondition(3)}
     ), grouped AS (
       SELECT w.period, w.first_day::text AS start, w.last_day::text AS "end",
         CASE WHEN GROUPING(f.spend_date) = 0 THEN 'Day'
@@ -82,7 +87,6 @@ export default defineEventHandler(async (event) => {
       (spend / NULLIF(conversions, 0))::float8 AS cpa
     FROM amounts ORDER BY period DESC, level DESC, day, spend DESC NULLS LAST, campaign
   `, [startDate, endDate, client.clientId, channel])
-  setResponseHeader(event, 'Cache-Control', 'private, no-store')
   if (format === 'csv') {
     setResponseHeader(event, 'Content-Type', 'text/csv; charset=utf-8')
     setResponseHeader(event, 'Content-Disposition', `attachment; filename="google-${channel.toLowerCase()}-${parsed.data.level.toLowerCase()}-${startDate}-${endDate}.csv"`)
@@ -90,7 +94,9 @@ export default defineEventHandler(async (event) => {
     let exported: Partial<ReportRow>[] = rows.filter(r =>
       r.level === parsed.data.level && (r.period === 'Selected' || r.level === 'Total'))
     if (parsed.data.level === 'Day') {
-      receipts = await queryRows<{ start: string, end: string }>(confirmedGoogleDeliverySql('$1', '$2::date', '$3::date'), [client.clientId, startDate, endDate])
+      if (!grant) {
+        receipts = await queryRows<{ start: string, end: string }>(confirmedGoogleDeliverySql('$1', '$2::date', '$3::date'), [client.clientId, startDate, endDate])
+      }
       const observed = new Map(exported.map(row => [row.day, row]))
       exported = []
       for (let t = Date.parse(startDate); t <= Date.parse(endDate); t += 86400000) {

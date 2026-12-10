@@ -7,7 +7,7 @@
 import { queryRows, queryOne } from '~~/server/utils/db'
 import { requireClientAuth } from '~~/server/utils/clientAuth'
 import { resolveClientTimezone } from '~~/server/utils/tracking/analytics-window'
-import { dailySpendWindow, computeMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
+import { dailySpendWindow, computeMetrics, computePlatformLeadMetrics, toNum, toDateOnly, ANALYTICS_PLATFORM_LABELS, PLATFORM_COLORS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
@@ -142,7 +142,8 @@ export default defineEventHandler(async (event) => {
           (array_agg(ms.end_date ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as end_date,
           (array_agg(ms.bid_strategy ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as bid_strategy,
           (array_agg(ms.budget_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as budget_type,
-          (array_agg(ms.id ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as media_spend_id
+          (array_agg(ms.id ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] as media_spend_id,
+          ARRAY_AGG(DISTINCT ms.id) as media_spend_ids
         FROM media_spend ms
         JOIN daily_spend ds ON ds.media_spend_id = ms.id
         WHERE ${where}
@@ -151,6 +152,11 @@ export default defineEventHandler(async (event) => {
       )
       SELECT
         c.*,
+        pm.meta_onsite_leads,
+        pm.meta_website_leads,
+        pm.google_form_leads,
+        pm.google_call_clicks,
+        pm.google_directions,
         COALESCE(la.lead_count, 0) AS lead_count,
         COALESCE(la.lead_new_count, 0) AS lead_new_count,
         COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
@@ -159,6 +165,16 @@ export default defineEventHandler(async (event) => {
         COALESCE(la.lead_lost_count, 0) AS lead_lost_count,
         CASE WHEN COALESCE(la.lead_count, 0) > 0 THEN c.spend / la.lead_count ELSE NULL END AS cost_per_lead
       FROM campaigns c
+      LEFT JOIN LATERAL (
+        SELECT
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms2.meta_onsite_leads) THEN SUM(ms2.meta_onsite_leads) END AS meta_onsite_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms2.meta_website_leads) THEN SUM(ms2.meta_website_leads) END AS meta_website_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms2.google_form_leads) THEN SUM(ms2.google_form_leads) END AS google_form_leads,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms2.google_call_clicks) THEN SUM(ms2.google_call_clicks) END AS google_call_clicks,
+          CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ms2.google_directions) THEN SUM(ms2.google_directions) END AS google_directions
+        FROM media_spend ms2
+        WHERE ms2.id = ANY(c.media_spend_ids)
+      ) pm ON TRUE
       LEFT JOIN LATERAL (
         SELECT ${PORTAL_LEAD_STATUS_SELECT}
         FROM leads l
@@ -184,6 +200,16 @@ export default defineEventHandler(async (event) => {
       const conversions = toNum(r.conversions)
       const revenue = r.revenue == null ? null : toNum(r.revenue)
       const metrics = computeMetrics(spend, impressions, clicks, conversions, revenue)
+      const platformMetrics = computePlatformLeadMetrics({
+        platform: r.platform,
+        spend,
+        conversions,
+        metaOnsiteLeads: r.meta_onsite_leads,
+        metaWebsiteLeads: r.meta_website_leads,
+        googleFormLeads: r.google_form_leads,
+        googleCallClicks: r.google_call_clicks,
+        googleDirections: r.google_directions
+      })
 
       return {
         campaignId: r.campaign_id,
@@ -199,6 +225,7 @@ export default defineEventHandler(async (event) => {
         conversions,
         revenue,
         ...metrics,
+        ...platformMetrics,
         reach: r.reach == null ? null : toNum(r.reach),
         costPerResult: r.cost_per_result != null
           ? toNum(r.cost_per_result)
