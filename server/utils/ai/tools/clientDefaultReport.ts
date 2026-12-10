@@ -254,7 +254,9 @@ export async function getClientDefaultReport(
       : deps.createAccess(args, ctx))
     const fetchReport = (...read: [url: string, query: Record<string, unknown>, timingId?: string]) => {
       if (portal) return fetchMcpClientPortalReport(ctx.event, portal, ...read)
-      if ('sessionToken' in access) return deps.fetch(access.sessionToken, ...read)
+      if ('sessionToken' in access && typeof access.sessionToken === 'string') {
+        return deps.fetch(access.sessionToken, ...read)
+      }
       throw new Error('Report session unavailable')
     }
     const dates = { startDate: args.startDate, endDate: args.endDate }
