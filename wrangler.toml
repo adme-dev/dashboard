@@ -213,6 +213,11 @@ id = "900b4b74ec41462cbbabebd0aa8775aa"
 binding = "HYPERDRIVE_FRESH"
 id = "90228af3e2cc461bbc09accc3b47bd9f"
 
+# Set the production DriveAgent read-only Hyperdrive ID at rollout.
+[[env.production.hyperdrive]]
+binding = "DRIVEAGENT_REPORTS_READ_HYPERDRIVE"
+id = "00000000000000000000000000000000"
+
 [[env.production.services]]
 binding = "AGENCY_WORKFLOWS"
 service = "agency-workflows"
@@ -407,6 +412,11 @@ id = "3865ea5568234fc7b0e9e3e595a30286"
 [[env.preview.hyperdrive]]
 binding = "HYPERDRIVE_FRESH"
 id = "3865ea5568234fc7b0e9e3e595a30286"
+
+# Set the staging DriveAgent read-only Hyperdrive ID at rollout.
+[[env.preview.hyperdrive]]
+binding = "DRIVEAGENT_REPORTS_READ_HYPERDRIVE"
+id = "00000000000000000000000000000000"
 
 [[env.preview.services]]
 binding = "PAGE_STUDIO_MANAGEMENT"

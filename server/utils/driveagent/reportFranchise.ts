@@ -18,7 +18,8 @@ export async function readReportFranchise(event: H3Event, authorizedClientId: st
       FROM driveagent_bridge_links WHERE client_id = $1::uuid`, [authorizedClientId])
     if (!link) return { status: 'unmapped' }
     const connectionString = event.context.cloudflare?.env?.DRIVEAGENT_REPORTS_READ_HYPERDRIVE?.connectionString
-    if (typeof connectionString !== 'string' || !connectionString) return { status: 'unavailable' }
+    // A mapped dealer requires this binding even when the XeroFlow database is available.
+    if (typeof connectionString !== 'string' || !connectionString.trim()) return { status: 'unavailable' }
 
     const client = new pg.Client({
       connectionString, connectionTimeoutMillis: 3500, query_timeout: 4000, statement_timeout: 3500

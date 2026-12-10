@@ -46,6 +46,10 @@ describe('Campaign Watch franchise', () => {
     provider.link.mockResolvedValueOnce(null)
     await expect(readReportFranchise(event, clientId)).resolves.toEqual({ status: 'unmapped' })
     await expect(readReportFranchise({ context: {} } as H3Event, clientId)).resolves.toEqual({ status: 'unavailable' })
+    const emptyBinding = { context: { cloudflare: { env: {
+      DRIVEAGENT_REPORTS_READ_HYPERDRIVE: { connectionString: ' ' }
+    } } } } as unknown as H3Event
+    await expect(readReportFranchise(emptyBinding, clientId)).resolves.toEqual({ status: 'unavailable' })
     expect(provider.connect).not.toHaveBeenCalled()
     provider.query.mockRejectedValueOnce(new Error('provider down'))
     await expect(readReportFranchise(event, clientId)).resolves.toEqual({ status: 'unavailable' })
