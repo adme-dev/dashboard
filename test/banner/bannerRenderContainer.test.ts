@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 
-import { prepareBannerCaptureHtml, uploadBannerMp4 } from '~~/workers/audio-jobs/src/bannerRenderContainer'
+import { inlineManagedBannerImages, prepareBannerCaptureHtml, uploadBannerMp4 } from '~~/workers/audio-jobs/src/bannerRenderContainer'
 
 describe('uploadBannerMp4', () => {
   it('returns the private same-origin job download route after storing the MP4', async () => {
@@ -100,5 +100,30 @@ describe('video frame capture startup', () => {
   it('preserves the original render input for banners without video', () => {
     const input = '<body><img src="/offer.png"></body>'
     expect(prepareBannerCaptureHtml(input)).toBe(input)
+  })
+})
+
+describe('managed stills in video render input', () => {
+  const managed = 'https://app.xeroflow.io/api/public/banner-assets/v1.example.signature'
+
+  it('reads each signed raster once without following redirects and preserves unrelated sources', async () => {
+    const request = vi.fn().mockResolvedValue(new Response(new Uint8Array([12, 34, 56]), {
+      headers: { 'content-type': 'image/jpeg' }
+    }))
+    const input = `<video src="${managed}"><img src="${managed}"><img src="${managed}"><img src="https://example.com/external.png">`
+    const output = await inlineManagedBannerImages(input, request)
+    expect(request).toHaveBeenCalledExactlyOnceWith(managed, { redirect: 'manual', signal: expect.any(AbortSignal) })
+    expect(output).toBe(`<video src="${managed}"><img src="data:image/jpeg;base64,DCI4"><img src="data:image/jpeg;base64,DCI4"><img src="https://example.com/external.png">`)
+  })
+
+  it('keeps the saved source when a request fails or would exceed the byte limit', async () => {
+    const input = `<video></video><img src="${managed}">`
+    const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(4 * 1024 * 1024 + 1), {
+        headers: { 'content-type': 'image/png' }
+      }))
+    await expect(inlineManagedBannerImages(input, request)).resolves.toBe(input)
+    await expect(inlineManagedBannerImages(input, request)).resolves.toBe(input)
+    expect(request).toHaveBeenCalledTimes(2)
   })
 })

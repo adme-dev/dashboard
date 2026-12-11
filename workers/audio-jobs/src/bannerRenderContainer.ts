@@ -2,6 +2,7 @@
 // /render-banner contract: send banner HTML + render params to the container,
 // receive MP4 bytes, upload to R2.
 import { getContainer } from '@cloudflare/containers'
+import { Buffer } from 'node:buffer'
 
 export async function renderBanner(
   env: { RENDER: unknown; AUDIO_BUCKET: R2Bucket },
@@ -13,7 +14,7 @@ export async function renderBanner(
   // on every tick while Chromium is still buffering the first decodable frame.
   // Pause the capture copy before DOMContentLoaded, including on retries of
   // older saved jobs. The container advances the timeline for each output frame.
-  const html = prepareBannerCaptureHtml(args.html)
+  const html = prepareBannerCaptureHtml(await inlineManagedBannerImages(args.html))
   const res = await instance.fetch('http://render.local/render-banner', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -27,6 +28,58 @@ export async function renderBanner(
 // Register before the container starts waiting. Media errors can otherwise end
 // the wait immediately, while a stalled request can occupy the entire budget.
 const managedAssetBase = 'https://app.xeroflow.io/api/public/banner-assets/'
+const managedImageSource = /(<img\b[^<>]*?\s+src\s*=\s*["'])(https:\/\/app\.xeroflow\.io\/api\/public\/banner-assets\/v1\.[a-z0-9._-]+)(?=["'])/gi
+const rasterTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
+const maxImageBytes = 4 * 1024 * 1024
+const maxInlineImageBytes = 10 * 1024 * 1024
+
+/** Keep managed stills off Chromium's competing media connections during capture. */
+export async function inlineManagedBannerImages(html: string, request: typeof fetch = fetch): Promise<string> {
+  if (!/<video\b/i.test(html)) return html
+  const sources = [...new Set([...html.matchAll(managedImageSource)].map(match => match[2]!))]
+  if (!sources.length) return html
+
+  const images = new Map<string, string>()
+  const deadline = AbortSignal.timeout(8000)
+  let inlineBytes = 0
+  for (let start = 0; start < sources.length && !deadline.aborted && inlineBytes < maxInlineImageBytes; start += 3) {
+    await Promise.all(sources.slice(start, start + 3).map(async (url) => {
+      let size = 0
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+      try {
+        const response = await request(url, { redirect: 'manual', signal: deadline })
+        const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+        const length = Number(response.headers.get('content-length'))
+        if (!response.ok || !mime || !rasterTypes.has(mime) || !response.body ||
+          length > maxImageBytes || length > maxInlineImageBytes - inlineBytes) {
+          await response.body?.cancel()
+          return
+        }
+        const chunks: Uint8Array[] = []
+        reader = response.body.getReader()
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (size + value.byteLength > maxImageBytes || inlineBytes + value.byteLength > maxInlineImageBytes) {
+            throw new Error('Banner still exceeds the inline byte limit')
+          }
+          inlineBytes += value.byteLength
+          size += value.byteLength
+          chunks.push(value)
+        }
+        if (size) images.set(url, `data:${mime};base64,${Buffer.concat(chunks, size).toString('base64')}`)
+      } catch {
+        inlineBytes -= size
+        await reader?.cancel().catch(() => {})
+        // Preserve the normal asset URL if the bounded read cannot finish.
+      } finally {
+        reader?.releaseLock()
+      }
+    }))
+  }
+  return html.replace(managedImageSource, (_match, prefix: string, url: string) => prefix + (images.get(url) ?? url))
+}
+
 const videoPolicy = `media-src data: ${managedAssetBase};`
 
 const prepareVideoFrames = `<script>
