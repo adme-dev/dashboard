@@ -26,8 +26,54 @@ export async function renderBanner(
 
 // Register before the container starts waiting. Media errors can otherwise end
 // the wait immediately, while a stalled request can occupy the entire budget.
+const managedAssetBase = 'https://app.xeroflow.io/api/public/banner-assets/'
+const videoPolicy = `media-src data: ${managedAssetBase};`
+
 const prepareVideoFrames = `<script>
 window.__engagrFrame?.seek(0);
+(() => {
+const managedAssetBase = ${JSON.stringify(managedAssetBase)};
+const maxClipBytes = 64 * 1024 * 1024;
+const maxBufferedBytes = 128 * 1024 * 1024;
+const buffered = new Map();
+let bufferedBytes = 0;
+
+async function bufferVideo(url) {
+  const controller = new AbortController();
+  const expiry = setTimeout(() => controller.abort(), 12000);
+  let size = 0;
+  try {
+    // A complete response avoids another series of Chromium media range requests.
+    const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal: controller.signal });
+    const mime = response.headers.get('content-type')?.split(';')[0] || '';
+    const length = Number(response.headers.get('content-length'));
+    if (!response.ok || !mime.startsWith('video/') || !response.body ||
+        length > maxClipBytes || length > maxBufferedBytes - bufferedBytes) {
+      throw new Error('Could not buffer banner video');
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > maxClipBytes || bufferedBytes + value.byteLength > maxBufferedBytes) {
+        throw new Error('Banner video exceeds the buffering limit');
+      }
+      bufferedBytes += value.byteLength;
+      size += value.byteLength;
+      chunks.push(value);
+    }
+    if (!size) throw new Error('Banner video response is empty');
+    return URL.createObjectURL(new Blob(chunks, { type: mime }));
+  } catch (error) {
+    bufferedBytes -= size;
+    throw error;
+  } finally {
+    clearTimeout(expiry);
+    controller.abort();
+  }
+}
+
 document.querySelectorAll('video').forEach((video, index) => {
   if (!/^https?:/i.test(video.currentSrc || video.src) || video.readyState >= video.HAVE_CURRENT_DATA) return;
   let timer;
@@ -39,7 +85,27 @@ document.querySelectorAll('video').forEach((video, index) => {
   }
   function retry() {
     stop();
-    if (video.readyState < video.HAVE_CURRENT_DATA) video.load();
+    if (video.readyState >= video.HAVE_CURRENT_DATA) return;
+    const url = video.currentSrc || video.src;
+    if (!url.startsWith(managedAssetBase) || !/^[a-z0-9_.-]+$/i.test(url.slice(managedAssetBase.length))) {
+      video.load();
+      return;
+    }
+    const original = video.getAttribute('src');
+    if (!original) {
+      video.load();
+      return;
+    }
+    // Reset the failing media request while the replacement buffers so the
+    // renderer keeps waiting for a decodable frame.
+    video.removeAttribute('src');
+    video.load();
+    if (!buffered.has(url)) buffered.set(url, bufferVideo(url));
+    buffered.get(url).then(prepared => {
+      video.src = prepared;
+    }, () => {
+      video.src = original;
+    });
   }
   function arm() {
     clearTimeout(timer);
@@ -55,12 +121,21 @@ document.querySelectorAll('video').forEach((video, index) => {
   video.addEventListener('progress', arm);
   arm();
 });
+})();
 </script>`
 
 export function prepareBannerCaptureHtml(html: string): string {
   if (!/<video\b/i.test(html)) return html
-  const end = html.toLowerCase().lastIndexOf('</body>')
-  return end < 0 ? html + prepareVideoFrames : html.slice(0, end) + prepareVideoFrames + html.slice(end)
+  // Extend only the generated preview policy. Both paths use the same managed
+  // asset URL, and blob media is local to the isolated render document.
+  const captureHtml = html.replace(/(<meta http-equiv="Content-Security-Policy" content=")([^"]*)(")/i,
+    (tag, start: string, policy: string, end: string) => {
+      if (!policy.includes(videoPolicy) || /(?:^|;)\s*connect-src\s/i.test(policy)) return tag
+      const scoped = policy.replace(videoPolicy, `media-src data: blob: ${managedAssetBase}; connect-src ${managedAssetBase};`)
+      return start + scoped + end
+    })
+  const end = captureHtml.toLowerCase().lastIndexOf('</body>')
+  return end < 0 ? captureHtml + prepareVideoFrames : captureHtml.slice(0, end) + prepareVideoFrames + captureHtml.slice(end)
 }
 
 export async function getSourceHtml(env: { AUDIO_BUCKET: R2Bucket }, key: string): Promise<string> {
