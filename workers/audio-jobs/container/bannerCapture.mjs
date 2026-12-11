@@ -54,7 +54,7 @@ export async function captureBannerMp4({ html, width, height, fps, crf, quality 
     // DOM content waits for the blocking GSAP script. Streaming video can keep
     // networkidle0 from ever firing, so check actual render assets separately.
     await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    await waitForBannerAssets(page, undefined, { retryVideos: true })
+    await waitForBannerAssets(page)
 
     const runtime = await resolveFrameRuntime(page, 5)
     let duration = runtime.duration

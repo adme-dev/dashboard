@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createServer, request } from 'node:http'
+import { request } from 'node:http'
 import { once } from 'node:events'
 
 const dir = mkdtempSync(join(tmpdir(), 'render-verification-'))
@@ -185,31 +185,6 @@ try {
   const first = frame(0), last = frame(0.4)
   assert.ok(first[0] > first[2] + 100, 'first frame is red')
   assert.ok(last[2] > last[0] + 100, 'last frame is blue: frame seeking works')
-  // A stalled or transiently unavailable media stream must reopen before frame capture.
-  let footageRequests = 0
-  const footage = readFileSync(videoPath)
-  const media = createServer((_request, response) => {
-    if (++footageRequests === 1) {
-      response.writeHead(503, { 'cache-control': 'no-store' })
-      response.end()
-    } else {
-      response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': footage.length })
-      response.end(footage)
-    }
-  })
-  media.listen(0, '127.0.0.1')
-  await once(media, 'listening')
-  try {
-    const mediaUrl = `http://127.0.0.1:${media.address().port}/footage.mp4`
-    const retryHtml = `<body style="margin:0;background:red"><video muted preload="auto" width="64" height="64" src="${mediaUrl}"></video>
-      <script>window.__engagrFrame={ready:true,duration:0.5,seek(){}}</script></body>`
-    const recovered = await output(await post('/render-banner', { html: retryHtml, width: 64, height: 64, fps: 12, crf: 23, quality: 1 }), 'recovered-footage.mp4', 'video/mp4')
-    assert.ok(footageRequests >= 2, 'the capture reopened the failed HTTP video')
-    const recoveredPixel = ffmpeg(['-i', recovered.path, '-frames:v', '1', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
-    assert.ok(recoveredPixel[2] > recoveredPixel[0] + 100, 'the recovered footage is visible in the MP4')
-  } finally {
-    await new Promise(resolve => media.close(resolve))
-  }
   // Verify the packaged /render-banner path consumes the new trim/fade contract.
   const editedSourcePath = join(dir, 'edited-source.wav')
   ffmpeg(['-f', 'lavfi', '-i', 'aevalsrc=if(between(t\\,1\\,2)\\,0.5*sin(2*PI*440*t)\\,0):s=48000:d=3', editedSourcePath])

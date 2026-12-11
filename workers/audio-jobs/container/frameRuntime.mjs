@@ -36,13 +36,12 @@ export function createPageDiagnostics(page) {
 
 /** Media requests may stay active while Chromium buffers video. Wait for the
  * first decodable frame and every image/font instead of global network idle. */
-export async function waitForBannerAssets(page, timeoutMs = 30000, { retryVideos = false } = {}) {
+export async function waitForBannerAssets(page, timeoutMs = 30000) {
   const readState = () => page.evaluate(() => ({
     fontsReady: document.fonts.status === 'loaded',
     images: Array.from(document.images, (image, index) => ({ index, ready: image.complete && image.naturalWidth > 0, failed: image.complete && image.naturalWidth === 0 })),
     videos: Array.from(document.querySelectorAll('video'), (video, index) => ({ index, ready: video.readyState >= 2, failed: Boolean(video.error) }))
   }))
-  let timeout
   try {
     await page.waitForFunction(() =>
       document.fonts.status === 'loaded'
@@ -50,61 +49,17 @@ export async function waitForBannerAssets(page, timeoutMs = 30000, { retryVideos
       && Array.from(document.querySelectorAll('video')).every(video => video.readyState >= 2 || video.error),
     { polling: 100, timeout: timeoutMs })
   } catch (error) {
-    timeout = error
+    const state = await readState().catch(() => null)
+    const pendingImages = state?.images.filter(image => !image.ready && !image.failed).map(image => image.index) || []
+    const pendingVideos = state?.videos.filter(video => !video.ready && !video.failed).map(video => video.index) || []
+    throw new Error(`Banner assets did not load within ${timeoutMs}ms (fonts=${state?.fontsReady ?? 'unknown'}, images=${pendingImages.join(',')}, videos=${pendingVideos.join(',')})`, { cause: error })
   }
-
-  let state = await readState().catch(error => {
-    if (!timeout) throw error
-    return null
-  })
-  const unreadyVideos = state?.videos.filter(video => !video.ready).map(video => video.index) || []
-  if (retryVideos && unreadyVideos.length && state?.fontsReady && state.images.every(image => image.ready)) {
-    await retryBannerVideos(page, unreadyVideos, Math.min(timeoutMs, 25000))
-    state = await readState()
-  }
-
-  const pendingImages = state?.images.filter(image => !image.ready && !image.failed).map(image => image.index) || []
-  const pendingVideos = state?.videos.filter(video => !video.ready && !video.failed).map(video => video.index) || []
-  if (timeout && (!state?.fontsReady || pendingImages.length || pendingVideos.length)) {
-    throw new Error(`Banner assets did not load within ${timeoutMs}ms (fonts=${state?.fontsReady ?? 'unknown'}, images=${pendingImages.join(',')}, videos=${pendingVideos.join(',')})`, { cause: timeout })
-  }
-  const failedImages = state?.images.filter(image => image.failed).map(image => image.index) || []
-  const failedVideos = state?.videos.filter(video => !video.ready).map(video => video.index) || []
+  const state = await readState()
+  const failedImages = state.images.filter(image => image.failed).map(image => image.index)
+  const failedVideos = state.videos.filter(video => video.failed).map(video => video.index)
   if (failedImages.length || failedVideos.length) {
     throw new Error(`Banner assets failed to load (images=${failedImages.join(',')}, videos=${failedVideos.join(',')})`)
   }
-}
-
-/** Recover a stalled HTTP media load once without reloading ready clips or restarting capture. */
-async function retryBannerVideos(page, indexes, budgetMs) {
-  await page.evaluate(async ({ indexes, budgetMs }) => {
-    const videos = Array.from(document.querySelectorAll('video'))
-    const deadline = performance.now() + budgetMs
-
-    async function reload(index, waitMs) {
-      const video = videos[index]
-      if (!video || video.readyState >= video.HAVE_CURRENT_DATA || !/^https?:/i.test(video.currentSrc || video.src)) return
-      await new Promise(resolve => {
-        const done = () => {
-          clearTimeout(timer)
-          video.removeEventListener('loadeddata', done)
-          video.removeEventListener('error', done)
-          resolve()
-        }
-        const timer = setTimeout(done, waitMs)
-        video.addEventListener('loadeddata', done)
-        video.addEventListener('error', done)
-        video.load()
-      })
-    }
-
-    // Keep retries staggered so a multi-clip banner does not reopen all its stalled streams at once.
-    for (let start = 0; start < indexes.length && performance.now() < deadline; start += 2) {
-      const batchesLeft = Math.ceil((indexes.length - start) / 2)
-      const waitMs = (deadline - performance.now()) / batchesLeft
-      await Promise.all(indexes.slice(start, start + 2).map(index => reload(index, waitMs)))
-    }
-  }, { indexes, budgetMs })
 }
 
 export async function resolveFrameRuntime(page, fallbackDurationSec, timeoutMs = 2500) {
