@@ -89,6 +89,14 @@ describe('video frame capture startup', () => {
     }
   })
 
+  it('permits buffering only from the same managed asset path in generated previews', () => {
+    const assetPath = 'https://app.xeroflow.io/api/public/banner-assets/'
+    const input = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src data: ${assetPath}; img-src data: ${assetPath};"><video></video>`
+    expect(prepareBannerCaptureHtml(input)).toContain(`media-src data: blob: ${assetPath}; connect-src ${assetPath}; img-src data: ${assetPath};`)
+    const custom = input.replace("default-src 'none';", "default-src 'none'; connect-src 'none';")
+    expect(prepareBannerCaptureHtml(custom)).toContain(custom)
+  })
+
   it('preserves the original render input for banners without video', () => {
     const input = '<body><img src="/offer.png"></body>'
     expect(prepareBannerCaptureHtml(input)).toBe(input)
