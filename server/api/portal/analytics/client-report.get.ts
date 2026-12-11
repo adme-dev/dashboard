@@ -49,13 +49,14 @@ import {
 import { enquiryKeys, getEnquiryActivity } from '~~/server/utils/reporting/enquiryActivity'
 import { readPlatformSource } from '~~/server/utils/reporting/platformSources'
 import { paidCampaignGrantSql, readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
+import { getWeeklyQualifiedEnquiries } from '~~/server/utils/reporting/weeklyQualifiedEnquiries'
 
 const querySchema = z.object({
   ...enquiryKeys,
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   format: z.enum(['json', 'csv']).default('json'),
-  section: z.enum(['summary', 'conversionActions', 'glossary', 'enquiries', 'platformSignals', 'microsoft', 'seoEditionEligibility', 'firstFigures']).default('summary')
+  section: z.enum(['summary', 'conversionActions', 'glossary', 'enquiries', 'platformSignals', 'microsoft', 'seoEditionEligibility', 'firstFigures', 'weeklyQualifiedEnquiries']).default('summary')
 }).refine(
   q => q.startDate <= q.endDate && Date.parse(q.endDate) - Date.parse(q.startDate) <= 366 * 86_400_000,
   'Choose a valid date range of up to one year'
@@ -452,6 +453,13 @@ export default defineEventHandler(async (event) => {
   }
 
   const { startDate, endDate, format, section } = parsed.data
+  if (section === 'weeklyQualifiedEnquiries') {
+    setResponseHeader(event, 'Cache-Control', 'private, no-store')
+    const grant = await readPaidCampaignGrant(client.clientId, startDate, endDate)
+    const crmAllowed = !grant && client.permissions.canViewCrm && client.leadCaptureMode !== 'analytics_only'
+    return getWeeklyQualifiedEnquiries(client.clientId, { startDate, endDate },
+      await resolveClientTimezone(client.clientId), crmAllowed)
+  }
   if (section === 'enquiries') {
     setResponseHeader(event, 'Cache-Control', 'private, no-store')
     const { enquiryWeekday, enquiryHour, enquiryModel } = parsed.data

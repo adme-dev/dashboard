@@ -65,6 +65,26 @@ function deps(): ClientDefaultReportDeps {
 }
 
 describe('getClientDefaultReport', () => {
+  it.each(['overview', 'full'] as const)('projects weekly evidence for the exact client and dates in %s', async (detail) => {
+    const dependencies = deps()
+    dependencies.checkFigureScope = vi.fn().mockResolvedValue(undefined)
+    const dates = { startDate: args.startDate, endDate: args.endDate }
+    const cover = { clientId: args.clientId, reportingTimezone: 'Australia/Melbourne', period: dates }
+    const weekly = { ...dates, clientId: args.clientId, timezone: cover.reportingTimezone,
+      crmBasis: 'accepted_lead_qualified_first_per_enquiry' }
+    vi.mocked(dependencies.fetch).mockImplementation(async (_session, _path, query) =>
+      query.section === 'weeklyQualifiedEnquiries' ? weekly : { cover })
+    vi.mocked(dependencies.loadSources).mockResolvedValue({ ...sources(), core: { cover } })
+    const request = { ...args, detail }
+    expect(await getClientDefaultReport(request, ctx, dependencies)).toMatchObject({
+      ok: true, data: { sources: { weeklyQualifiedEnquiries: { available: true, data: weekly } } }
+    })
+    weekly.clientId = '317af76c-81b6-4842-83e8-7c5ea4fe21d2'
+    expect(await getClientDefaultReport(request, ctx, dependencies)).toMatchObject({
+      ok: true, data: { sources: { weeklyQualifiedEnquiries: { available: false, data: null } } }
+    })
+  })
+
   it.each(['overview', 'full', 'summary'] as const)('reads only the selected paid sources for a %s campaign grant', async (detail) => {
     const dependencies = deps()
     dependencies.checkFigureScope = vi.fn().mockResolvedValue(undefined)
@@ -352,7 +372,7 @@ describe('getClientDefaultReport', () => {
       ga4PaidSearchPages: { status: 'fulfilled', value: payload }
     })
     const result = await getClientDefaultReport(args, ctx, complete)
-    expect(complete.fetch).not.toHaveBeenCalled()
+    expect(complete.fetch).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('ga4-dimensions'), expect.anything())
     if (!result.ok) return
     const data = result.data as { sources: { ga4PaidSearchPages: { data: unknown } } }
     expect(data.sources.ga4PaidSearchPages.data).toBe(payload)
@@ -467,8 +487,8 @@ it('reads only scoped overview sources, preserves partial results and rechecks p
   expect(result).toMatchObject({ ok: true, data: { client: access.client, actorId: ctx.userId, detail: 'overview', core,
     sources: { gbp: { available: false, data: null }, ga4Events: { available: true, data: { rows: [] } } } } })
   expect(Object.keys((result.data as { sources: object }).sources).sort()).toEqual(
-    ['dealerContext', 'googlePmax', 'googleSearch', 'meta', 'gbp', 'googleCalls', 'ga4All', 'ga4Events', 'tiktok'].sort())
+    ['dealerContext', 'googlePmax', 'googleSearch', 'meta', 'gbp', 'googleCalls', 'ga4All', 'ga4Events', 'tiktok', 'weeklyQualifiedEnquiries'].sort())
   expect(await getClientDefaultReport(input, ctx, d)).toMatchObject({ ok: false })
-  expect(d.fetch).toHaveBeenCalledTimes(10)
+  expect(d.fetch).toHaveBeenCalledTimes(11)
   expect(d.loadSources).not.toHaveBeenCalled()
 })

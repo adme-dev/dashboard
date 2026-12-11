@@ -126,6 +126,23 @@ describe('portalClientReport pure helpers', () => {
 })
 
 describe('GET /api/portal/analytics/client-report', () => {
+  it('requires CRM access and pins weekly evidence to the authenticated dealer', async () => {
+    const query = `${octRange}&section=weeklyQualifiedEnquiries&clientId=other-dealer`
+    await expect(clientReportHandler(makeEvent(query))).resolves.toMatchObject({
+      clientId: 'dealer-1', current: { crm: { status: 'inaccessible' }, googleAds: null },
+      previous: { attribution: { status: 'inaccessible' } }
+    })
+    expect(mocks.queryRows).not.toHaveBeenCalled()
+
+    mocks.auth.mockResolvedValue({
+      clientId: 'dealer-1', leadCaptureMode: 'full_crm', permissions: { canViewAnalytics: true, canViewCrm: true }
+    })
+    mocks.queryRows.mockResolvedValue([])
+    await expect(clientReportHandler(makeEvent(query))).resolves.toBeNull()
+    expect(mocks.queryRows).toHaveBeenCalledWith(expect.stringContaining('lead_status_events'),
+      ['dealer-1', '2026-10-19', 'Australia/Melbourne'])
+  })
+
   it('rejects portal users without analytics permission before any DB or Google Ads lookup', async () => {
     mocks.auth.mockResolvedValue({ clientId: 'dealer-1', permissions: { canViewAnalytics: false } })
     await expect(clientReportHandler(makeEvent(octRange))).rejects.toMatchObject({ statusCode: 403 })
