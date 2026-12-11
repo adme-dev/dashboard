@@ -24,11 +24,43 @@ export async function renderBanner(
   return new Uint8Array(await res.arrayBuffer())
 }
 
+// Register before the container starts waiting. Media errors can otherwise end
+// the wait immediately, while a stalled request can occupy the entire budget.
+const prepareVideoFrames = `<script>
+window.__engagrFrame?.seek(0);
+document.querySelectorAll('video').forEach((video, index) => {
+  if (!/^https?:/i.test(video.currentSrc || video.src) || video.readyState >= video.HAVE_CURRENT_DATA) return;
+  let timer;
+  function stop() {
+    clearTimeout(timer);
+    video.removeEventListener('progress', arm);
+    video.removeEventListener('loadeddata', stop);
+    video.removeEventListener('error', retry);
+  }
+  function retry() {
+    stop();
+    if (video.readyState < video.HAVE_CURRENT_DATA) video.load();
+  }
+  function arm() {
+    clearTimeout(timer);
+    // Stagger stalled streams to avoid reopening the entire artboard at once.
+    timer = setTimeout(retry, 8000 + (index % 8) * 400);
+  }
+  if (video.error) {
+    retry();
+    return;
+  }
+  video.addEventListener('error', retry);
+  video.addEventListener('loadeddata', stop);
+  video.addEventListener('progress', arm);
+  arm();
+});
+</script>`
+
 export function prepareBannerCaptureHtml(html: string): string {
   if (!/<video\b/i.test(html)) return html
-  const stopPlayback = '<script>window.__engagrFrame?.seek(0);</script>'
   const end = html.toLowerCase().lastIndexOf('</body>')
-  return end < 0 ? html + stopPlayback : html.slice(0, end) + stopPlayback + html.slice(end)
+  return end < 0 ? html + prepareVideoFrames : html.slice(0, end) + prepareVideoFrames + html.slice(end)
 }
 
 export async function getSourceHtml(env: { AUDIO_BUCKET: R2Bucket }, key: string): Promise<string> {

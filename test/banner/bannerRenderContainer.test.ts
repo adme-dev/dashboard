@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { prepareBannerCaptureHtml, uploadBannerMp4 } from '~~/workers/audio-jobs/src/bannerRenderContainer'
@@ -48,7 +49,44 @@ describe('video frame capture startup', () => {
   it('parks the generated timeline after initialization and before the renderer waits for video', () => {
     const input = '<body><video src="/clip.mp4"></video><script>window.__engagrFrame = runtime</script></body>'
     const result = prepareBannerCaptureHtml(input)
-    expect(result).toContain('= runtime</script><script>window.__engagrFrame?.seek(0);</script></body>')
+    expect(result).toMatch(/= runtime<\/script><script>\s*window\.__engagrFrame\?\.seek\(0\);/)
+    expect(result).toMatch(/<\/script><\/body>$/)
+  })
+
+  it('reopens failed or stalled HTTP media once and leaves ready or inline media alone', () => {
+    vi.useFakeTimers()
+    try {
+      function video(src: string, readyState = 0) {
+        return Object.assign(new EventTarget(), { src, readyState, HAVE_CURRENT_DATA: 2, error: null, load: vi.fn() })
+      }
+      const failed = video('https://assets.example.com/fail.mp4')
+      const stalled = video('https://assets.example.com/stalled.mp4')
+      const ready = video('https://assets.example.com/ready.mp4', 2)
+      const loaded = video('https://assets.example.com/loaded.mp4')
+      const inline = video('data:video/mp4;base64,eA==')
+      const html = prepareBannerCaptureHtml('<video></video>')
+      const script = html.match(/<script>([\s\S]*)<\/script>/)![1]!
+      const seek = vi.fn()
+      runInNewContext(script, {
+        window: { __engagrFrame: { seek } }, setTimeout, clearTimeout,
+        document: { querySelectorAll: () => [failed, stalled, ready, loaded, inline] }
+      })
+      expect(seek).toHaveBeenCalledWith(0)
+      failed.dispatchEvent(new Event('error'))
+      failed.dispatchEvent(new Event('error'))
+      loaded.readyState = 2
+      loaded.dispatchEvent(new Event('loadeddata'))
+      vi.advanceTimersByTime(5000)
+      stalled.dispatchEvent(new Event('progress'))
+      vi.advanceTimersByTime(5000)
+      expect(stalled.load).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(4000)
+      expect(stalled.load).toHaveBeenCalledTimes(1)
+      expect(failed.load).toHaveBeenCalledTimes(1)
+      for (const untouched of [ready, loaded, inline]) expect(untouched.load).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('preserves the original render input for banners without video', () => {
