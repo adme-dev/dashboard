@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isBannerImageBackground } from '~~/shared/bannerImageBackground.mjs'
-import { effectStyleFromLayer } from '~~/shared/bannerEffects'
+import { bannerImageOuterFilter, effectStyleFromLayer } from '~~/shared/bannerEffects'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
 import type { Layer } from '~/types/banner-studio'
 
@@ -11,15 +11,16 @@ const props = defineProps<{
 
 const { getFeedOverride } = useBannerFeeds()
 const effects = computed(() => effectStyleFromLayer(props.layer as unknown as Record<string, unknown>))
-const outerEffects = computed(() => effectStyleFromLayer({ visualFilter: props.layer.imageOuterFilter }))
+const outerFilter = computed(() => bannerImageOuterFilter(props.layer))
+const radius = computed(() => props.layer.rectShape === 'ellipse' ? '50%' : props.layer.borderRadius ? `${props.layer.borderRadius}px` : undefined)
 const displaySrc = computed(() => getFeedOverride(props.layer.id, 'src') ?? props.layer.src)
 </script>
 
 <template>
-  <div class="relative w-full h-full" :style="{ filter: outerEffects.visualFilter || effects.visualFilter, overflow: layer.imageOuterFilter ? undefined : 'hidden', borderRadius: layer.rectShape === 'ellipse' ? '50%' : !layer.imageOuterFilter && layer.borderRadius ? `${layer.borderRadius}px` : undefined }">
+  <div class="relative w-full h-full" :style="{ filter: outerFilter || effects.visualFilter, overflow: outerFilter ? undefined : 'hidden', borderRadius: outerFilter ? undefined : radius }">
     <div
       class="relative w-full h-full"
-      :style="{ filter: layer.imageOuterFilter ? effects.visualFilter : undefined, overflow: layer.imageOuterFilter ? 'hidden' : undefined, borderRadius: layer.imageOuterFilter && layer.borderRadius ? `${layer.borderRadius}px` : undefined }"
+      :style="{ filter: outerFilter ? effects.visualFilter : undefined, overflow: outerFilter ? 'hidden' : undefined, borderRadius: outerFilter ? radius : undefined }"
     >
       <div
         v-if="displaySrc && isBannerImageBackground(layer.imageBackground)"
