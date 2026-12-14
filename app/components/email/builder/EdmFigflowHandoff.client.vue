@@ -339,13 +339,13 @@ defineExpose({ requestSnapshot: requestReturn, ready })
             label="Desktop"
             color="neutral"
             variant="ghost"
-            @click="previewDevice = 'desktop'"
+            @click="() => { previewDevice = 'desktop' }"
           />
           <UButton
             label="Mobile"
             color="neutral"
             variant="ghost"
-            @click="previewDevice = 'mobile'"
+            @click="() => { previewDevice = 'mobile' }"
           />
           <UButton
             label="Continue editing"
@@ -451,14 +451,14 @@ defineExpose({ requestSnapshot: requestReturn, ready })
               color="neutral"
               :variant="previewDevice === 'desktop' ? 'solid' : 'ghost'"
               :aria-pressed="previewDevice === 'desktop'"
-              @click="previewDevice = 'desktop'"
+              @click="() => { previewDevice = 'desktop' }"
             />
             <UButton
               label="Mobile"
               color="neutral"
               :variant="previewDevice === 'mobile' ? 'solid' : 'ghost'"
               :aria-pressed="previewDevice === 'mobile'"
-              @click="previewDevice = 'mobile'"
+              @click="() => { previewDevice = 'mobile' }"
             />
           </div>
         </div>

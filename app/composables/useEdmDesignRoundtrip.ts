@@ -1,5 +1,6 @@
 import { designReadOwner } from '~~/shared/emailRendering/designRoundtrip'
 import { ref } from 'vue'
+import type { $Fetch } from 'ofetch'
 import { useEdmNativeLibrary } from './useEdmNativeLibrary'
 import type { EdmFlyhubDocument } from '~~/app/types/edm'
 import { validateEmailDesign, type EmailDesignDocument } from '~~/shared/emailRendering/designContract'
@@ -55,7 +56,9 @@ export function useEdmDesignRoundtrip() {
     hasPending.value = true
     let result: T
     try {
-      result = await $fetch<T>(url, { method, body: pending.body })
+      // Dynamic mutation URLs have an explicit response contract at each caller.
+      const fetchMutation: $Fetch = $fetch
+      result = await fetchMutation<T>(url, { method, body: pending.body })
     } catch (failure: unknown) {
       const cause = failure as RequestFailure
       const status = cause?.statusCode ?? cause?.status

@@ -224,19 +224,21 @@ function parseEmailDesign(input: unknown): EmailDesignDocument {
   }))
   while (stack.length) {
     const { id, depth } = stack.pop()!
+    const block = design.blocks[id]
     if (
       depth > DESIGN_LIMITS.depth
       || visited.has(id)
+      || !block
       || !Object.hasOwn(design.blocks, id)
     )
       invalid(`blocks.${id}`)
     visited.add(id)
     if (
-      design.blocks[id].type === 'EmailLayout'
+      block.type === 'EmailLayout'
       && (design.kind === 'module' || id !== 'root')
     )
       invalid(`blocks.${id}.type`)
-    for (const child of designChildIds(design.blocks[id]))
+    for (const child of designChildIds(block))
       stack.push({ id: child, depth: depth + 1 })
   }
   if (visited.size !== ids.length) invalid('blocks.orphans')
@@ -274,7 +276,7 @@ function parseEmailDesign(input: unknown): EmailDesignDocument {
       invalid('moduleInstances.revisionId')
     unique(instance.rootBlockIds, 'moduleInstances.rootBlockIds')
     for (const id of instance.rootBlockIds)
-      if (!visited.has(id) || design.blocks[id].type === 'EmailLayout')
+      if (!visited.has(id) || design.blocks[id]?.type === 'EmailLayout')
         invalid('moduleInstances.rootBlockIds')
     const owned = new Set<string>()
     const pending = [...instance.rootBlockIds]
@@ -283,7 +285,9 @@ function parseEmailDesign(input: unknown): EmailDesignDocument {
       if (instanceOwners.has(id)) invalid('moduleInstances.overlappingRoots')
       instanceOwners.add(id)
       owned.add(id)
-      pending.push(...designChildIds(design.blocks[id]))
+      const block = design.blocks[id]
+      if (!block) invalid('moduleInstances.rootBlockIds')
+      pending.push(...designChildIds(block))
     }
     for (const path of Object.keys(instance.overrides)) {
       const currentValue = path
@@ -301,7 +305,7 @@ function parseEmailDesign(input: unknown): EmailDesignDocument {
       )
         invalid('moduleInstances.overrides.type')
       if (
-        !owned.has(path.split('.')[0])
+        !owned.has(path.split('.', 1)[0] ?? '')
         || !hasPath(design.blocks, path)
         || !design.policy.editableFields.includes(path)
       )

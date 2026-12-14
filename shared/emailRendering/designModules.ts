@@ -85,7 +85,9 @@ function orderedDesignSelection(design: EmailDesignDocument, roots: string[]): s
   const ordered: string[] = []
   const visit = (id: string) => {
     if (selected.has(id)) ordered.push(id)
-    for (const child of designChildIds(design.blocks[id])) visit(child)
+    const block = design.blocks[id]
+    if (!block) throw new DesignModuleError('CLOSED_SELECTION_REQUIRED')
+    for (const child of designChildIds(block)) visit(child)
   }
   for (const root of design.rootChildrenIds) visit(root)
   if (ordered.length !== roots.length) throw new DesignModuleError('CLOSED_SELECTION_REQUIRED')
@@ -197,6 +199,7 @@ export function insertDesignImage(input: unknown, asset: EmailDesignDocument['as
 export function replaceDesignImage(input: unknown, asset: EmailDesignDocument['assets'][number], url: string, blockId: string, verifiedLibraryUrl = false): EmailDesignDocument {
   const design = validateEmailDesign(input)
   const block = design.blocks[blockId]
+  if (!block) throw new EmailDesignError('EDIT_FORBIDDEN', blockId)
   assertLibraryImageReplaceable(design, blockId, verifiedLibraryUrl)
   if (design.moduleInstances.some(instance => subtreeIds(design, instance.rootBlockIds).has(blockId))) throw new EmailDesignError('EDIT_FORBIDDEN', blockId)
   const previous = design.assets.find(a => a.id === asset.id)

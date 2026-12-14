@@ -16,7 +16,7 @@ export function assertImportedDocumentIdentity(document: EmailGraph): void {
   const imported = Object.entries(document).filter(([, block]) => block.type === 'Html' && block.data.props?.documentMode === 'email')
   if (!imported.length) return
   const children = document.root?.data.childrenIds || []
-  if (imported.length !== 1 || children.length !== 1 || children[0] !== imported[0][0]) {
+  if (imported.length !== 1 || children.length !== 1 || children[0] !== imported[0]?.[0]) {
     throw new Error('A complete imported email must remain a single document. Edit its content or start a separate block-based email.')
   }
 }
