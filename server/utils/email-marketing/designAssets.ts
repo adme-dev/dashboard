@@ -193,8 +193,12 @@ export async function verifySavedDesignHtmlAssets(design: EmailDesignDocument, h
   authorizeRead: (scope: string | null) => Promise<void>, storage?: DesignAssetStorage): Promise<void> {
   if (new TextEncoder().encode(html).byteLength > MAX_RENDER_OUTPUT_BYTES) throw new DesignModuleError('ASSET_NOT_READY')
   const urls = new Set<string>()
-  for (const match of html.matchAll(/\b(?:src|background)\s*=\s*(["'])([^"']+)\1/gi)) urls.add(match[2])
-  for (const match of html.matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/gi)) urls.add(match[1])
+  for (const match of html.matchAll(/\b(?:src|background)\s*=\s*(["'])([^"']+)\1/gi)) {
+    if (match[2] !== undefined) urls.add(match[2])
+  }
+  for (const match of html.matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/gi)) {
+    if (match[1] !== undefined) urls.add(match[1])
+  }
   if (urls.size > DESIGN_LIMITS.assets) throw new DesignModuleError('ASSET_NOT_READY')
   for (const url of urls) {
     if (!storage) throw new DesignModuleError('ASSET_STORAGE_UNAVAILABLE')

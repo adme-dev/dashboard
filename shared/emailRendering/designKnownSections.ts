@@ -46,12 +46,17 @@ export function parseKnownSplitSection(contents: string): KnownSplitSection | nu
   const heading = /<h2 class="xf-oem-title" style="[^"]*;color:([^;"]+);">([^<]*)<\/h2>/.exec(contents)
   const copy = /<\/h2><p style="[^"]*;color:([^;"]+);">([^<]*)<\/p>/.exec(contents)
   const action = /<td bgcolor="([^"]+)" style="border-radius:3px;background:[^;"]+;"><a href="https:\/\/example\.com\/([^"]*)" style="[^"]*;color:([^;"]+);">([^<]*)<\/a>/.exec(contents)
-  if (!kind || !bg || !image || !heading || !copy || !action) return null
+  const [, imageUrl, alt] = image ?? []
+  const [, ink, title] = heading ?? []
+  const [, copyInk, text] = copy ?? []
+  const [, accent, path, buttonInk, label] = action ?? []
+  if (!kind || !bg || !ink || copyInk !== ink || !accent || !buttonInk
+    || imageUrl === undefined || alt === undefined || title === undefined
+    || text === undefined || path === undefined || label === undefined) return null
   const parsed: KnownSplitSection = {
-    kind, bg, image: unescape(image[1]), alt: unescape(image[2]), ink: heading[1], title: unescape(heading[2]),
-    copy: unescape(copy[2]), accent: action[1], path: unescape(action[2]), buttonInk: action[3], action: unescape(action[4])
+    kind, bg, image: unescape(imageUrl), alt: unescape(alt), ink, title: unescape(title),
+    copy: unescape(text), accent, path: unescape(path), buttonInk, action: unescape(label)
   }
-  if (copy[1] !== parsed.ink) return null
   if (![parsed.title, parsed.copy, parsed.action].every(literalTextSafe) || ![parsed.image, parsed.path].every(conversionSafeLink)) return null
   const regenerated = oemSplit({ title: parsed.title, copy: parsed.copy, action: parsed.action, path: parsed.path, image: parsed.image, alt: parsed.alt, reverse: kind === 'split-reverse', bg: parsed.bg, ink: parsed.ink, accent: parsed.accent, buttonInk: parsed.buttonInk })
   return regenerated.data.props?.contents === contents ? parsed : null

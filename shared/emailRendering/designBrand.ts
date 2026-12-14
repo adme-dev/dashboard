@@ -17,8 +17,11 @@ export type DesignLockChange = z.infer<typeof Lock>
 /** A structural change cannot enter, escape or replace an explicitly locked
  * ancestry/subtree through another authoring boundary such as modules/assets. */
 export function designStructureLocked(design: EmailDesignDocument, blockId: string, descendants = false): boolean {
-  const ids = (id: string): string[] => design.blocks[id] ? [id, ...designChildIds(design.blocks[id]).flatMap(ids)] : []
-  const owners = [...design.policy.designerLocks?.blockIds ?? [], ...(design.policy.designerLocks?.styleFields ?? []).map(path => path.split('.')[0])]
+  const ids = (id: string): string[] => {
+    const block = design.blocks[id]
+    return block ? [id, ...designChildIds(block).flatMap(ids)] : []
+  }
+  const owners = [...design.policy.designerLocks?.blockIds ?? [], ...(design.policy.designerLocks?.styleFields ?? []).map(path => path.split('.', 1)[0] ?? '')]
   return owners.some(owner => ids(owner).includes(blockId) || (descendants && ids(blockId).includes(owner)))
 }
 export function applyDesignBrand(input: unknown, snapshot: EmailBrandSnapshot): EmailDesignDocument {

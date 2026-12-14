@@ -1,12 +1,14 @@
 name: FigFlow typecheck comparison
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/figflow-typecheck-comparison.yml'
-      - 'shared/emailRendering/**'
-      - 'workers/email-design/**'
+  # Full-app type diagnostics are collected on demand. The FigFlow validation
+  # workflow independently gates the feature on every relevant pull request.
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: Baseline commit SHA or ref to compare with the selected dispatch ref
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -23,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.source == 'baseline' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+          ref: ${{ matrix.source == 'baseline' && inputs.baseline_ref || github.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
         with:

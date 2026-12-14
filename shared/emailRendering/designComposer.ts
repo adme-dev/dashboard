@@ -76,7 +76,8 @@ export function composerToDesignDraft(source: unknown, clientId: string | null, 
   design.policy = defaultDesignPolicy(design.blocks)
   design.policy.editableFields = design.policy.editableFields.filter((path) => {
     const [id, , , field] = path.split('.')
-    const value = design.blocks[id].data.props?.[field]
+    if (!id || !field) return false
+    const value = design.blocks[id]?.data.props?.[field]
     // Rich text remains in its original block, locked for this first native
     // mapping. Rendering it as plain native text would destroy markup on return.
     return typeof value === 'string'
@@ -102,10 +103,12 @@ export function validateContentReturn(base: EmailDesignDocument, input: unknown)
   assertStaffDesignEdit(base, next)
   for (const path of base.policy.editableFields) {
     const [id, , , field] = path.split('.')
-    const before = base.blocks[id]?.data.props?.[field]
+    if (!id || !field) throw new EmailDesignError('EDIT_FORBIDDEN', path)
+    const block = base.blocks[id]
+    const before = block?.data.props?.[field]
     const after = next.blocks[id]?.data.props?.[field]
     if (before === after) continue
-    const type = base.blocks[id].type
+    const type = block?.type
     const allowed = type === 'Text' || type === 'Heading'
       ? ['text']
       : type === 'Button'

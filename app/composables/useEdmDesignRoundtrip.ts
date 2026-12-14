@@ -48,14 +48,15 @@ export function useEdmDesignRoundtrip() {
   const lastLibraryReceipt = ref<DesignLibraryReceipt | null>(null)
   let pending: { url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, uncertain: boolean, readback?: (result: unknown) => Promise<unknown> } | null = null
 
-  async function mutate<T>(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, readback?: (result: T) => Promise<unknown>): Promise<T> {
+  async function mutate<T extends object>(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, readback?: (result: T) => Promise<unknown>): Promise<T> {
     if (pending && (pending.url !== url || pending.method !== method || JSON.stringify(pending.body) !== JSON.stringify(body)))
       throw new Error('A previous save needs reconciliation. Retry that action before making another change.')
     pending ??= { url, method, body: JSON.parse(JSON.stringify(body)), uncertain: false, readback: readback as ((result: unknown) => Promise<unknown>) | undefined }
     hasPending.value = true
     let result: T
     try {
-      result = await $fetch<T>(url, { method, body: pending.body })
+      // Dynamic mutation URLs have an explicit response contract at each caller.
+      result = await $fetch<T, string>(url, { method, body: pending.body })
     } catch (failure: unknown) {
       const cause = failure as RequestFailure
       const status = cause?.statusCode ?? cause?.status

@@ -74,12 +74,16 @@ const content: Record<string, string[]> = { Heading: ['text'], Text: ['text'], B
 function deny(field: string): never {
   throw new EmailDesignError('EDIT_FORBIDDEN', field)
 }
+function requireBlock(design: EmailDesignDocument, id: string, field = 'blockId') {
+  const block = design.blocks[id]
+  if (!block || !Object.hasOwn(design.blocks, id)) return deny(field)
+  return block
+}
 function descendants(design: EmailDesignDocument, id: string): string[] {
-  if (!Object.hasOwn(design.blocks, id)) return deny('blockId')
-  return [id, ...designChildIds(design.blocks[id]).flatMap(child => descendants(design, child))]
+  return [id, ...designChildIds(requireBlock(design, id)).flatMap(child => descendants(design, child))]
 }
 function ownLocked(design: EmailDesignDocument, id: string, verifiedLibraryUrl = false): boolean {
-  const block = design.blocks[id]
+  const block = requireBlock(design, id)
   if (!supported.has(block.type) || design.policy.designerLocks?.blockIds.includes(id)) return true
   // Preserve legacy lock metadata and unknown block extensions conservatively.
   if (Object.keys(block.data).some(key => !['props', 'style', 'childrenIds', 'mobile', 'hideOnMobile', 'hideOnDesktop'].includes(key))) return true
@@ -112,13 +116,12 @@ export function assertLibraryImageReplaceable(design: EmailDesignDocument, id: s
   if (designStructureLocked(design, id) || lockedStylePath(design, id, `${id}.data.props.url`)) deny(id)
 }
 function childList(design: EmailDesignDocument, parentId: string, columnIndex?: number): string[] {
-  if (!Object.hasOwn(design.blocks, parentId)) return deny('parentId')
+  const block = requireBlock(design, parentId, 'parentId')
   if (designStructureLocked(design, parentId)) deny('designerLocks')
   if (ownLocked(design, parentId)) deny(parentId)
   for (const parent of Object.keys(design.blocks)) {
     if (parent !== parentId && ownLocked(design, parent) && descendants(design, parent).includes(parentId)) deny(parentId)
   }
-  const block = design.blocks[parentId]
   if (block.type === 'ColumnsContainer') {
     if (columnIndex === undefined) return deny('columnIndex')
     const columns = block.data.props?.columns as Array<{ childrenIds?: string[] }>
@@ -159,7 +162,7 @@ function lockedStylePath(design: EmailDesignDocument, blockId: string, path: str
     .replace(/^\.data\.props\.(?:canvasColor|backdropColor|buttonBackgroundColor)$/, '.data.style.backgroundColor')
   return (design.policy.designerLocks?.styleFields ?? []).some((field) => {
     field = field.replace('.data.mobile.', '.data.')
-    const owner = field.split('.')[0]
+    const owner = field.split('.', 1)[0] ?? ''
     if (owner === blockId) return [canonical, path].some(candidate => candidate === field || candidate.startsWith(`${field}.`) || field.startsWith(`${candidate}.`))
     if (!descendants(design, owner).includes(blockId)) {
       // An inherited value cannot be changed indirectly at an ancestor while
@@ -221,10 +224,12 @@ export function applyDesignerOperations(input: unknown, operations: unknown, ope
   for (const [operationIndex, op] of ops.entries()) {
     if (op.op === 'set-style' || op.op === 'set-props') {
       assertMutable(op.blockId)
-      const block = design.blocks[op.blockId]
+      const block = requireBlock(design, op.blockId)
       if (block.type === 'EmailLayout' && op.op === 'set-style') deny('root.style')
       if (op.mobile && op.op === 'set-props') deny('mobile.props')
-      const patch = op.op === 'set-style' ? op.style : propsByType[block.type].parse(op.props) as Record<string, unknown>
+      const schema = propsByType[block.type]
+      if (!schema) deny(op.blockId)
+      const patch = op.op === 'set-style' ? op.style : schema.parse(op.props) as Record<string, unknown>
       for (const key of Object.keys(patch)) {
         const path = `${op.blockId}.data.${op.mobile ? 'mobile.' : ''}${op.op === 'set-style' ? 'style' : 'props'}.${key}`
         if (lockedStylePath(design, op.blockId, path)) deny(path)
@@ -280,7 +285,7 @@ export function applyDesignerOperations(input: unknown, operations: unknown, ope
         return blockId
       }
       const containerId = create(container)
-      const containerBlock = design.blocks[containerId]
+      const containerBlock = requireBlock(design, containerId)
       containerBlock.data.props = { ...containerBlock.data.props, columnsCount: columns.length, columns: columns.map(column => ({ childrenIds: column.map(create) })) }
       list.splice(list.indexOf(op.blockId), 1, containerId)
       design.blocks = Object.fromEntries(Object.entries(design.blocks).filter(([id]) => id !== op.blockId))
@@ -303,19 +308,19 @@ export function applyDesignerOperations(input: unknown, operations: unknown, ope
       // Moving/cloning a subtree out of inherited restrictions or deleting a
       // locked style is an indirect relaxation, not a structural edit grant.
       if (design.policy.designerLocks?.styleFields.some((path) => {
-        const owner = path.split('.')[0]
+        const owner = path.split('.', 1)[0] ?? ''
         return descendants(design, op.blockId).includes(owner) || descendants(design, owner).includes(op.blockId)
       })) deny('designerLocks')
-      if (op.op === 'remove-section' && design.policy.designerLocks?.styleFields.some(path => descendants(design, op.blockId).includes(path.split('.')[0]))) deny('designerLocks')
+      if (op.op === 'remove-section' && design.policy.designerLocks?.styleFields.some(path => descendants(design, op.blockId).includes(path.split('.', 1)[0] ?? ''))) deny('designerLocks')
       const ids = descendants(design, op.blockId)
       if (op.op === 'remove-section') {
         const list = locate(design, op.blockId)
         // Mutation of the parent must also be authorised.
-        for (const id of Object.keys(design.blocks)) if (designChildIds(design.blocks[id]).includes(op.blockId) && ownLocked(design, id)) deny(id)
+        for (const [id, block] of Object.entries(design.blocks)) if (designChildIds(block).includes(op.blockId) && ownLocked(design, id)) deny(id)
         list.splice(list.indexOf(op.blockId), 1)
         design.blocks = Object.fromEntries(Object.entries(design.blocks).filter(([id]) => !ids.includes(id)))
         design.lineage = design.lineage.filter(item => !ids.includes(item.blockId))
-        design.policy.editableFields = design.policy.editableFields.filter(path => !ids.includes(path.split('.')[0]))
+        design.policy.editableFields = design.policy.editableFields.filter(path => !ids.includes(path.split('.', 1)[0] ?? ''))
       } else {
         if (ids.includes(op.parentId) || linked.has(op.parentId)) deny('parentId')
         const list = childList(design, op.parentId, op.columnIndex)
@@ -332,6 +337,7 @@ export function applyDesignerOperations(input: unknown, operations: unknown, ope
             if (copy.data.childrenIds) copy.data.childrenIds = copy.data.childrenIds.map((child: string) => newBlockIds[child])
             if (copy.type === 'ColumnsContainer') for (const col of copy.data.props.columns) col.childrenIds = (col.childrenIds ?? []).map((child: string) => newBlockIds[child])
             const nextId = newBlockIds[id]
+            if (!nextId) deny('newBlockIds')
             design.blocks[nextId] = copy
             const grants = [...design.policy.editableFields].filter(path => path.startsWith(`${id}.`))
             design.policy.editableFields.push(...grants.map(path => `${nextId}${path.slice(id.length)}`))
@@ -339,7 +345,9 @@ export function applyDesignerOperations(input: unknown, operations: unknown, ope
             design.lineage.push({ blockId: nextId, nodeId: `node-${nextId}`, fields: Object.fromEntries([...fieldNames].map(field => [field, `field-${nextId}-${field}`])) })
             if (design.policy.designerLocks) design.policy.designerLocks.styleFields.push(...design.policy.designerLocks.styleFields.filter(path => path.startsWith(`${id}.`)).map(path => `${nextId}${path.slice(id.length)}`))
           }
-          insert(list, op.index, newBlockIds[op.blockId])
+          const duplicateId = newBlockIds[op.blockId]
+          if (!duplicateId) deny('newBlockIds')
+          insert(list, op.index, duplicateId)
         }
       }
     }
@@ -358,10 +366,10 @@ export function designerCapabilities(input: unknown) {
   return {
     version: 1 as const,
     operations: ['set-style', 'set-props', 'add-section', 'move-section', 'duplicate-section', 'remove-section'] as const,
-    blocks: Object.keys(design.blocks).map((blockId) => {
+    blocks: Object.entries(design.blocks).map(([blockId, block]) => {
       const inheritedLock = Object.keys(design.blocks).some(parent => parent !== blockId && ownLocked(design, parent) && descendants(design, parent).includes(blockId))
       const editable = !inheritedLock && !locked(design, blockId) && !design.moduleInstances.some(instance => instance.rootBlockIds.some(root => descendants(design, root).includes(blockId) || descendants(design, blockId).includes(root)))
-      return { blockId, editable, canInsert: ['EmailLayout', 'Container', 'ColumnsContainer'].includes(design.blocks[blockId].type) && !designStructureLocked(design, blockId) && !ownLocked(design, blockId) && !inheritedLock && !design.moduleInstances.some(instance => instance.rootBlockIds.some(root => descendants(design, root).includes(blockId))), lockedStyleFields: (design.policy.designerLocks?.styleFields ?? []).filter(path => path.startsWith(`${blockId}.`)) }
+      return { blockId, editable, canInsert: ['EmailLayout', 'Container', 'ColumnsContainer'].includes(block.type) && !designStructureLocked(design, blockId) && !ownLocked(design, blockId) && !inheritedLock && !design.moduleInstances.some(instance => instance.rootBlockIds.some(root => descendants(design, root).includes(blockId))), lockedStyleFields: (design.policy.designerLocks?.styleFields ?? []).filter(path => path.startsWith(`${blockId}.`)) }
     }),
     nativeSource: { state: 'canonical-only' as const, artifact: null, reason: 'PRIVATE_NATIVE_STAGING_UNAVAILABLE' as const }
   }

@@ -508,7 +508,7 @@ async function executeRoundtrip(
     })()
     // An exact terminal campaign replay performs no insert, including a
     // conflict-only receipt insert that would still invoke database triggers.
-    if (operationId && 'handoff' in result && !historicalReplay) {
+    if (operationId && result.handoff && !historicalReplay) {
       await db.query(`INSERT INTO email_design_handoff_receipts(actor_id,operation_id,handoff_id,request_text)
         VALUES($1,$2,$3,$4) ON CONFLICT(actor_id,operation_id) DO NOTHING`, [authority.actorId, operationId, result.handoff.id, encodedRequest])
     }
