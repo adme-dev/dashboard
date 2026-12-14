@@ -1,6 +1,5 @@
 import { designReadOwner } from '~~/shared/emailRendering/designRoundtrip'
 import { ref } from 'vue'
-import type { $Fetch } from 'ofetch'
 import { useEdmNativeLibrary } from './useEdmNativeLibrary'
 import type { EdmFlyhubDocument } from '~~/app/types/edm'
 import { validateEmailDesign, type EmailDesignDocument } from '~~/shared/emailRendering/designContract'
@@ -49,7 +48,7 @@ export function useEdmDesignRoundtrip() {
   const lastLibraryReceipt = ref<DesignLibraryReceipt | null>(null)
   let pending: { url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, uncertain: boolean, readback?: (result: unknown) => Promise<unknown> } | null = null
 
-  async function mutate<T>(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, readback?: (result: T) => Promise<unknown>): Promise<T> {
+  async function mutate<T extends object>(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, readback?: (result: T) => Promise<unknown>): Promise<T> {
     if (pending && (pending.url !== url || pending.method !== method || JSON.stringify(pending.body) !== JSON.stringify(body)))
       throw new Error('A previous save needs reconciliation. Retry that action before making another change.')
     pending ??= { url, method, body: JSON.parse(JSON.stringify(body)), uncertain: false, readback: readback as ((result: unknown) => Promise<unknown>) | undefined }
@@ -57,8 +56,7 @@ export function useEdmDesignRoundtrip() {
     let result: T
     try {
       // Dynamic mutation URLs have an explicit response contract at each caller.
-      const fetchMutation: $Fetch = $fetch
-      result = await fetchMutation<T>(url, { method, body: pending.body })
+      result = await $fetch<T, string>(url, { method, body: pending.body })
     } catch (failure: unknown) {
       const cause = failure as RequestFailure
       const status = cause?.statusCode ?? cause?.status
