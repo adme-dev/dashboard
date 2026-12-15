@@ -437,4 +437,27 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
       [clientId, otherTenant.event_id])
     expect(otherStored.rows).toEqual([{ gclid: attribution.gclid, ga_client_id: attribution.ga_client_id }])
   })
+
+  it('never persists positive permissions first presented after the original event', async () => {
+    const tenant = await addTenant()
+    const withdrawal = event({
+      outbound_owner: 'xeroflow', dealer_id: tenant.dealerId, dealer_code: tenant.dealerCode, domain: tenant.domain,
+      consent: { ...optedIn, marketing: false, updatedAt: '2026-12-05T00:00:00.000Z' }
+    })
+    await expectReceipt(withdrawal, 'suppressed')
+    const evidence = await pool.query('SELECT tracking,analytics,marketing,occurred_at FROM crm_consent_history WHERE client_id=$1',
+      [tenant.clientId])
+    expect(evidence.rows).toEqual([{
+      tracking: 'unknown', analytics: 'unknown', marketing: 'denied',
+      occurred_at: new Date('2026-12-05T00:00:00.000Z')
+    }])
+    const receipts = await pool.query('SELECT permitted,attributed FROM driveagent_bridge_receipts WHERE client_id=$1', [tenant.clientId])
+    expect(receipts.rows).toEqual([{ permitted: false, attributed: false }])
+
+    const { event: _event, ...enquiry } = withdrawal
+    await expectReceipt({ ...enquiry, kind: 'enquiry', enquiry_id: randomUUID() }, 'accepted')
+    expect((await pool.query('SELECT attribution FROM leads WHERE client_id=$1', [tenant.clientId])).rows).toEqual([{ attribution: null }])
+    expect((await pool.query('SELECT count(*)::int AS n FROM tracking_events WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(0)
+    expect((await pool.query('SELECT count(*)::int AS n FROM conversion_events WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(0)
+  })
 })

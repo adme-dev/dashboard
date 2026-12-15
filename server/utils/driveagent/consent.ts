@@ -111,8 +111,10 @@ export async function resolveBridgeConsent(
         analytics: restrictions.analytics ? 'denied' : snapshot.analytics,
         marketing: restrictions.marketing ? 'denied' : snapshot.marketing
       }
-  const effective: Consent = restrictions.tracking_suppressed || (requiresExplicitConsent && !message.consent)
-    || (restrictions.decided_after_event && !withdrawal)
+  // A post-event snapshot supplies withdrawal evidence only. Its true flags
+  // cannot establish that the original event carried any authorised purposes.
+  const effective: Consent = restrictions.tracking_suppressed || restrictions.decided_after_event
+    || (requiresExplicitConsent && !message.consent)
     ? denied
     : {
         ...newestApplicable,
