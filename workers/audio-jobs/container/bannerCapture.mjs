@@ -52,9 +52,11 @@ export async function captureBannerMp4({ html, width, height, fps, crf, quality 
     await page.setViewport({ width: vpW, height: vpH, deviceScaleFactor: 1 })
 
     // DOM content waits for the blocking GSAP script. Streaming video can keep
-    // networkidle0 from ever firing, so check actual render assets separately.
+    // networkidle0 from ever firing. Later clips can continue buffering while
+    // earlier frames render. seekFrameRuntime still waits before painting any
+    // frame that shows one of those clips.
     await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    await waitForBannerAssets(page)
+    await waitForBannerAssets(page, 30000, { visibleVideosOnly: true })
 
     const runtime = await resolveFrameRuntime(page, 5)
     let duration = runtime.duration

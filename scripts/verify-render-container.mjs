@@ -185,6 +185,28 @@ try {
   const first = frame(0), last = frame(0.4)
   assert.ok(first[0] > first[2] + 100, 'first frame is red')
   assert.ok(last[2] > last[0] + 100, 'last frame is blue: frame seeking works')
+  const deferredSource = 'data:video/mp4;base64,' + readFileSync(videoPath).toString('base64')
+  const deferredHtml = `<body style="margin:0;background:red">
+    <video muted style="visibility:hidden;width:64px;height:64px"></video>
+    <script>
+      const clip = document.querySelector('video')
+      window.__engagrFrame = { ready: true, duration: 0.5, seek(t) {
+        if (t < 0.25) return
+        if (!clip.src) {
+          clip.src = ${JSON.stringify(deferredSource)}
+          clip.currentTime = 0.5
+        }
+        clip.style.visibility = 'visible'
+      } }
+    </script></body>`
+  const deferred = await output(await post('/render-banner', {
+    html: deferredHtml, width: 64, height: 64, fps: 12, crf: 23, quality: 1
+  }), 'deferred-video.mp4', 'video/mp4')
+  const deferredFrame = t => ffmpeg(['-ss', String(t), '-i', deferred.path, '-frames:v', '1',
+    '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
+  const beforeClip = deferredFrame(0), duringClip = deferredFrame(0.25)
+  assert.ok(beforeClip[0] > beforeClip[2] + 100, 'the not-yet-loaded video does not block the first frame')
+  assert.ok(duringClip[2] > duringClip[0] + 100, 'the first visible video frame is decoded before capture')
   // Verify the packaged /render-banner path consumes the new trim/fade contract.
   const editedSourcePath = join(dir, 'edited-source.wav')
   ffmpeg(['-f', 'lavfi', '-i', 'aevalsrc=if(between(t\\,1\\,2)\\,0.5*sin(2*PI*440*t)\\,0):s=48000:d=3', editedSourcePath])

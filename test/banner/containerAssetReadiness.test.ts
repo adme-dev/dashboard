@@ -13,7 +13,7 @@ describe('banner container asset readiness', () => {
     }
 
     await expect(waitForBannerAssets(page)).resolves.toBeUndefined()
-    expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), { polling: 100, timeout: 30000 })
+    expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), { polling: 100, timeout: 30000 }, false)
   })
 
   it('stops when a media asset fails instead of exporting a blank video', async () => {
@@ -40,5 +40,31 @@ describe('banner container asset readiness', () => {
     }
 
     await expect(waitForBannerAssets(page, 1000)).rejects.toThrow('videos=0')
+  })
+
+  it('defers an offscreen clip at startup and still requires it once visible', async () => {
+    let visible = false
+    const clips = [
+      { readyState: 2, checkVisibility: () => true },
+      { readyState: 0, checkVisibility: () => visible }
+    ]
+    const doc = { fonts: { status: 'loaded' }, images: [], querySelectorAll: () => clips }
+    vi.stubGlobal('document', doc)
+    const page = {
+      async waitForFunction(predicate: (visibleOnly: boolean) => boolean, _options: unknown, visibleOnly: boolean) {
+        if (!predicate(visibleOnly)) throw new Error('Timed out')
+      },
+      async evaluate<T>(read: (visibleOnly: boolean) => T, visibleOnly: boolean) {
+        return read(visibleOnly)
+      }
+    }
+    try {
+      await expect(waitForBannerAssets(page, 1000, { visibleVideosOnly: true })).resolves.toBeUndefined()
+      await expect(waitForBannerAssets(page, 1000)).rejects.toThrow('videos=1')
+      visible = true
+      await expect(waitForBannerAssets(page, 1000, { visibleVideosOnly: true })).rejects.toThrow('videos=1')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

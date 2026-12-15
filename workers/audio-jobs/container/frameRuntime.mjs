@@ -34,20 +34,25 @@ export function createPageDiagnostics(page) {
   }
 }
 
-/** Media requests may stay active while Chromium buffers video. Wait for the
- * first decodable frame and every image/font instead of global network idle. */
-export async function waitForBannerAssets(page, timeoutMs = 30000) {
-  const readState = () => page.evaluate(() => ({
+/** Wait for decodable media and every image/font instead of global network idle.
+ * A timeline capture can defer offscreen videos to the per-frame seek gate. */
+export async function waitForBannerAssets(page, timeoutMs = 30000, { visibleVideosOnly = false } = {}) {
+  const readState = () => page.evaluate(visibleOnly => ({
     fontsReady: document.fonts.status === 'loaded',
     images: Array.from(document.images, (image, index) => ({ index, ready: image.complete && image.naturalWidth > 0, failed: image.complete && image.naturalWidth === 0 })),
-    videos: Array.from(document.querySelectorAll('video'), (video, index) => ({ index, ready: video.readyState >= 2, failed: Boolean(video.error) }))
-  }))
+    videos: Array.from(document.querySelectorAll('video')).flatMap((video, index) =>
+      visibleOnly && !video.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        ? []
+        : [{ index, ready: video.readyState >= 2, failed: Boolean(video.error) }])
+  }), visibleVideosOnly)
   try {
-    await page.waitForFunction(() =>
+    await page.waitForFunction(visibleOnly =>
       document.fonts.status === 'loaded'
       && Array.from(document.images).every(image => image.complete)
-      && Array.from(document.querySelectorAll('video')).every(video => video.readyState >= 2 || video.error),
-    { polling: 100, timeout: timeoutMs })
+      && Array.from(document.querySelectorAll('video')).every(video =>
+        (visibleOnly && !video.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+        || video.readyState >= 2 || video.error),
+    { polling: 100, timeout: timeoutMs }, visibleVideosOnly)
   } catch (error) {
     const state = await readState().catch(() => null)
     const pendingImages = state?.images.filter(image => !image.ready && !image.failed).map(image => image.index) || []
