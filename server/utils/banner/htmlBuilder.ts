@@ -13,7 +13,7 @@ import { buildBannerGoogleFontLinks } from '~~/shared/banner/googleFonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
 import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerVideoMediaTimeScript } from '~~/shared/bannerVideoClock'
-import { bannerEffectCss, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
+import { bannerEffectCss, bannerImageOuterFilter, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
 import { bannerTextRunCss, bannerWordRuns } from '~~/shared/bannerWordPop'
 import { resolveBannerPlayback, bannerPlaybackRepeat } from '~~/app/utils/banner-playback'
@@ -344,25 +344,16 @@ export function buildBannerHTML(
         return visualLayer(style, escapeHtml(l.text || ''))
       }
       if (l.type === 'image') {
-        if (l.rectShape === 'ellipse') style += 'border-radius:50%;'
+        const radius = l.rectShape === 'ellipse' ? 'border-radius:50%;' : l.borderRadius ? `border-radius:${l.borderRadius}px;` : ''
         const sourceBackground = bannerImageBackgroundCss(l.imageBackground)
-        if (l.imageOuterFilter && l.borderRadius) {
-          style += bannerEffectCss({ visualFilter: l.imageOuterFilter })
-          const originalImageStyle = `width:100%;height:100%;border-radius:${l.borderRadius}px;overflow:hidden;` + bannerEffectCss({ visualFilter: l.visualFilter })
-          const originalSrc = absSrc(l.src, options.baseUrl)
-          const image = sourceBackground
-            ? `<div style="${escapeHtml('width:100%;height:100%;background-image:url(' + JSON.stringify(originalSrc) + ');' + sourceBackground)}"></div>`
-            : `<img src="${escapeHtml(originalSrc)}" style="width:100%;height:100%;object-fit:${l.fit || 'cover'};" />`
-          return visualLayer(style, `<div style="${originalImageStyle}">${image}</div>`)
-        }
-        if (sourceBackground) {
-          if (l.borderRadius) style += `border-radius:${l.borderRadius}px;`
-          style += 'overflow:hidden;' + bannerEffectCss({ visualFilter: l.visualFilter })
-          return visualLayer(style, `<div style="${escapeHtml('width:100%;height:100%;background-image:url(' + JSON.stringify(absSrc(l.src, options.baseUrl)) + ');' + sourceBackground)}"></div>`)
-        }
-        if (l.borderRadius) style += `border-radius:${l.borderRadius}px;`
-        style += 'overflow:hidden;' + bannerEffectCss({ visualFilter: l.visualFilter })
-        return visualLayer(style, `<img src="${escapeHtml(absSrc(l.src, options.baseUrl))}" style="${bannerImageCropCss(l.imageCrop) || `width:100%;height:100%;object-fit:${l.fit || 'cover'};`}" />`)
+        const src = absSrc(l.src, options.baseUrl)
+        const image = sourceBackground
+          ? `<div style="${escapeHtml('width:100%;height:100%;background-image:url(' + JSON.stringify(src) + ');' + sourceBackground)}"></div>`
+          : `<img src="${escapeHtml(src)}" style="${bannerImageCropCss(l.imageCrop) || `width:100%;height:100%;object-fit:${l.fit || 'cover'};`}" />`
+        const imageFrame = radius + 'overflow:hidden;' + bannerEffectCss({ visualFilter: l.visualFilter })
+        const outerFilter = bannerImageOuterFilter(l)
+        if (!outerFilter) return visualLayer(style + imageFrame, image)
+        return visualLayer(style + `filter:${outerFilter};`, `<div style="position:relative;width:100%;height:100%;${imageFrame}">${image}</div>`)
       }
       if (l.type === 'video') {
         style += mediaMaskCss(l.mediaMask)

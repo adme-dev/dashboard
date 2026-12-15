@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BannerAsset } from '~/types/banner-studio'
 import { bannerImageCropCss, type BannerImageCrop } from '~~/shared/bannerImageCrop'
+import { DEFAULT_IMAGE_DROP_SHADOW, type BannerImageDropShadow } from '~~/shared/bannerEffects'
 
 const { state, selectedLayer, updateLayer, activeFormat } = useBannerStudio()
 const { pauseTimeline } = useBannerTimeline()
@@ -54,6 +55,30 @@ function setFit(fit: 'cover' | 'contain' | 'fill') {
 function fillCanvas() {
   if (disabled.value || !activeFormat.value) return
   updateLayer(selectedLayer.value!.id, { x: 0, y: 0, w: activeFormat.value.w, h: activeFormat.value.h, zIndex: 1, fit: 'cover', imageCrop: undefined })
+}
+
+const shadowFields = [
+  { key: 'x', label: 'Horizontal offset (px)', min: -256, max: 256 },
+  { key: 'y', label: 'Vertical offset (px)', min: -256, max: 256 },
+  { key: 'blur', label: 'Blur (px)', min: 0, max: 128 },
+  { key: 'opacity', label: 'Opacity (%)', min: 0, max: 100 }
+] as const
+
+function toggleShadow(enabled: boolean) {
+  const layer = selectedLayer.value
+  if (disabled.value || !layer) return
+  updateLayer(layer.id, { imageDropShadow: enabled ? { ...DEFAULT_IMAGE_DROP_SHADOW } : null })
+}
+
+function editShadow(change: Partial<BannerImageDropShadow>) {
+  const layer = selectedLayer.value
+  if (disabled.value || !layer?.imageDropShadow) return
+  updateLayer(layer.id, { imageDropShadow: { ...layer.imageDropShadow, ...change } })
+}
+
+function editShadowNumber(key: (typeof shadowFields)[number]['key'], event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.validity.valid && Number.isInteger(input.valueAsNumber)) editShadow({ [key]: input.valueAsNumber })
 }
 </script>
 
@@ -132,6 +157,40 @@ function fillCanvas() {
         @update:model-value="value => updateLayer(selectedLayer!.id, { borderRadius: Math.max(0, Number(value) || 0) })"
       />
     </UFormField>
+    <USwitch
+      label="Drop shadow"
+      size="sm"
+      :model-value="!!selectedLayer.imageDropShadow"
+      :disabled="disabled"
+      @update:model-value="toggleShadow"
+    />
+    <div v-if="selectedLayer.imageDropShadow" class="space-y-2">
+      <UFormField label="Shadow colour">
+        <UPopover>
+          <UButton aria-label="Choose shadow colour" variant="outline" color="neutral" size="xs" :disabled="disabled">
+            <span class="size-4 rounded-sm ring ring-inset ring-default" :style="{ backgroundColor: selectedLayer.imageDropShadow.color }" />
+            {{ selectedLayer.imageDropShadow.color }}
+          </UButton>
+          <template #content>
+            <UColorPicker :model-value="selectedLayer.imageDropShadow.color" class="p-3" @update:model-value="color => editShadow({ color })" />
+          </template>
+        </UPopover>
+      </UFormField>
+      <div class="grid grid-cols-2 gap-2">
+        <UFormField v-for="field in shadowFields" :key="field.key" :label="field.label">
+          <UInput
+            type="number"
+            size="xs"
+            class="w-full"
+            :min="field.min"
+            :max="field.max"
+            :model-value="selectedLayer.imageDropShadow[field.key]"
+            :disabled="disabled"
+            @change="editShadowNumber(field.key, $event)"
+          />
+        </UFormField>
+      </div>
+    </div>
     <UButton
       label="Fill canvas"
       icon="i-lucide-maximize"
