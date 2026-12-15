@@ -403,10 +403,16 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
     await expectReceipt({
       ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: regrantedAt }, occurred_at: regrantedAt
     }, 'accepted')
+    await expectReceipt({
+      ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: '2026-12-04T00:00:00.000Z' },
+      occurred_at: '2026-12-06T00:00:00.000Z'
+    }, 'suppressed')
+    await expectReceipt({ ...original, event_id: randomUUID(), consent: null }, 'suppressed')
     await expectReceipt(withdrawal, 'duplicate')
     await expectReceipt({
       ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: regrantedAt }, occurred_at: '2026-12-08T00:00:00.000Z'
     }, 'accepted')
+    await expectReceipt({ ...original, event_id: randomUUID(), consent: null, occurred_at: '2026-12-08T00:00:00.000Z' }, 'accepted')
   })
 
   it('keeps independent denials on tied and partial withdrawals within the signed tenant', async () => {

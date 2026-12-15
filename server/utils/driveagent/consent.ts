@@ -72,13 +72,15 @@ export async function resolveBridgeConsent(
        FROM crm_consent_history h
        WHERE h.client_id = $1 AND h.consent_source = 'explicit_cookie'
          AND (h.subject_hash IN (SELECT subject FROM known_subjects) OR h.profile_id IN (SELECT profile_id FROM profiles))
-     ), latest AS (
+     ), applicable AS (
        SELECT DISTINCT ON (purpose) purpose, decision
        FROM history h
        CROSS JOIN LATERAL (VALUES ('tracking',h.tracking), ('analytics',h.analytics), ('marketing',h.marketing))
          AS category(purpose, decision)
        WHERE decided_at IS NOT NULL AND decision IN ('granted','denied')
-         AND ($3::timestamptz IS NULL OR decided_at >= LEAST($3::timestamptz, $4::timestamptz))
+         AND ($3::timestamptz IS NULL OR (
+           decision = 'denied' AND decided_at >= LEAST($3::timestamptz, $4::timestamptz)
+         ))
        ORDER BY purpose, decided_at DESC, (decision = 'denied') DESC
      ), suppressed AS (
        SELECT purpose, channel, destination FROM crm_persona_current_suppressions
@@ -89,9 +91,11 @@ export async function resolveBridgeConsent(
             COALESCE($3::timestamptz > $4::timestamptz, false) AS decided_after_event,
             EXISTS (SELECT 1 FROM history WHERE $3::timestamptz IS NOT NULL
                       AND decided_at > LEAST($3::timestamptz, $4::timestamptz)) AS stale,
-            EXISTS (SELECT 1 FROM latest WHERE purpose = 'tracking' AND decision = 'denied') AS tracking,
-            EXISTS (SELECT 1 FROM latest WHERE purpose = 'analytics' AND decision = 'denied') AS analytics,
-            EXISTS (SELECT 1 FROM latest WHERE purpose = 'marketing' AND decision = 'denied') AS marketing,
+            EXISTS (SELECT 1 FROM applicable WHERE purpose = 'tracking' AND decision = 'denied')
+              OR EXISTS (SELECT 1 FROM history WHERE $3::timestamptz IS NULL
+                           AND tracking = 'denied' AND decided_at >= $4::timestamptz) AS tracking,
+            EXISTS (SELECT 1 FROM applicable WHERE purpose = 'analytics' AND decision = 'denied') AS analytics,
+            EXISTS (SELECT 1 FROM applicable WHERE purpose = 'marketing' AND decision = 'denied') AS marketing,
             EXISTS (SELECT 1 FROM suppressed WHERE purpose IN ('tracking','all')
                       AND channel = 'all' AND destination = 'all') AS tracking_suppressed,
             EXISTS (SELECT 1 FROM suppressed WHERE purpose IN ('analytics','all')
