@@ -141,6 +141,7 @@ export async function ingestBridge(db: LeadTransactionClient, message: BridgeMes
   const permitted = attr !== null
   const eventHash = digest(message.event_id)
   const enquiryHash = message.kind === 'enquiry' ? digest(message.enquiry_id) : null
+  const evidenceId = `driveagent:${message.kind}:${eventHash}`
   const inserted = await db.query(
     `INSERT INTO driveagent_bridge_receipts(client_id,kind,event_digest,enquiry_digest,permitted,attributed)
      VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING 1`,
@@ -150,9 +151,11 @@ export async function ingestBridge(db: LeadTransactionClient, message: BridgeMes
       `UPDATE driveagent_bridge_receipts SET duplicates=duplicates+1
        WHERE client_id=$1 AND kind=$2 AND event_digest=$3 AND enquiry_digest IS NOT DISTINCT FROM $4 RETURNING 1`,
       [link.client_id, message.kind, eventHash, enquiryHash])
-    return match.rows?.length ? 'duplicate' as const : 'identity_conflict' as const
+    if (!match.rows?.length) return 'identity_conflict' as const
+    if (decision) await recordBridgeConsent(db, link.client_id, message, evidenceId, decision, { withdrawalOnly: true })
+    return 'duplicate' as const
   }
-  if (decision) await recordBridgeConsent(db, link.client_id, message, `driveagent:${message.kind}:${eventHash}`, decision)
+  if (decision) await recordBridgeConsent(db, link.client_id, message, evidenceId, decision)
 
   // Downstream conversion mapping has one consent decision across platforms.
   // Publish only when both advertising and analytics categories are granted.

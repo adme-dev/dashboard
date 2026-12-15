@@ -1,7 +1,10 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { createApp, defineEventHandler, toNodeListener } from 'h3'
 import { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import handler from '../../server/api/internal/driveagent/bridge.post'
 import { configureBridge, bridgeHealth } from '../../server/utils/driveagent/management'
 import { ingestBridge } from '../../server/utils/driveagent/ingest'
 import { hashPersonaSubject } from '../../server/utils/persona/signalLedger'
@@ -20,12 +23,21 @@ function table(file: string, name: string) {
   return sql.slice(start, sql.indexOf('\n);', start) + 3)
 }
 const schema = 'bridge_' + randomUUID().replaceAll('-', '')
+const bridgeTransaction = vi.hoisted(() => vi.fn())
+vi.mock('~~/server/utils/db', async original => ({
+  ...await original<typeof import('~~/server/utils/db')>(),
+  transactionWithoutRetry: bridgeTransaction
+}))
+
 const actor = randomUUID()
 const clientId = randomUUID()
 const trackingSiteId = randomUUID()
 const dealerId = randomUUID()
 const input = { clientId, trackingSiteId, dealerId, dealerCode: 'test', domain: 'dealer.invalid', outboundOwner: 'driveagent' as const, apply: true }
 let pool: Pool
+let server: Server
+let origin: string
+const signingKey = randomBytes(32).toString('hex')
 const optedIn = { tracking: true, analytics: true, marketing: true, updatedAt: '2026-12-01T00:00:00.000Z' }
 const attribution = {
   gclid: 'fixture-gclid', gbraid: 'fixture-gbraid', wbraid: 'fixture-wbraid',
@@ -45,6 +57,24 @@ function event(overrides: Partial<BridgeEvent> = {}): BridgeEvent {
 }
 
 const ingest = (msg: BridgeMessage) => tx(db => ingestBridge(db, msg))
+
+async function postSigned(message: BridgeMessage, timestamp = String(Math.floor(Date.now() / 1000))) {
+  const body = JSON.stringify(message)
+  const signature = 'v1=' + createHmac('sha256', signingKey).update('driveagent-bridge.v1.' + timestamp + '.' + body).digest('hex')
+  return fetch(origin, {
+    method: 'POST', body, headers: {
+      'content-type': 'application/json',
+      'x-driveagent-timestamp': timestamp,
+      'x-driveagent-signature': signature
+    }
+  })
+}
+
+async function expectReceipt(message: BridgeMessage, status: 'accepted' | 'duplicate' | 'suppressed', timestamp?: string) {
+  const response = await postSigned(message, timestamp)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ status })
+}
 
 async function addTenant() {
   const code = 'test-' + randomUUID()
@@ -116,8 +146,20 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
     await pool.query('INSERT INTO client_measurement_profiles(client_id) VALUES($1)', [clientId])
     await pool.query('INSERT INTO tracking_sites(id,client_id,name,write_key,allowed_origins) VALUES($1,$2,\'fixture\',$3,ARRAY[\'https://dealer.invalid\'])',
       [trackingSiteId, clientId, randomUUID()])
+    bridgeTransaction.mockImplementation(tx)
+    const app = createApp()
+    app.use(defineEventHandler((request) => {
+      request.context.cloudflare = { env: { DRIVEAGENT_BRIDGE_HMAC_SECRET: signingKey } }
+    }))
+    app.use('/api/internal/driveagent/bridge', handler)
+    server = createServer(toNodeListener(app))
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test listener')
+    origin = 'http://127.0.0.1:' + address.port + '/api/internal/driveagent/bridge'
   })
   afterAll(async () => {
+    if (server) await new Promise<void>(resolve => server.close(() => resolve()))
     if (pool) {
       try {
         await pool.query('DROP SCHEMA ' + schema + ' CASCADE')
@@ -283,14 +325,16 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
     expect(await ingest(event(linked))).toBe('link_unavailable')
   })
 
-  it('checks a concurrent stale retry after a denial transaction releases the visitor lock', async () => {
+  it('checks a concurrent stale event after a matching withdrawal retry releases the visitor lock', async () => {
     const subject = { anonymous_id: randomUUID(), session_id: randomUUID() }
+    const original = event(subject)
+    await expectReceipt(original, 'accepted')
     const deniedAt = '2026-12-03T00:00:00.000Z'
-    const denial = event({ ...subject, consent: { ...optedIn, tracking: false, updatedAt: deniedAt }, occurred_at: deniedAt })
+    const denial = { ...original, consent: { ...optedIn, tracking: false, updatedAt: deniedAt } }
     const stale = event({ ...subject, occurred_at: '2026-12-08T00:00:00.000Z' })
     let retry: Promise<Awaited<ReturnType<typeof ingest>>>
     await tx(async (db) => {
-      expect(await ingestBridge(db, denial)).toBe('suppressed')
+      expect(await ingestBridge(db, denial)).toBe('duplicate')
       // Hold the first transaction until the retry has reached the same lock.
       await new Promise<void>((resolve) => {
         retry = tx(connection => ingestBridge({
@@ -302,5 +346,95 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
       })
     })
     expect(await retry!).toBe('suppressed')
+  })
+
+  it('records a signed matching withdrawal at decision time without replaying its conversion', async () => {
+    const tenant = await addTenant()
+    const original = event({
+      outbound_owner: 'xeroflow', dealer_id: tenant.dealerId,
+      dealer_code: tenant.dealerCode, domain: tenant.domain, session_id: randomUUID()
+    })
+    const deniedAt = '2026-12-05T00:00:00.000Z'
+    const withdrawal = {
+      ...original,
+      consent: { tracking: false, analytics: false, marketing: false, updatedAt: deniedAt },
+      attribution: {}
+    }
+    await expectReceipt(original, 'accepted')
+    // Fail after the evidence INSERT to exercise rollback of both evidence and receipt counters.
+    bridgeTransaction.mockImplementationOnce(callback => tx(db => callback({
+      async query(sql: string, params?: unknown[]) {
+        const result = await db.query(sql, params)
+        if (sql.includes('INSERT INTO crm_consent_history')) throw new Error('Synthetic write failure')
+        return result
+      }
+    })))
+    expect((await postSigned(withdrawal)).status).toBe(503)
+    expect((await pool.query('SELECT duplicates FROM driveagent_bridge_receipts WHERE client_id=$1',
+      [tenant.clientId])).rows).toEqual([{ duplicates: 0 }])
+    await expectReceipt(withdrawal, 'duplicate')
+    const subjectHash = await hashPersonaSubject(tenant.clientId, 'anon', original.anonymous_id)
+    const evidence = await pool.query(
+      'SELECT tracking,occurred_at FROM crm_consent_history WHERE client_id=$1 AND subject_hash=$2 ORDER BY occurred_at',
+      [tenant.clientId, subjectHash]
+    )
+    expect(evidence.rows).toEqual([
+      { tracking: 'granted', occurred_at: new Date(optedIn.updatedAt) },
+      { tracking: 'denied', occurred_at: new Date(deniedAt) }
+    ])
+
+    await expectReceipt(withdrawal, 'duplicate', String(Math.floor(Date.now() / 1000) + 1))
+    const receipts = await pool.query(
+      'SELECT permitted,attributed,duplicates FROM driveagent_bridge_receipts WHERE client_id=$1', [tenant.clientId]
+    )
+    expect(receipts.rows).toEqual([{ permitted: true, attributed: true, duplicates: 2 }])
+    expect((await pool.query('SELECT count(*)::int AS n FROM crm_consent_history WHERE client_id=$1 AND subject_hash=$2',
+      [tenant.clientId, subjectHash])).rows[0].n).toBe(2)
+    expect((await pool.query('SELECT count(*)::int AS n FROM tracking_events WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(1)
+    expect((await pool.query('SELECT count(*)::int AS n FROM crm_customer_signals WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(1)
+    expect((await pool.query('SELECT count(*)::int AS n FROM conversion_events WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(1)
+
+    const regrantedAt = '2026-12-07T00:00:00.000Z'
+    await expectReceipt({ ...original, consent: { ...optedIn, updatedAt: regrantedAt } }, 'duplicate')
+    await expectReceipt({
+      ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: '2026-12-04T00:00:00.000Z' },
+      occurred_at: '2026-12-06T00:00:00.000Z'
+    }, 'suppressed')
+    await expectReceipt({
+      ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: regrantedAt }, occurred_at: regrantedAt
+    }, 'accepted')
+    await expectReceipt(withdrawal, 'duplicate')
+    await expectReceipt({
+      ...original, event_id: randomUUID(), consent: { ...optedIn, updatedAt: regrantedAt }, occurred_at: '2026-12-08T00:00:00.000Z'
+    }, 'accepted')
+  })
+
+  it('keeps independent denials on tied and partial withdrawals within the signed tenant', async () => {
+    const tenant = await addTenant()
+    const original = event({
+      outbound_owner: 'xeroflow', dealer_id: tenant.dealerId, dealer_code: tenant.dealerCode, domain: tenant.domain
+    })
+    await expectReceipt(original, 'accepted')
+    // Legacy sender retries carried the capture decision time. Denial still wins a tie.
+    await expectReceipt({ ...original, consent: { ...optedIn, analytics: false } }, 'duplicate')
+    await expectReceipt({
+      ...original,
+      consent: { ...optedIn, marketing: false, updatedAt: '2026-12-05T00:00:00.000Z' }
+    }, 'duplicate')
+    const stale = { ...original, event_id: randomUUID(), occurred_at: '2026-12-08T00:00:00.000Z' }
+    await expectReceipt(stale, 'accepted')
+    const stored = await pool.query('SELECT gclid,ga_client_id,consent FROM tracking_events WHERE client_id=$1 AND event_id=$2',
+      [tenant.clientId, stale.event_id])
+    expect(stored.rows).toEqual([{
+      gclid: null, ga_client_id: null,
+      consent: expect.objectContaining({ tracking: 'granted', analytics: 'denied', marketing: 'denied' })
+    }])
+    expect((await pool.query('SELECT count(*)::int AS n FROM conversion_events WHERE client_id=$1', [tenant.clientId])).rows[0].n).toBe(1)
+
+    const otherTenant = event({ anonymous_id: original.anonymous_id })
+    await expectReceipt(otherTenant, 'accepted')
+    const otherStored = await pool.query('SELECT gclid,ga_client_id FROM tracking_events WHERE client_id=$1 AND event_id=$2',
+      [clientId, otherTenant.event_id])
+    expect(otherStored.rows).toEqual([{ gclid: attribution.gclid, ga_client_id: attribution.ga_client_id }])
   })
 })
