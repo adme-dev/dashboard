@@ -250,7 +250,7 @@ export async function appendTrackingSignals(
   db: SqlClient,
   rows: TrackingEventRow[],
   receivedAt: string,
-  transactionalEntitlement = false
+  { transactionalEntitlement = false, recordConsent = true } = {}
 ): Promise<number> {
   if (!rows.length) return 0
   const firstRow = rows[0]
@@ -308,7 +308,7 @@ export async function appendTrackingSignals(
       )
       if (result.rows?.length) inserted++
     }
-    consentSubjects.set(anonHash, { profileId, row, snapshot: consent })
+    if (recordConsent) consentSubjects.set(anonHash, { profileId, row, snapshot: consent })
   }
 
   for (const [subjectHash, item] of consentSubjects) {
