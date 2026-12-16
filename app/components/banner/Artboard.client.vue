@@ -638,6 +638,7 @@ defineExpose({ artboardEl })
         v-for="handle in RESIZE_HANDLES"
         :key="handle"
         :data-resize-handle="handle"
+        title="Drag to resize. Hold Shift to keep proportions."
         :style="handleStyle(handle)"
         @mousedown="onResizeHandleMouseDown($event, selectedLayerObj.id, handle)"
       />

@@ -128,6 +128,29 @@ export function useBannerDrag(artboardEl: Ref<HTMLElement | null>) {
 
       const minSize = state.snapToGrid && state.gridSize > 1 ? Math.max(10, state.gridSize) : 10
 
+      if (e.shiftKey && nw > 0 && nh > 0 && Number.isFinite(nw) && Number.isFinite(nh)) {
+        const horizontal = handle.includes('l') ? -1 : Number(handle.includes('r'))
+        const vertical = handle.includes('t') ? -1 : Number(handle.includes('b'))
+        const width = nw * horizontal
+        const height = nh * vertical
+        // Project the drag onto the direction in which the handle moves
+        // when both dimensions scale together.
+        let factor = 1 + (dx * width + dy * height) / (width * width + height * height)
+        if (state.snapToGrid && state.gridSize > 1) {
+          const dimension = Math.max(Math.abs(width), Math.abs(height))
+          factor = Math.round(dimension * factor / state.gridSize) * state.gridSize / dimension
+        }
+        factor = Math.max(factor, minSize / nw, minSize / nh)
+
+        // Keep the opposite edge or corner fixed. Edge handles scale around
+        // the midpoint on the axis they do not directly control.
+        layer.w = nw * factor
+        layer.h = nh * factor
+        layer.x = nx + (nw - layer.w) * (1 - horizontal) / 2
+        layer.y = ny + (nh - layer.h) * (1 - vertical) / 2
+        return
+      }
+
       // Horizontal
       if (handle.includes('l')) {
         nw = Math.max(minSize, nw - dx)
