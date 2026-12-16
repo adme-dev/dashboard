@@ -54,7 +54,7 @@ interface CampaignRow {
   costPerConversion: number | null
   conversionRate: number | null
   leadCount?: number
-  platformLeadCount?: number
+  nativeLeadCount?: number
   costPerLead?: number | null
   reach?: number | null
   costPerResult?: number | null
@@ -292,7 +292,7 @@ function leadLinkForCampaign(row: CampaignRow): string {
 }
 
 function hasLeads(row: CampaignRow): boolean {
-  return Number(row.platformLeadCount ?? row.leadCount ?? 0) > 0
+  return Number(row.nativeLeadCount ?? row.leadCount ?? 0) > 0
 }
 
 // Reset page on search change

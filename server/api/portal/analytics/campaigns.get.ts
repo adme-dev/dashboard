@@ -159,7 +159,7 @@ export default defineEventHandler(async (event) => {
         pm.google_call_clicks,
         pm.google_directions,
         COALESCE(la.lead_count, 0) AS lead_count,
-        COALESCE(la.platform_lead_count, 0) AS platform_lead_count,
+        COALESCE(la.native_lead_count, 0) AS native_lead_count,
         COALESCE(la.lead_new_count, 0) AS lead_new_count,
         COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
         COALESCE(la.lead_qualified_count, 0) AS lead_qualified_count,
@@ -178,7 +178,7 @@ export default defineEventHandler(async (event) => {
         WHERE ms2.id = ANY(c.media_spend_ids)
       ) pm ON TRUE
       LEFT JOIN LATERAL (
-        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS platform_lead_count
+        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS native_lead_count
         FROM leads l
         WHERE l.client_id = $3
           AND l.deleted_at IS NULL
@@ -233,7 +233,7 @@ export default defineEventHandler(async (event) => {
         bidStrategy: r.bid_strategy || null,
         budgetType: r.budget_type || null,
         leadCount: Number(r.lead_count || 0),
-        platformLeadCount: Number(r.platform_lead_count || 0),
+        nativeLeadCount: Number(r.native_lead_count || 0),
         leadNewCount: Number(r.lead_new_count || 0),
         leadContactedCount: Number(r.lead_contacted_count || 0),
         leadQualifiedCount: Number(r.lead_qualified_count || 0),

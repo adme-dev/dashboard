@@ -195,7 +195,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
            FROM authorized_media am WHERE am.client_id = c.client_id AND am.platform = c.platform
              AND (am.campaign_id = c.campaign_id OR (c.campaign_id IS NULL AND am.campaign_name = c.campaign_name))) AS account_ambiguous,
         COALESCE(la.lead_count, 0) AS lead_count,
-        COALESCE(la.platform_lead_count, 0) AS platform_lead_count,
+        COALESCE(la.native_lead_count, 0) AS native_lead_count,
         COALESCE(la.lead_new_count, 0) AS lead_new_count,
         COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
         COALESCE(la.lead_qualified_count, 0) AS lead_qualified_count,
@@ -204,7 +204,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         CASE WHEN COALESCE(la.lead_count, 0) > 0 THEN c.spend / la.lead_count ELSE NULL END AS cost_per_lead
       FROM campaigns c
       LEFT JOIN LATERAL (
-        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS platform_lead_count
+        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS native_lead_count
         FROM leads l
         WHERE l.deleted_at IS NULL
           AND l.is_test = false
@@ -321,7 +321,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         ...metrics,
         ...platformMetrics,
         leadCount: r.account_ambiguous ? null : Number(r.lead_count || 0),
-        platformLeadCount: r.account_ambiguous ? 0 : Number(r.platform_lead_count || 0),
+        nativeLeadCount: r.account_ambiguous ? 0 : Number(r.native_lead_count || 0),
         leadNewCount: r.account_ambiguous ? null : Number(r.lead_new_count || 0),
         leadContactedCount: r.account_ambiguous ? null : Number(r.lead_contacted_count || 0),
         leadQualifiedCount: r.account_ambiguous ? null : Number(r.lead_qualified_count || 0),

@@ -150,7 +150,7 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
     const enquiry = (attribution: BridgeMessage['attribution']): BridgeMessage => ({
       version: 1, kind: 'enquiry', enquiry_id: randomUUID(), event_id: randomUUID(),
       dealer_id: dealerId, dealer_code: 'test', domain: input.domain,
-      outbound_owner: 'driveagent', occurred_at, country: 'AU', consent, attribution
+      outbound_owner: 'driveagent', occurred_at, country: 'AU', consent, attribution, anonymous_id: randomUUID()
     })
     const clickOnly = enquiry({ gclid: 'synthetic-google-click' })
     const exact = enquiry({ gclid: 'synthetic-google-click', utm_campaign: 'exact tag' })
