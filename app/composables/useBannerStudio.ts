@@ -1,3 +1,6 @@
+import { bannerFontTargets, parseBannerFontTags } from '~~/shared/banner/fonts'
+import { apiErrorDescription, apiErrorStatus } from '~/utils/apiError'
+import type { CustomFont } from './useBannerFonts'
 import { readBannerLayers, storeBannerLayers } from '~/utils/banner-layer-clipboard'
 import { bannerPosterTime } from '~~/shared/bannerPosterTime'
 import { retimeLayerPresence } from '~/utils/banner-timeline-edit'
@@ -47,6 +50,7 @@ const state = reactive({
   wsScale: 1,
   isDirty: false,
   isSaving: false,
+  recoveredFonts: [] as string[],
   accentColor: '#e8c84a',
   bgColor: DEFAULT_BG,
   // Timeline
@@ -1294,6 +1298,50 @@ export function useBannerStudio() {
     pushUndo({ type: 'assistantCanvas', before, after: { canvasData: getCanvasData(), activeKey: state.activeKey } })
   }
 
+  // Only recover explicit font validation failures. All retries go through the
+  // same server validation, including the destination client's access checks.
+  async function writeCanvas<T>(write: (canvas: Record<string, ArtboardState>) => Promise<T>) {
+    const project = state.project
+    const epoch = projectEpoch
+    const clientId = project?.clientId
+    let canvas = getCanvasData()
+    let snapshot = JSON.stringify(canvas)
+    try {
+      const result = await write(canvas)
+      return { result, snapshot }
+    } catch (error) {
+      if (apiErrorStatus(error) !== 400 || ![
+        'Invalid font asset reference',
+        'Font asset does not match the project client, family or weight'
+      ].includes(apiErrorDescription(error))) throw error
+
+      const fonts = await $fetch<CustomFont[]>('/api/agency/banner-studio/fonts', {
+        query: { clientId: clientId || '__agency__' }
+      })
+      // Never replace a newer edit or carry a repair across a project switch.
+      if (epoch !== projectEpoch || project !== state.project || state.project?.clientId !== clientId
+        || JSON.stringify(state.sets) !== snapshot) throw error
+      const changed = new Set<string>()
+      for (const target of bannerFontTargets(Object.values(state.sets).flatMap(board => board.layers ?? []))) {
+        if (target.fontAssetId === undefined) continue
+        const matches = fonts.filter(font => (font.clientId === null || font.clientId === clientId)
+          && font.name === target.fontFamily && parseBannerFontTags(font.tags).weight === (target.fontWeight ?? 400))
+        if (matches.some(font => font.id.toLowerCase() === String(target.fontAssetId).toLowerCase())) continue
+        // Preserve family and weight. Without a unique match use the existing
+        // family-only font path, never a source client's file or URL.
+        if (matches.length === 1) target.fontAssetId = matches[0]!.id
+        else delete target.fontAssetId
+        changed.add(target.fontFamily || 'Unnamed font')
+      }
+      if (!changed.size) throw error
+      state.recoveredFonts = [...changed]
+      canvas = getCanvasData()
+      snapshot = JSON.stringify(canvas)
+      const result = await write(canvas)
+      return { result, snapshot }
+    }
+  }
+
   async function saveProject(): Promise<void> {
     // Serialize saves so a slower older request cannot overwrite a newer one.
     if (pendingSave) {
@@ -1305,13 +1353,11 @@ export function useBannerStudio() {
     const projectId = state.project.id
     const epoch = projectEpoch
     const name = state.project.name
-    const canvasData = getCanvasData()
-    const snapshot = JSON.stringify(canvasData)
     state.isSaving = true
     const operation = (async () => {
-      await $fetch(`/api/agency/banner-studio/projects/${projectId}`, {
+      const { snapshot } = await writeCanvas(canvasData => $fetch(`/api/agency/banner-studio/projects/${projectId}`, {
         method: 'PATCH', body: { canvasData, name }
-      })
+      }))
       await $fetch(`/api/agency/banner-studio/projects/${projectId}/snapshot`, { method: 'POST' })
       if (epoch === projectEpoch && state.project?.id === projectId) {
         state.isDirty = JSON.stringify(getCanvasData()) !== snapshot || state.project.name !== name
@@ -1703,6 +1749,7 @@ export function useBannerStudio() {
     // Project I/O
     loadProject,
     getCanvasData,
+    writeCanvas,
     setProofPosterTime,
     restoreCanvasData,
     applyAssistantCanvas,

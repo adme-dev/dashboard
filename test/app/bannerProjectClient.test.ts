@@ -22,7 +22,11 @@ function editor(clientId = 'driveagent') {
   const clientsForSettings = { value: [{ id: 'driveagent', name: 'DriveAgent' }] }
   const fetch = vi.fn(async (_url, options) => ({ id: 'saved-project', ...options.body }))
   const offerDefaultBrandKit = vi.fn()
-  const globals = { state, settingsName, settingsClientId, showProjectSettings, settingsSaving, clientsForSettings,
+  async function writeCanvas(write: (canvas: typeof state.sets) => Promise<unknown>) {
+    const snapshot = JSON.stringify(state.sets)
+    return { result: await write(JSON.parse(snapshot)), snapshot }
+  }
+  const globals = { writeCanvas, state, settingsName, settingsClientId, showProjectSettings, settingsSaving, clientsForSettings,
     $fetch: fetch, offerDefaultBrandKit, saveProject: vi.fn(), toast: { add: vi.fn() },
     route: { path: '/creative/banner-studio/new' }, navigateTo: vi.fn(), isAmbiguousApiFailure: () => false, crypto: { randomUUID: () => 'retry-key' } }
   const compiled = transpileModule(`let createProjectIdempotencyKey = 'create-key';\n${settingsHandler}\n${saveHandler}\nreturn { saveProjectSettings, handleSave };`, {
