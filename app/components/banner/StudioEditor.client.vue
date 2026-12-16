@@ -30,6 +30,7 @@ const {
   updateLayer,
   setActiveArtboard,
   loadProject,
+  writeCanvas,
   saveProject,
   initDefault,
   undo,
@@ -517,6 +518,15 @@ async function offerDefaultBrandKit(clientId: string) {
   } catch {}
 }
 
+watch(() => state.recoveredFonts, (families) => {
+  toast.add({
+    title: 'Check custom fonts before exporting',
+    description: `Some font files were unavailable for this client. Check the appearance of ${families.join(', ')} and reselect the brand font if needed.`,
+    color: 'warning',
+    duration: 12000
+  })
+})
+
 // Canvas edits and title changes save after two idle seconds (ten seconds max).
 const autosave = useBannerAutosave(state, async () => {
   if (projectLoadError.value) throw new Error('Project has not loaded')
@@ -591,17 +601,21 @@ async function handleSave() {
   try {
     // Auto-create project on first save when route is "new"
     if (!state.project?.id) {
-      const initialCanvas = JSON.stringify(state.sets)
       const initialName = state.project?.name || 'Untitled Banner'
-      const created = await $fetch('/api/agency/banner-studio/projects', {
-        method: 'POST',
-        headers: { 'Idempotency-Key': createProjectIdempotencyKey },
-        body: {
-          name: initialName,
-          folderId: typeof route.query?.folder === 'string' ? route.query.folder : undefined,
-          clientId: state.project?.clientId || null,
-          canvasData: JSON.parse(initialCanvas),
-        },
+      let retry = false
+      const { result: created, snapshot: initialCanvas } = await writeCanvas((canvasData) => {
+        if (retry) createProjectIdempotencyKey = crypto.randomUUID()
+        retry = true
+        return $fetch('/api/agency/banner-studio/projects', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': createProjectIdempotencyKey },
+          body: {
+            name: initialName,
+            folderId: typeof route.query?.folder === 'string' ? route.query.folder : undefined,
+            clientId: state.project?.clientId || null,
+            canvasData
+          }
+        })
       })
       const editedDuringCreate = JSON.stringify(state.sets) !== initialCanvas || (state.project?.name || 'Untitled Banner') !== initialName
       state.project = { ...(created as any), ...(editedDuringCreate ? { name: state.project?.name || (created as any).name } : {}) }

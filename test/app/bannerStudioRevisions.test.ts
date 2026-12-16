@@ -161,7 +161,6 @@ it('only marks saved after the bucket snapshot succeeds, and retains changes on 
   expect(studio.state.isDirty).toBe(false)
 })
 
-
 it('starts a fresh draft without autosaving into the previous project identity', () => {
   const studio = useBannerStudio()
   studio.loadProject(project('previous-client-project'))
@@ -172,4 +171,76 @@ it('starts a fresh draft without autosaving into the previous project identity',
   expect(studio.state.isDirty).toBe(false)
   expect(studio.canUndo.value).toBe(false)
   expect(JSON.stringify(studio.getCanvasData())).not.toContain('Previous client copy')
+})
+
+describe('Banner Studio font save recovery', () => {
+  const failure = { statusCode: 400, data: { statusMessage: 'Font asset does not match the project client, family or weight' } }
+  const source = { fontFamily: 'Brand', fontWeight: 700, fontAssetId: 'source' }
+  const destination = { id: 'destination', name: 'Brand', tags: ['weight:700'], clientId: 'B' }
+  beforeEach(() => {
+    fetchMock.mockReset()
+    const studio = useBannerStudio()
+    studio.loadProject({ ...project('src'), clientId: 'A' })
+    studio.addLayer({ type: 'text', ...source, text: 'Offer', textRuns: [
+      { ...source, text: 'Off' }, { fontFamily: 'Shared', fontAssetId: 'shared', text: 'er' }
+    ] })
+    const token = studio.copyLayer('designer')
+    studio.loadProject({ ...project('dst'), clientId: 'B' })
+    studio.addLayer({ type: 'text', text: 'Existing' })
+    studio.pasteLayer('designer', token)
+  })
+
+  it('repairs pasted layers and runs with an exact destination match and preserves shared fonts', async () => {
+    const studio = useBannerStudio()
+    fetchMock.mockRejectedValueOnce(failure).mockResolvedValueOnce([
+      destination, { id: 'shared', name: 'Shared', clientId: null, tags: [] }
+    ]).mockResolvedValue({})
+    await studio.saveProject()
+    expect(fetchMock.mock.calls[0]![1].body.canvasData.mrec.layers[1].fontAssetId).toBe('source')
+    expect(fetchMock.mock.calls[1]).toEqual(['/api/agency/banner-studio/fonts', { query: { clientId: 'B' } }])
+    const saved = fetchMock.mock.calls[2]![1].body.canvasData
+    expect(saved.mrec.layers[0].text).toBe('Existing')
+    expect(saved.mrec.layers[1]).toMatchObject({
+      fontAssetId: 'destination', textRuns: [{ fontAssetId: 'destination' }, { fontAssetId: 'shared' }]
+    })
+    expect(studio.getCanvasData()).toEqual(saved)
+    expect(studio.state.isDirty).toBe(false)
+    expect(studio.state.recoveredFonts).toEqual(['Brand'])
+  })
+
+  it('can create a project without carrying foreign references or changing the copy', async () => {
+    const studio = useBannerStudio()
+    studio.state.project!.id = ''
+    fetchMock.mockResolvedValueOnce([{ ...destination, clientId: 'A' }])
+    const write = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce({ id: 'new' })
+    const { snapshot } = await studio.writeCanvas(write)
+    const layer = JSON.parse(snapshot).mrec.layers[1]
+    expect(layer).toMatchObject({ text: 'Offer', fontFamily: 'Brand', fontWeight: 700 })
+    expect(layer.fontAssetId).toBeUndefined()
+    expect(layer.textRuns[0].fontAssetId).toBeUndefined()
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
+  it('never overwrites edits made during lookup', async () => {
+    const studio = useBannerStudio()
+    fetchMock.mockRejectedValueOnce(failure).mockImplementationOnce(async () => {
+      studio.addLayer({ type: 'text', text: 'Newer' })
+      return []
+    })
+    await expect(studio.saveProject()).rejects.toBe(failure)
+    expect(studio.activeLayers.value.some(layer => layer.text === 'Newer')).toBe(true)
+    expect(studio.state.isDirty).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves unrelated errors alone and never retries a rejected repair twice', async () => {
+    const studio = useBannerStudio()
+    fetchMock.mockRejectedValueOnce({ statusCode: 403 })
+    await expect(studio.saveProject()).rejects.toMatchObject({ statusCode: 403 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fetchMock.mockRejectedValueOnce(failure).mockResolvedValueOnce([]).mockRejectedValueOnce(failure)
+    await expect(studio.saveProject()).rejects.toBe(failure)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(studio.state.isDirty).toBe(true)
+  })
 })
