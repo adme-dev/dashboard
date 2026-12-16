@@ -50,6 +50,12 @@ The explicit tracking decision controls first-party measurement. AU implicitly p
 
 The default DriveAgent owner uses a backend_only XeroFlow profile. Bridge ingestion skips provider promotion and browser confirmation. XeroFlow ownership is eligible only when the signed sender agrees and has suppressed its own advertising routes. The receiver uses existing canonical mapping and destination gates, conservatively requiring both analytics and marketing before producing a conversion candidate. The current event allowlist promotes phone_click and the accepted enquiry lane can promote lead_created. A configured destination is distinct from a provider receipt.
 
+## Campaign attribution
+
+The signed enquiry's explicit `utm_campaign` can resolve by exact campaign ID or case-insensitive campaign name on an active, unheld provider connection owned by the linked XeroFlow client. Compatible source and click evidence can constrain the platform. A single identity across provider, account and campaign is required. The campaign fields stay empty when the tag is absent, ambiguous or conflicting. Keep the original UTM in the attribution payload. A paid click identifier can support channel classification. Campaign identification requires explicit campaign evidence. This version of the bridge does not carry the submitted URL or `gad_campaignid`.
+
+Campaign reporting and campaign CSVs use the same evidence requirement for bridged enquiries and keep accepted CRM counts, channel and provider conversions distinct. Spend sync updates media facts and cannot fill a lead's campaign fields. Duplicate bridge messages do not revise the stored lead. The [Northern Kia runbook](../runbooks/northern-kia-campaign-attribution.md) covers the separately approved historical correction.
+
 ## Sender integration and rollout
 
 1. Apply migration 529 to the intended environment before deploying the receiver and public write-key lookup. Supply the receiver HMAC binding and the sender's independent signing and identity-fingerprint bindings. Maintain clock synchronization.

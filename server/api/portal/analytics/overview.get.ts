@@ -84,11 +84,6 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const leadPlatforms = effectivePlatforms
-    ?.map(p => (p === 'google_ads' ? 'google' : p === 'meta' ? 'meta' : null))
-    .filter((p): boolean => Boolean(p))
-    .map(p => p as string)
-
   // Build WHERE — match via direct client_id, social_connections.client_id, or ad_account_client_map
   const conditions: string[] = [dailySpendWindow(1, 2), buildClientCondition(3)]
   const params: unknown[] = [startDate, endDate, clientId]
@@ -212,9 +207,6 @@ export default defineEventHandler(async (event) => {
     if (effectivePlatforms && effectivePlatforms.length > 0) {
       leadConditions.push(`${leadPlatformForSourceSql('l')} = ANY($5)`)
       leadParams.push(effectivePlatforms)
-    } else if (runningOnly && leadPlatforms && leadPlatforms.length > 0) {
-      leadConditions.push('l.source = ANY($5)')
-      leadParams.push(leadPlatforms)
     }
 
     const leadRows = await queryRows(`
@@ -261,9 +253,6 @@ export default defineEventHandler(async (event) => {
     if (effectivePlatforms && effectivePlatforms.length > 0) {
       prevLeadConditions.push(`${leadPlatformForSourceSql('l')} = ANY($5)`)
       prevLeadParams.push(effectivePlatforms)
-    } else if (runningOnly && leadPlatforms && leadPlatforms.length > 0) {
-      prevLeadConditions.push('l.source = ANY($5)')
-      prevLeadParams.push(leadPlatforms)
     }
 
     const prevLeadRows = await queryRows(`

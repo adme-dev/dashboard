@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { configureBridge, bridgeHealth } from '../../server/utils/driveagent/management'
+import { leadMatchesCampaignSql, leadPlatformForSourceSql, PORTAL_LEAD_STATUS_SELECT } from '../../server/utils/leads/portalAnalytics'
 import { ingestBridge } from '../../server/utils/driveagent/ingest'
 import type { BridgeMessage } from '../../server/utils/driveagent/contract'
 import type { LeadTransactionClient } from '../../server/utils/leads/db'
@@ -112,4 +113,101 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
     expect(JSON.stringify(health)).not.toContain(base.attribution.gclid)
     expect(JSON.stringify(health)).not.toContain(enquiry.email_hmac)
   })
+  it('keeps paid channels, verifies exact scoped campaign evidence and deduplicates resynced enquiries', async () => {
+    await tx(db => configureBridge(db, input, actor))
+    await pool.query(`CREATE TABLE social_connections (
+      id uuid PRIMARY KEY, client_id uuid, platform text, status text, attribution_hold boolean
+    );
+    CREATE TABLE media_spend (
+      id uuid DEFAULT gen_random_uuid(), client_id uuid, connection_id uuid, platform text,
+      campaign_id text, campaign_name text, period text, synced_at timestamptz, actual_spend numeric
+    )`)
+    const google = randomUUID()
+    const meta = randomUUID()
+    const outsideClient = randomUUID()
+    const outsideConnection = randomUUID()
+    const held = randomUUID()
+    await pool.query('INSERT INTO agency_clients(id) VALUES($1)', [outsideClient])
+    await pool.query(`INSERT INTO social_connections VALUES
+       ($2,$1,'google','active',false), ($3,$1,'meta','active',false),
+       ($5,$4,'google','active',false), ($6,$1,'google','active',true)`,
+    [clientId, google, meta, outsideClient, outsideConnection, held])
+    await pool.query(`INSERT INTO media_spend (client_id,connection_id,platform,campaign_id,campaign_name,period,actual_spend)
+       VALUES ($1,$2,'google_ads','900','Only Spending','2026-12',1000),
+              ($1,$2,'google_ads','100','Exact Tag','2026-12',0),
+              ($1,$2,'google_ads','100','Exact Tag','2026-11',0),
+              ($1,$3,'meta','100','Meta Tag','2026-12',0),
+              ($4,$5,'google_ads','200','Foreign Tag','2026-12',9999),
+              ($1,$5,'google_ads','201','Foreign Connection','2026-12',9999),
+              ($1,$6,'google_ads','202','Held Connection','2026-12',9999),
+              ($1,$2,'google_ads','800','Shared Name','2026-10',0),
+              ($1,$2,'google_ads','801','Shared Name','2026-12',0)`,
+    [clientId, google, meta, outsideClient, outsideConnection, held])
+
+    const occurred_at = '2026-12-06T02:00:00.000Z'
+    const consent = { tracking: true, analytics: true, marketing: true, updatedAt: occurred_at }
+    const ingest = (msg: BridgeMessage) => tx(db => ingestBridge(db, msg))
+    const enquiry = (attribution: BridgeMessage['attribution']): BridgeMessage => ({
+      version: 1, kind: 'enquiry', enquiry_id: randomUUID(), event_id: randomUUID(),
+      dealer_id: dealerId, dealer_code: 'test', domain: input.domain,
+      outbound_owner: 'driveagent', occurred_at, country: 'AU', consent, attribution
+    })
+    const clickOnly = enquiry({ gclid: 'synthetic-google-click' })
+    const exact = enquiry({ gclid: 'synthetic-google-click', utm_campaign: 'exact tag' })
+    const denied = { ...enquiry({ utm_campaign: '100', gclid: 'denied-google-click' }), consent: { ...consent, tracking: false } }
+    for (const msg of [
+      clickOnly, exact, denied,
+      enquiry({ utm_campaign: '100' }),
+      enquiry({ utm_campaign: 'Shared Name', gclid: 'synthetic-google-click' }),
+      enquiry({ utm_campaign: '200', gclid: 'synthetic-google-click' }),
+      enquiry({ utm_campaign: '201', gclid: 'synthetic-google-click' }),
+      enquiry({ utm_campaign: '202', gclid: 'synthetic-google-click' }),
+      enquiry({ utm_campaign: '900', utm_source: 'facebook', gclid: 'conflict' }),
+      enquiry({ utm_campaign: '900', gclid: 'google-conflict', fbclid: 'meta-conflict' }),
+      enquiry({ fbclid: 'synthetic-meta-click' }),
+      enquiry({ fbclid: 'synthetic-meta-click', utm_campaign: '100' })
+    ]) expect(await ingest(msg)).toBe('accepted')
+
+    // A spend refresh and retry cannot promote a click-only enquiry.
+    await pool.query("UPDATE media_spend SET actual_spend = 0 WHERE campaign_id = '900'")
+    await pool.query("UPDATE media_spend SET actual_spend = 42 WHERE campaign_id = '100'")
+    expect(await ingest(clickOnly)).toBe('duplicate')
+    expect(await ingest(exact)).toBe('duplicate')
+    await pool.query(`INSERT INTO leads (client_id,source,source_lead_id,field_data,attribution,submitted_at,campaign_id,campaign_name,is_test)
+      VALUES ($1,'driveagent','old-inference','{}','{"gclid":"fixture","utm_source":"google","utm_medium":"cpc"}',$2,'900','Only Spending',false),
+             ($1,'google','native-lead','{}',NULL,$2,'900','Only Spending',false),
+             ($3,'google','other-client','{}',NULL,$2,'900','Only Spending',false)`,
+    [clientId, occurred_at, outsideClient])
+
+    expect((await pool.query(`SELECT campaign_id, campaign_name, attribution->>'utm_source' AS channel
+      FROM leads WHERE source_lead_id = $1`, ['driveagent:' + dealerId + ':' + clickOnly.enquiry_id])).rows)
+      .toEqual([{ campaign_id: null, campaign_name: null, channel: 'google' }])
+    expect((await pool.query(`SELECT campaign_id, attribution FROM leads WHERE source_lead_id = $1`,
+      ['driveagent:' + dealerId + ':' + denied.enquiry_id])).rows)
+      .toEqual([{ campaign_id: null, attribution: null }])
+    const report = (connection: boolean) => pool.query(`
+      WITH campaigns AS (SELECT DISTINCT platform, campaign_id, campaign_name, connection_id
+        FROM media_spend WHERE client_id = $1 AND campaign_id IN ('100','900'))
+      SELECT c.platform, c.campaign_id, la.lead_count
+      FROM campaigns c CROSS JOIN LATERAL (
+        SELECT ${PORTAL_LEAD_STATUS_SELECT} FROM leads l
+        WHERE l.client_id=$1 AND l.submitted_at >= $2::timestamptz AND l.submitted_at < $2::timestamptz + INTERVAL '1 day' AND l.is_test=false
+          AND ${leadMatchesCampaignSql('c', 'l', connection ? 'ms.connection_id = c.connection_id' : 'ms.connection_id = ANY(ARRAY[c.connection_id])')}
+      ) la ORDER BY c.platform,c.campaign_id`, [clientId, occurred_at])
+    const expected = [
+      { platform: 'google_ads', campaign_id: '100', lead_count: 1 },
+      { platform: 'google_ads', campaign_id: '900', lead_count: 1 },
+      { platform: 'meta', campaign_id: '100', lead_count: 1 }
+    ]
+    expect((await report(false)).rows).toEqual(expected)
+    expect((await report(true)).rows).toEqual(expected)
+    await pool.query("UPDATE media_spend SET campaign_name = 'Renamed' WHERE platform = 'google_ads' AND campaign_id = '100'")
+    expect((await report(false)).rows).toEqual(expected)
+    expect((await report(true)).rows).toEqual(expected)
+    expect((await pool.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE
+      ${leadPlatformForSourceSql('l')} = 'google_ads' AND campaign_id IS NULL)::int AS unconfirmed_google
+      FROM leads l WHERE l.client_id = $1 AND l.submitted_at >= $2::timestamptz AND l.submitted_at < $2::timestamptz + INTERVAL '1 day'`, [clientId, occurred_at])).rows)
+      .toEqual([{ total: 14, unconfirmed_google: 5 }])
+  })
+
 })

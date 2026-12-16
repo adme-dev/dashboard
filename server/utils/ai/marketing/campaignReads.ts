@@ -7,7 +7,8 @@ import { computeMetrics, computePlatformLeadMetrics, toNum, toDateOnly, ANALYTIC
 import { buildCampaignDeepLink } from '~~/server/utils/platformDeepLinks'
 import {
   PORTAL_LEAD_STATUS_SELECT,
-  leadSourceForPlatformSql
+  leadMatchesCampaignSql,
+  leadPlatformForSourceSql
 } from '~~/server/utils/leads/portalAnalytics'
 import { scoreCampaignHealth } from '~~/server/utils/campaignHealth'
 import { buildCampaignBudgetIdentity } from '~~/server/utils/campaignBudgetIdentity'
@@ -165,7 +166,11 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
           (array_agg(ms.id ORDER BY ms.synced_at DESC NULLS LAST))[1] as media_spend_id,
           (array_agg(ms.connection_id ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_id,
           (array_agg(sc.account_id ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_account_id,
-          (array_agg(sc.metadata::text ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_metadata
+          (array_agg(sc.metadata::text ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_metadata,
+          row_number() OVER (
+            PARTITION BY ms.client_id, ms.platform, ms.connection_id, ms.campaign_id
+            ORDER BY max(ms.synced_at) DESC NULLS LAST, ms.campaign_name, ms.campaign_type, ms.campaign_status
+          ) = 1 AS bridge_lead_group
         FROM scoped_media ms
         JOIN daily d ON d.media_spend_id = ms.id
         LEFT JOIN lifetime
@@ -190,6 +195,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
            FROM authorized_media am WHERE am.client_id = c.client_id AND am.platform = c.platform
              AND (am.campaign_id = c.campaign_id OR (c.campaign_id IS NULL AND am.campaign_name = c.campaign_name))) AS account_ambiguous,
         COALESCE(la.lead_count, 0) AS lead_count,
+        COALESCE(la.platform_lead_count, 0) AS platform_lead_count,
         COALESCE(la.lead_new_count, 0) AS lead_new_count,
         COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
         COALESCE(la.lead_qualified_count, 0) AS lead_qualified_count,
@@ -198,18 +204,14 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         CASE WHEN COALESCE(la.lead_count, 0) > 0 THEN c.spend / la.lead_count ELSE NULL END AS cost_per_lead
       FROM campaigns c
       LEFT JOIN LATERAL (
-        SELECT ${PORTAL_LEAD_STATUS_SELECT}
+        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS platform_lead_count
         FROM leads l
         WHERE l.deleted_at IS NULL
           AND l.is_test = false
           AND l.submitted_at >= $${leadStartIdx}::date
           AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
-          AND l.source = ${leadSourceForPlatformSql('c')}
+          AND ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = c.connection_id', 'c.bridge_lead_group')}
           AND l.client_id = c.client_id
-          AND (
-            (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
-            OR (c.campaign_id IS NULL AND c.campaign_name IS NOT NULL AND l.campaign_name = c.campaign_name)
-          )
       ) la ON TRUE
       ORDER BY ${sortBy === 'health_score' ? 'spend' : sortBy} ${sortDir} NULLS LAST
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
@@ -319,6 +321,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         ...metrics,
         ...platformMetrics,
         leadCount: r.account_ambiguous ? null : Number(r.lead_count || 0),
+        platformLeadCount: r.account_ambiguous ? 0 : Number(r.platform_lead_count || 0),
         leadNewCount: r.account_ambiguous ? null : Number(r.lead_new_count || 0),
         leadContactedCount: r.account_ambiguous ? null : Number(r.lead_contacted_count || 0),
         leadQualifiedCount: r.account_ambiguous ? null : Number(r.lead_qualified_count || 0),
@@ -389,23 +392,28 @@ export async function readLeadAttribution(scope: MarketingReadScope, query: {
   const ownerName = ownerClientNameSql(scope, query.clientName, 'l.client_id', values)
   if (ownerName) conditions.push(ownerName)
   const mediaScope = clientScopeSql(scope, 'matched.client_id', values)
-  for (const [key, column] of [['clientId', 'l.client_id'], ['platform', 'l.source'], ['campaignId', 'l.campaign_id']] as const) {
+  for (const [key, column] of [['clientId', 'l.client_id'], ['campaignId', 'l.campaign_id']] as const) {
     if (query[key]) {
       values.push(query[key])
       conditions.push(`${column} = $${values.length}`)
     }
   }
+  if (query.platform) {
+    values.push(query.platform === 'google' ? 'google_ads' : query.platform)
+    conditions.push(`${leadPlatformForSourceSql('l')} = $${values.length}`)
+  }
+  const matched = `FROM media_spend matched WHERE ${mediaScope} AND matched.client_id = l.client_id
+    AND ${leadMatchesCampaignSql('matched', 'l', 'ms.connection_id = matched.connection_id')}`
+  const campaignVerified = `(l.source <> 'driveagent' OR EXISTS (SELECT 1 ${matched}))`
+  if (query.campaignId) conditions.push(campaignVerified)
   if (query.campaignName) {
     values.push(`%${escapeLike(query.campaignName)}%`)
-    conditions.push(`EXISTS (SELECT 1 FROM media_spend matched WHERE ${mediaScope} AND matched.client_id = l.client_id
-      AND l.source = ${leadSourceForPlatformSql('matched')} AND (matched.campaign_id = l.campaign_id OR (matched.campaign_id IS NULL AND matched.campaign_name = l.campaign_name)) AND matched.campaign_name ILIKE $${values.length})`)
+    conditions.push(`EXISTS (SELECT 1 ${matched} AND matched.campaign_name ILIKE $${values.length})`)
   }
   const row = await queryOne(`SELECT COUNT(DISTINCT l.id)::int AS total_submissions,
-    COUNT(DISTINCT l.id) FILTER (WHERE l.campaign_id IS NOT NULL)::int AS campaign_attributed,
+    COUNT(DISTINCT l.id) FILTER (WHERE l.campaign_id IS NOT NULL AND ${campaignVerified})::int AS campaign_attributed,
     COUNT(DISTINCT l.id) FILTER (WHERE l.ad_id IS NOT NULL)::int AS ad_attributed,
-    BOOL_OR((SELECT COUNT(DISTINCT COALESCE(matched.connection_id::text, 'unlinked')) > 1 FROM media_spend matched
-      WHERE ${mediaScope} AND matched.client_id = l.client_id AND l.source = ${leadSourceForPlatformSql('matched')}
-      AND (matched.campaign_id = l.campaign_id OR (matched.campaign_id IS NULL AND matched.campaign_name = l.campaign_name)))) AS account_ambiguous
+    BOOL_OR((SELECT COUNT(DISTINCT COALESCE(matched.connection_id::text, 'unlinked')) > 1 ${matched})) AS account_ambiguous
     FROM leads l WHERE ${conditions.join(' AND ')}`, values)
   return { totalSubmissions: Number(row?.total_submissions || 0), campaignAttributed: Number(row?.campaign_attributed || 0), adAttributed: Number(row?.ad_attributed || 0), accountAttributionStatus: row?.account_ambiguous ? 'ambiguous' as const : 'available' as const }
 }

@@ -11,7 +11,7 @@ import { requireAuth } from '~~/server/utils/auth'
 import { computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, buildClientCondition, campaignGroupSql, campaignHavingSql } from '~~/server/utils/analyticsMetrics'
 import {
   PORTAL_LEAD_STATUS_SELECT,
-  leadSourceForPlatformSql
+  leadMatchesCampaignSql
 } from '~~/server/utils/leads/portalAnalytics'
 
 export default defineEventHandler(async (event) => {
@@ -73,6 +73,7 @@ export default defineEventHandler(async (event) => {
         SELECT
           (array_agg(ms.campaign_name ORDER BY d.latest_day DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
+          ARRAY_AGG(DISTINCT ms.connection_id) AS connection_ids,
           ms.campaign_id,
           ms.client_id,
           c.name as client_name,
@@ -107,12 +108,9 @@ export default defineEventHandler(async (event) => {
           AND l.is_test = false
           AND l.submitted_at >= $${leadStartIdx}::date
           AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
-          AND l.source = ${leadSourceForPlatformSql('c')}
+          AND ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = ANY(c.connection_ids)')}
           AND (c.client_id IS NULL OR l.client_id = c.client_id)
-          AND (
-            (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
-            OR (c.campaign_id IS NULL AND c.campaign_name IS NOT NULL AND l.campaign_name = c.campaign_name)
-          )
+          AND (l.source <> 'driveagent' OR l.client_id = c.client_id)
       ) la ON TRUE
       ORDER BY c.spend DESC
     `, params)

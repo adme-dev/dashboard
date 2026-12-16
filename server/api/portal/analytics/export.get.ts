@@ -13,7 +13,7 @@ import { dailySpendWindow, computeMetrics, toNum, ANALYTICS_PLATFORM_LABELS, bui
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
-  leadSourceForPlatformSql
+  leadMatchesCampaignSql
 } from '~~/server/utils/leads/portalAnalytics'
 
 export default defineEventHandler(async (event) => {
@@ -71,6 +71,7 @@ export default defineEventHandler(async (event) => {
         SELECT
           (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
+          ARRAY_AGG(DISTINCT ms.connection_id) AS connection_ids,
           ms.campaign_id,
           SUM(ds.spend) as spend,
           SUM(ds.impressions) as impressions,
@@ -99,11 +100,7 @@ export default defineEventHandler(async (event) => {
           AND l.deleted_at IS NULL
           AND l.submitted_at >= ($${leadStartIdx}::timestamp AT TIME ZONE $${timezoneIdx}::text)
           AND l.submitted_at < (($${leadEndIdx}::date + 1)::timestamp AT TIME ZONE $${timezoneIdx}::text)
-          AND l.source = ${leadSourceForPlatformSql('c')}
-          AND (
-            (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
-            OR (c.campaign_id IS NULL AND c.campaign_name IS NOT NULL AND l.campaign_name = c.campaign_name)
-          )
+          AND ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = ANY(c.connection_ids)')}
           AND ${PORTAL_VISIBLE_LEADS_EXISTS}
       ) la ON TRUE
       ORDER BY c.spend DESC

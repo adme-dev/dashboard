@@ -1,3 +1,5 @@
+import { bridgeCampaignReportSql } from '../driveagent/campaignEvidence'
+
 export const PORTAL_VISIBLE_LEADS_EXISTS = `l.is_test = FALSE
 AND (
   EXISTS (
@@ -36,10 +38,26 @@ export function leadSourceForPlatformSql(alias = 'ms'): string {
   END`
 }
 
+export function leadMatchesCampaignSql(campaign: string, lead = 'l', connectionTest?: string, bridgeGroup = 'TRUE'): string {
+  return `((
+    ${lead}.source = ${leadSourceForPlatformSql(campaign)}
+    AND (
+      (${campaign}.campaign_id IS NOT NULL AND ${lead}.campaign_id = ${campaign}.campaign_id)
+      OR (${campaign}.campaign_id IS NULL AND ${campaign}.campaign_name IS NOT NULL AND ${lead}.campaign_name = ${campaign}.campaign_name)
+    )
+  ) OR (${bridgeGroup} AND ${bridgeCampaignReportSql(lead, campaign, connectionTest)}))`
+}
+
 export function leadPlatformForSourceSql(alias = 'l'): string {
   return `CASE
     WHEN ${alias}.source = 'google' THEN 'google_ads'
     WHEN ${alias}.source = 'meta' THEN 'meta'
+    WHEN ${alias}.source = 'driveagent'
+      AND lower(${alias}.attribution->>'utm_source') = 'google'
+      AND lower(${alias}.attribution->>'utm_medium') IN ('cpc', 'ppc', 'paid', 'paid_search', 'pmax') THEN 'google_ads'
+    WHEN ${alias}.source = 'driveagent'
+      AND lower(${alias}.attribution->>'utm_source') IN ('facebook', 'instagram', 'meta', 'fb', 'ig')
+      AND lower(${alias}.attribution->>'utm_medium') IN ('cpc', 'ppc', 'paid', 'paid_social') THEN 'meta'
     ELSE ${alias}.source
   END`
 }

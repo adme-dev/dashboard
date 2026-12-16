@@ -114,11 +114,6 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const leadPlatforms = effectivePlatforms
-    ?.map(p => (p === 'google_ads' ? 'google' : p === 'meta' ? 'meta' : null))
-    .filter((p): boolean => Boolean(p))
-    .map(p => p as string)
-
   try {
     const conditions: string[] = ['ds.spend_date >= $1', 'ds.spend_date <= $2', buildClientCondition(3)]
     const params: unknown[] = [startDate, endDate, clientId]
@@ -166,12 +161,9 @@ export default defineEventHandler(async (event) => {
       PORTAL_VISIBLE_LEADS_EXISTS
     ]
     const leadParams: unknown[] = [clientId, startDate, endDate, timezone]
-    if (leadPlatforms && leadPlatforms.length > 0) {
-      leadConditions.push('l.source = ANY($5)')
-      leadParams.push(leadPlatforms)
-    } else if (platforms && platforms.length > 0) {
+    if (effectivePlatforms && effectivePlatforms.length > 0) {
       leadConditions.push(`${leadPlatformForSourceSql('l')} = ANY($5)`)
-      leadParams.push(platforms)
+      leadParams.push(effectivePlatforms)
     }
     const leadDateExpr = leadDateBucketSql(trendGroupBy, '(l.submitted_at AT TIME ZONE $4::text)')
     const leadRows = await queryRows<Record<string, unknown>>(`
