@@ -22,11 +22,13 @@ export async function resolveBridgedCampaign(
   const { rows } = await db.query(
     `SELECT DISTINCT ON (ms.platform, ms.connection_id, ms.campaign_id)
        ms.campaign_id, ms.campaign_name
-     ${bridgeCampaignCandidatesSql('$1', '$2', '$3', '$4', '$5')}
+     ${bridgeCampaignCandidatesSql('$1', '$2', '$3', '$4', '$5', '$6')}
      ORDER BY ms.platform, ms.connection_id, ms.campaign_id, ms.period DESC,
               ms.synced_at DESC NULLS LAST, ms.id
      LIMIT 2`,
-    [clientId, tag, attr.utm_source ?? null, Boolean(attr.gclid || attr.gbraid || attr.wbraid), Boolean(attr.fbclid || attr.fbc)]
+    [clientId, tag, attr.utm_source ?? null,
+      Boolean(attr.gclid?.trim() || attr.gbraid?.trim() || attr.wbraid?.trim()),
+      Boolean(attr.fbclid?.trim() || attr.fbc?.trim()), Boolean(attr.ttclid?.trim())]
   )
   if (rows?.length !== 1) return unresolved
   return { campaignId: rows[0].campaign_id, campaignName: rows[0].campaign_name }

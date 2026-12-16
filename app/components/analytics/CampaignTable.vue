@@ -131,6 +131,14 @@ const apiQuery = computed(() => {
   return q
 })
 
+const agencyExportUrl = computed(() => {
+  if (props.apiBase !== '/api/agency/analytics') return null
+  const query = new URLSearchParams(apiQuery.value)
+  query.delete('limit')
+  query.delete('offset')
+  return `/api/agency/analytics/export?${query.toString()}`
+})
+
 const apiFetch = $fetch as <T = unknown>(request: string, options?: { query?: Record<string, unknown> }) => Promise<T>
 const data = ref<CampaignsResponse | null>(null)
 const status = ref<'idle' | 'pending' | 'success' | 'error'>('idle')
@@ -318,6 +326,16 @@ watch(search, () => {
             size="sm"
           />
         </div>
+        <UButton
+          v-if="agencyExportUrl"
+          :to="agencyExportUrl"
+          external
+          download
+          size="sm"
+          variant="outline"
+          icon="i-lucide-download"
+          label="Export campaigns"
+        />
         <UButton
           size="sm"
           variant="outline"

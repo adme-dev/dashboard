@@ -208,6 +208,45 @@ describe.skipIf(!url)('DriveAgent bridge PostgreSQL transactions', () => {
       ${leadPlatformForSourceSql('l')} = 'google_ads' AND campaign_id IS NULL)::int AS unconfirmed_google
       FROM leads l WHERE l.client_id = $1 AND l.submitted_at >= $2::timestamptz AND l.submitted_at < $2::timestamptz + INTERVAL '1 day'`, [clientId, occurred_at])).rows)
       .toEqual([{ total: 14, unconfirmed_google: 5 }])
+
+    const tikTok = randomUUID()
+    const inactive = randomUUID()
+    const unsupported = randomUUID()
+    await pool.query(`INSERT INTO social_connections VALUES ($2,$1,'tiktok','active',false),
+      ($3,$1,'google','disconnected',false), ($4,$1,'linkedin','active',false)`,
+    [clientId, tikTok, inactive, unsupported])
+    await pool.query(`INSERT INTO media_spend (client_id,connection_id,platform,campaign_id,campaign_name,period)
+      VALUES ($1,$2,'tiktok','300','Cross Platform Tag','2026-12'),
+             ($1,$3,'google_ads','301','Inactive Account','2026-12'),
+             ($1,$4,'linkedin','302','Unsupported Account','2026-12'),
+             ($1,$5,'google_ads','303','Cross Platform Tag','2026-12')`,
+    [clientId, tikTok, inactive, unsupported, google])
+    const examples: Array<[BridgeMessage['attribution'], string | null]> = [
+      [{ utm_source: 'tiktok', utm_campaign: 'Cross Platform Tag' }, '300'],
+      [{ ttclid: 'synthetic-tiktok-click', utm_campaign: 'Cross Platform Tag' }, '300'],
+      [{ ttclid: 'synthetic-tiktok-click' }, null],
+      [{ utm_source: 'tiktok', utm_campaign: '303' }, null],
+      [{ utm_source: 'tiktok', gclid: 'synthetic-google-click', utm_campaign: 'Cross Platform Tag' }, null],
+      [{ utm_campaign: 'Cross Platform Tag', ttclid: 'synthetic-tiktok-click', fbclid: 'synthetic-meta-click' }, null],
+      [{ utm_source: 'linkedin', utm_campaign: '303' }, null],
+      [{ utm_campaign: 'Cross Platform Tag' }, null],
+      [{ gclid: 'synthetic-google-click', utm_campaign: '301' }, null],
+      [{ utm_campaign: '302' }, null]
+    ]
+    for (const [attr, campaignId] of examples) {
+      const msg = enquiry(attr)
+      expect(await ingest(msg)).toBe('accepted')
+      const stored = await pool.query('SELECT campaign_id FROM leads WHERE source_lead_id = $1',
+        ['driveagent:' + dealerId + ':' + msg.enquiry_id])
+      expect(stored.rows).toEqual([{ campaign_id: campaignId }])
+    }
+    await pool.query('UPDATE media_spend SET campaign_name = \'Renamed TikTok\' WHERE campaign_id = \'300\'')
+    const tikTokReport = await pool.query(`
+      WITH campaigns AS (SELECT platform,campaign_id,campaign_name,connection_id
+        FROM media_spend WHERE client_id=$1 AND campaign_id='300')
+      SELECT count(*)::int AS total FROM campaigns c JOIN leads l ON l.client_id=$1
+        WHERE ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = c.connection_id')}`, [clientId])
+    expect(tikTokReport.rows).toEqual([{ total: 2 }])
   })
 
 })
