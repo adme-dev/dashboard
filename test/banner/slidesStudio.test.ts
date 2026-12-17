@@ -209,6 +209,55 @@ it('pastes an editable group across jobs with independent IDs, masks, paint orde
   expect(studio.activeLayers.value).toHaveLength(3)
 })
 
+it('pastes linked editable layers across three sizes on their matching slides and undoes them together', async () => {
+  const group = { id: 'artwork', name: 'Artwork' }
+  const [mask, artwork] = studio.activeLayers.value
+  Object.assign(mask!, { timelineGroup: group, isMask: true, maskTargetIds: [2, 99] })
+  Object.assign(artwork!, { timelineGroup: group, type: 'image', src: '/vehicle.png', zIndex: 3 })
+  studio.selectGroup(group.id)
+  const token = studio.copyLayer('tina')!
+  const canvasData = {
+    fb_sq: { slides: [{ id: 'square-1', name: 'Intro', duration: 6 }, { id: 'square-2', name: 'Offer', duration: 4 }], layers: [scene(10, 0, 10)] },
+    fb_story: { slides: [{ id: 'story-1', name: 'Intro', duration: 5 }, { id: 'story-2', name: 'Offer', duration: 5 }], layers: [scene(20, 0, 10)] },
+    custom_1920x1080: { slides: [{ id: 'wide-1', name: 'Intro', duration: 4 }, { id: 'wide-2', name: 'Offer', duration: 6 }], layers: [scene(30, 0, 10)] }
+  }
+  const sendLayerAdd = vi.fn()
+  vi.stubGlobal('useBannerRealtime', () => ({ sendLayerAdd }))
+  studio.loadProject({ id: 'destination', canvasData } as BannerProject)
+  studio.state.currentTime = 7
+  const before = studio.getCanvasData()
+  const selected = studio.pasteLayer('tina', token)!
+  const boards = Object.values(studio.state.sets)
+  const pasted = boards.map(board => board.layers.slice(1))
+  expect(pasted.map(layers => layers.length)).toEqual([2, 2, 2])
+  expect(new Set(pasted.flat().map(layer => layer.id)).size).toBe(6)
+  expect(new Set(pasted.map(layers => layers[1]!.timelineGroup!.id)).size).toBe(3)
+  expect(new Set(pasted.map(layers => layers[1]!.linkId)).size).toBe(1)
+  expect(selected.linkId).toBeTruthy()
+  expect(pasted.map(layers => layers[1]!.slideId)).toEqual(['square-2', 'story-2', 'wide-2'])
+  for (const [localMask, localArtwork] of pasted) {
+    expect(localMask!.maskTargetIds).toEqual([localArtwork!.id])
+    expect(localArtwork!.src).toBe('/vehicle.png')
+  }
+  expect(studio.state.activeKey).toBe('fb_sq')
+  expect(studio.selectedGroup.value?.id).toBe(selected.timelineGroup?.id)
+  expect(sendLayerAdd.mock.calls.map(([, key]) => key)).toEqual(['fb_sq', 'fb_sq', 'fb_story', 'fb_story', 'custom_1920x1080', 'custom_1920x1080'])
+  const after = studio.getCanvasData()
+  studio.undo()
+  expect(studio.getCanvasData()).toEqual(before)
+  studio.redo()
+  expect(studio.getCanvasData()).toEqual(after)
+  vi.stubGlobal('$fetch', vi.fn(async () => ({})))
+  await studio.saveProject()
+  studio.loadProject({ id: 'destination', canvasData: after } as BannerProject)
+  expect(studio.getCanvasData()).toEqual(after)
+
+  studio.setLayoutView('single', 'fb_story')
+  const single = studio.pasteLayer('tina', token)!
+  expect(single.linkId).toBeUndefined()
+  expect(Object.values(studio.state.sets).map(board => board.layers.length)).toEqual([3, 5, 3])
+})
+
 it('replaces a legacy photo background across matching layouts in one undo while preserving layout-specific crop and timing', () => {
   vi.stubGlobal('useBannerRealtime', () => ({ isLayerLockedByOther: () => false, sendLayerUpdate: vi.fn() }))
   for (const board of Object.values(studio.state.sets)) {
