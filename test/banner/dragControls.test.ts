@@ -10,7 +10,7 @@ import VideoLayer from '../../app/components/banner/layers/Video.client.vue'
 import Position from '../../app/components/banner/inspector/Position.vue'
 import { buildBannerHTML } from '../../app/utils/banner-html-builder'
 import { useBannerTimeline as createTimelineController } from '../../app/composables/useBannerTimeline'
-import type { Layer } from '../../app/types/banner-studio'
+import type { BannerProject, Layer } from '../../app/types/banner-studio'
 
 let studio: ReturnType<typeof import('../../app/composables/useBannerStudio')['useBannerStudio']>
 let useKeyboard: typeof import('../../app/composables/useBannerKeyboard')['useBannerKeyboard']
@@ -90,6 +90,32 @@ afterEach(() => {
   app?.unmount()
   app = undefined
   host.remove()
+})
+
+it('handles regular copy and paste across all three layouts and respects Single edit', () => {
+  const source = { ...layer(), type: 'image', src: '/clip.png' } as Layer
+  studio.loadProject({
+    id: 'clipboard-test', canvasData: {
+      fb_sq: { layers: [source] },
+      fb_story: { layers: [] },
+      custom_1920x1080: { layers: [] }
+    }
+  } as BannerProject)
+  studio.selectLayer(source.id)
+  mount(Artboard, { formatKey: 'fb_sq', isActive: true })
+  const clipboardData = new DataTransfer()
+  window.dispatchEvent(new ClipboardEvent('copy', { clipboardData, cancelable: true }))
+  expect(clipboardData.getData('text/plain')).toMatch(/^xeroflow:banner-layers:/)
+  window.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+  const pasted = Object.values(studio.state.sets).map(board => board.layers.at(-1)!)
+  expect(pasted.map(layer => layer.src)).toEqual(['/clip.png', '/clip.png', '/clip.png'])
+  expect(pasted[0]!.id).not.toBe(source.id)
+  expect(pasted.map(layer => layer.linkId)).toEqual(Array(3).fill(pasted[0]!.linkId))
+  expect(pasted[0]!.linkId).toBeTruthy()
+
+  studio.setLayoutView('single', 'fb_story')
+  window.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+  expect(Object.values(studio.state.sets).map(board => board.layers.length)).toEqual([2, 2, 1])
 })
 
 it.each(['image', 'video'] as const)('edits the %s blend mode and exports the selected value', async (type) => {

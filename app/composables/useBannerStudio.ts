@@ -202,12 +202,35 @@ export function useBannerStudio() {
       })
       return added!
     }
-    const slide = !soundtrack && (board?.slides?.length || activeSlides.value.length > 1) ? currentSlide.value : undefined
-    const sequenceEnd = activeSlides.value.at(-1)?.end ?? state.duration
+    const slide = board?.slides?.length || activeSlides.value.length > 1 ? currentSlide.value : undefined
+    const layer = buildInsertedLayer(partial, activeLayers.value, activeSlides.value, slide)
+
+    if (!state.sets[state.activeKey]) {
+      state.sets[state.activeKey] = { layers: [] }
+    }
+    state.sets[state.activeKey].layers.push(layer)
+    setPrimaryLayer(layer.id)
+    state.isDirty = true
+    pushUndo({ type: 'addLayer', before: null, after: { ...layer } })
+
+    // Broadcast to collaborators
+    try { useBannerRealtime().sendLayerAdd(layer, state.activeKey) } catch {}
+
+    return layer
+  }
+
+  function buildInsertedLayer(
+    partial: Partial<Layer>,
+    existingLayers: Layer[],
+    ranges: ReturnType<typeof slideRanges>,
+    slide?: ReturnType<typeof slideRanges>[number]
+  ) {
+    const soundtrack = partial.type === 'audio' && partial.audioAcrossSlides
+    const sequenceEnd = ranges.at(-1)?.end ?? state.duration
     const soundtrackStart = soundtrack ? Math.max(0, Math.min(sequenceEnd - 0.1, partial.startTime ?? 0)) : 0
     const layer = migrateLayer({
-      ...(slide ? { slideId: slide.id, startTime: slide.start, endTime: slide.end, clipToPresence: true } : {}),
-      zIndex: activeLayers.value.length ? Math.max(0, ...activeLayers.value.filter(l => !l.slideTransitionFor).map(l => l.zIndex)) + 1 : 1,
+      ...(!soundtrack && slide ? { slideId: slide.id, startTime: slide.start, endTime: slide.end, clipToPresence: true } : {}),
+      zIndex: existingLayers.length ? Math.max(0, ...existingLayers.filter(l => !l.slideTransitionFor).map(l => l.zIndex)) + 1 : 1,
       opacity: 1,
       x: 0,
       y: 0,
@@ -223,23 +246,12 @@ export function useBannerStudio() {
       } : {}),
       id: partial.id ?? nextId(),
     })
-    if (slide) {
+    if (slide && !soundtrack) {
       const localStart = partial.slideId ? 0 : partial.startTime ?? partial.delay ?? 0
       const start = slide.start + Math.min(Math.max(0, localStart), Math.max(0, slide.duration - 0.1))
       const end = partial.endTime === undefined ? slide.end : Math.min(slide.end, start + Math.max(0.1, partial.endTime - (partial.startTime || 0)))
       Object.assign(layer, retimeLayerPresence(layer, start, end), { slideId: slide.id, clipToPresence: true })
     }
-
-    if (!state.sets[state.activeKey]) {
-      state.sets[state.activeKey] = { layers: [] }
-    }
-    state.sets[state.activeKey].layers.push(layer)
-    setPrimaryLayer(layer.id)
-    state.isDirty = true
-    pushUndo({ type: 'addLayer', before: null, after: { ...layer } })
-
-    // Broadcast to collaborators
-    try { useBannerRealtime().sendLayerAdd(layer, state.activeKey) } catch {}
 
     return layer
   }
@@ -1120,40 +1132,68 @@ export function useBannerStudio() {
   function pasteLayer(owner: string | null = null, token?: string) {
     const copied = readBannerLayers(owner, token)
     if (!copied?.layers.length || !state.project || !state.sets[state.activeKey]) return
-    const layers: Layer[] = JSON.parse(JSON.stringify(copied.layers))
-    const ids = new Map(layers.map(layer => [layer.id, nextId()]))
-    const groups = new Map<string, string>()
-    const sameCanvas = copied.projectId === state.project.id && copied.format === state.activeKey
-    const offset = sameCanvas ? 20 : 0
-    const format = resolveBannerFormat(state.activeKey)
-    const minX = Math.min(...layers.map(layer => layer.x))
-    const minY = Math.min(...layers.map(layer => layer.y))
-    const dx = format && minX + offset >= format.w ? -minX : offset
-    const dy = format && minY + offset >= format.h ? -minY : offset
-    let z = Math.max(0, ...activeLayers.value.filter(l => !l.slideTransitionFor).map(l => l.zIndex))
+    const activeKey = state.activeKey
+    const keys = state.layoutView === 'all' ? state.setKeys : [activeKey]
+    const slideIndex = Math.max(0, activeSlides.value.findIndex(slide => slide.id === currentSlide.value?.id))
+    const links = new Map(copied.layers.map(layer => [layer.id, keys.length > 1 ? `paste:${crypto.randomUUID()}` : undefined]))
+    const minX = Math.min(...copied.layers.map(layer => layer.x))
+    const minY = Math.min(...copied.layers.map(layer => layer.y))
+    const added: Array<{ key: string, layer: Layer }> = []
     let pasted: Layer | undefined
     withCanvasUndo(() => {
-      for (const layer of layers) {
-        if (layer.timelineGroup) {
-          const { id, name } = layer.timelineGroup
-          if (!groups.has(id)) groups.set(id, crypto.randomUUID())
-          layer.timelineGroup = { id: groups.get(id)!, name }
+      for (const key of keys) {
+        const board = state.sets[key]
+        const ranges = slideRanges(resolveSlides(board))
+        const sameCanvas = copied.projectId === state.project?.id && copied.format === key
+        const offset = sameCanvas ? 20 : 0
+        const format = resolveBannerFormat(key)
+        const dx = format && minX + offset >= format.w ? -minX : offset
+        const dy = format && minY + offset >= format.h ? -minY : offset
+        const ids = new Map(copied.layers.map(layer => [layer.id, nextId()]))
+        const groups = new Map<string, string>()
+        const isSequence = ranges.length > 1 || !!board.slides?.length
+        if (!board.slides?.length && (isSequence || copied.layers.some(layer => layer.type === 'audio' && layer.audioAcrossSlides))) {
+          board.slides = resolveSlides(board)
         }
-        if (layer.maskTargetIds) layer.maskTargetIds = layer.maskTargetIds.flatMap(id => ids.has(id) ? [ids.get(id)!] : [])
-        if (layer.effectOrigin) {
-          const source = ids.get(layer.effectOrigin.sourceLayerId)
-          if (source !== undefined) layer.effectOrigin.sourceLayerId = source
-          else delete layer.effectOrigin
+        const slide = isSequence ? ranges[Math.min(slideIndex, ranges.length - 1)] : undefined
+        const layers: Layer[] = JSON.parse(JSON.stringify(copied.layers))
+        for (const layer of layers) {
+          if (layer.timelineGroup) {
+            const { id, name } = layer.timelineGroup
+            if (!groups.has(id)) groups.set(id, crypto.randomUUID())
+            layer.timelineGroup = { id: groups.get(id)!, name }
+          }
+          if (layer.maskTargetIds) layer.maskTargetIds = layer.maskTargetIds.flatMap(id => ids.has(id) ? [ids.get(id)!] : [])
+          if (layer.effectOrigin) {
+            const source = ids.get(layer.effectOrigin.sourceLayerId)
+            if (source !== undefined) layer.effectOrigin.sourceLayerId = source
+            else delete layer.effectOrigin
+          }
+          delete layer.linkId
+          const linkId = links.get(layer.id)
+          const inserted = buildInsertedLayer({
+            ...layer,
+            id: ids.get(layer.id),
+            ...(linkId ? { linkId } : {}),
+            name: layer.name + ' paste',
+            x: layer.x + dx,
+            y: layer.y + dy
+          }, board.layers, ranges, slide)
+          board.layers.push(inserted)
+          added.push({ key, layer: inserted })
+          if (key === activeKey) pasted = inserted
         }
-        delete layer.linkId
-        pasted = addLayer({ ...layer, id: ids.get(layer.id), name: layer.name + ' paste',
-          x: layer.x + dx, y: layer.y + dy, zIndex: ++z })
+        if (key === activeKey) {
+          if (copied.grouped && groups.size === 1) selectGroup([...groups.values()][0]!)
+          else {
+            state.selectedGroupId = null
+            setPrimaryLayer(pasted!.id, [...ids.values()])
+          }
+        }
       }
     })
-    if (copied.grouped && groups.size === 1) selectGroup([...groups.values()][0]!)
-    else {
-      state.selectedGroupId = null
-      setPrimaryLayer(pasted!.id, [...ids.values()])
+    for (const { key, layer } of added) {
+      try { useBannerRealtime().sendLayerAdd(layer, key) } catch {}
     }
     return pasted
   }
