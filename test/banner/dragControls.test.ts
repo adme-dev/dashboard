@@ -10,7 +10,7 @@ import VideoLayer from '../../app/components/banner/layers/Video.client.vue'
 import Position from '../../app/components/banner/inspector/Position.vue'
 import { buildBannerHTML } from '../../app/utils/banner-html-builder'
 import { useBannerTimeline as createTimelineController } from '../../app/composables/useBannerTimeline'
-import type { Layer } from '../../app/types/banner-studio'
+import type { BannerProject, Layer } from '../../app/types/banner-studio'
 
 let studio: ReturnType<typeof import('../../app/composables/useBannerStudio')['useBannerStudio']>
 let useKeyboard: typeof import('../../app/composables/useBannerKeyboard')['useBannerKeyboard']
@@ -90,6 +90,32 @@ afterEach(() => {
   app?.unmount()
   app = undefined
   host.remove()
+})
+
+it('handles regular copy and paste across all three layouts and respects Single edit', () => {
+  const source = { ...layer(), type: 'image', src: '/clip.png' } as Layer
+  studio.loadProject({
+    id: 'clipboard-test', canvasData: {
+      fb_sq: { layers: [source] },
+      fb_story: { layers: [] },
+      custom_1920x1080: { layers: [] }
+    }
+  } as BannerProject)
+  studio.selectLayer(source.id)
+  mount(Artboard, { formatKey: 'fb_sq', isActive: true })
+  const clipboardData = new DataTransfer()
+  window.dispatchEvent(new ClipboardEvent('copy', { clipboardData, cancelable: true }))
+  expect(clipboardData.getData('text/plain')).toMatch(/^xeroflow:banner-layers:/)
+  window.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+  const pasted = Object.values(studio.state.sets).map(board => board.layers.at(-1)!)
+  expect(pasted.map(layer => layer.src)).toEqual(['/clip.png', '/clip.png', '/clip.png'])
+  expect(pasted[0]!.id).not.toBe(source.id)
+  expect(pasted.map(layer => layer.linkId)).toEqual(Array(3).fill(pasted[0]!.linkId))
+  expect(pasted[0]!.linkId).toBeTruthy()
+
+  studio.setLayoutView('single', 'fb_story')
+  window.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+  expect(Object.values(studio.state.sets).map(board => board.layers.length)).toEqual([2, 2, 1])
 })
 
 it.each(['image', 'video'] as const)('edits the %s blend mode and exports the selected value', async (type) => {
@@ -508,6 +534,45 @@ describe('canvas resize handles', () => {
     await Vue.nextTick()
     expect(overlay.style.transform).toBe('')
   })
+  it.each([
+    ['tl', -11, -8.8, -10, 0], ['tc', 0, -8.8, 15, 0],
+    ['tr', 11, -8.8, 40, 0], ['ml', -11, 0, -10, 20],
+    ['mr', 11, 0, 40, 20], ['bl', -11, 8.8, -10, 40],
+    ['bc', 0, 8.8, 15, 40], ['br', 11, 8.8, 40, 40]
+  ] as const)('keeps proportions and the opposite anchor when Shift-resizing %s', (handle, dx, dy, x, y) => {
+    Object.assign(layer(), { type: 'rect' })
+    studio.state.snapToGrid = false
+    mount(Artboard, { formatKey: 'mrec', isActive: true })
+    host.querySelector(`[data-resize-handle="${handle}"]`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: dx, clientY: dy, shiftKey: true }))
+    expect(layer().w).toBeCloseTo(150)
+    expect(layer().h).toBeCloseTo(120)
+    expect(layer().x).toBeCloseTo(x)
+    expect(layer().y).toBeCloseTo(y)
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    studio.undo()
+    expect(layer()).toMatchObject({ x: 40, y: 40, w: 100, h: 80 })
+  })
+
+  it('keeps the ratio with grid snapping and responds to releasing Shift during a drag', () => {
+    studio.state.snapToGrid = true
+    studio.state.gridSize = 10
+    mount(Artboard, { formatKey: 'mrec', isActive: true })
+    try {
+      host.querySelector('[data-resize-handle="mr"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 3.9, shiftKey: true }))
+      expect(layer()).toMatchObject({ w: 120, h: 96, x: 40, y: 32 })
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: -100, shiftKey: true }))
+      expect(layer().w / layer().h).toBeCloseTo(100 / 80)
+      expect(layer().h).toBeCloseTo(10)
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 3.9 }))
+      expect(layer()).toMatchObject({ w: 120, h: 80, x: 40, y: 40 })
+    } finally {
+      window.dispatchEvent(new MouseEvent('mouseup'))
+      studio.state.snapToGrid = false
+    }
+  })
+
   it.each(['tl', 'tc', 'tr', 'ml', 'mr', 'bl', 'bc', 'br'])('resizes %s at canvas zoom and supports undo', async (handle) => {
     mount(Artboard, { formatKey: 'mrec', isActive: true })
     await Vue.nextTick()
