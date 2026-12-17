@@ -174,7 +174,7 @@ jobs:
       - name: DriveAgent bridge PostgreSQL transactions
         run: |
           psql postgresql://page_studio_test@127.0.0.1:5432/page_studio_checkpoint_cas_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE driveagent_bridge_test'
-          pnpm exec vitest run test/integration/driveagentBridge.database.test.ts test/ai/driveagentBridge.test.ts
+          pnpm exec vitest run test/integration/driveagentBridge.database.test.ts test/integration/northernKiaAttributionRepair.database.test.ts test/integration/agencyCampaignCsvParity.database.test.ts test/ai/driveagentBridge.test.ts
         env:
           DRIVEAGENT_BRIDGE_TEST_DATABASE_URL: postgresql://page_studio_test@127.0.0.1:5432/driveagent_bridge_test
 

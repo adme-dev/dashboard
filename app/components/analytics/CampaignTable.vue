@@ -54,6 +54,7 @@ interface CampaignRow {
   costPerConversion: number | null
   conversionRate: number | null
   leadCount?: number
+  nativeLeadCount?: number
   costPerLead?: number | null
   reach?: number | null
   costPerResult?: number | null
@@ -128,6 +129,14 @@ const apiQuery = computed(() => {
   if (search.value.trim()) q.search = search.value.trim()
   if (props.runningOnly) q.runningOnly = 'true'
   return q
+})
+
+const agencyExportUrl = computed(() => {
+  if (props.apiBase !== '/api/agency/analytics') return null
+  const query = new URLSearchParams(apiQuery.value)
+  query.delete('limit')
+  query.delete('offset')
+  return `/api/agency/analytics/export?${query.toString()}`
 })
 
 const apiFetch = $fetch as <T = unknown>(request: string, options?: { query?: Record<string, unknown> }) => Promise<T>
@@ -291,7 +300,7 @@ function leadLinkForCampaign(row: CampaignRow): string {
 }
 
 function hasLeads(row: CampaignRow): boolean {
-  return Number(row.leadCount || 0) > 0
+  return Number(row.nativeLeadCount ?? row.leadCount ?? 0) > 0
 }
 
 // Reset page on search change
@@ -317,6 +326,16 @@ watch(search, () => {
             size="sm"
           />
         </div>
+        <UButton
+          v-if="agencyExportUrl"
+          :to="agencyExportUrl"
+          external
+          download
+          size="sm"
+          variant="outline"
+          icon="i-lucide-download"
+          label="Export campaigns"
+        />
         <UButton
           size="sm"
           variant="outline"
@@ -548,7 +567,7 @@ watch(search, () => {
                     size="xs"
                     variant="outline"
                     icon="i-lucide-inbox"
-                    label="View leads"
+                    label="View platform leads"
                     class="shrink-0"
                     @click.stop
                   />

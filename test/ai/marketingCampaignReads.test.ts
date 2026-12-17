@@ -24,7 +24,8 @@ it('conflicting_connection_map_does_not_expand_canonical_scope', async () => {
   await readCampaignAnalytics(scope, { ...query, clientId: 'a' })
   const sql = db.queryRowsFresh.mock.calls[0][0]
   expect(sql).toMatch(/ms.client_id = \$\d/)
-  expect(sql).not.toContain('sc.client_id')
+  expect(sql.split('), authorized_media AS')[0]).not.toContain('sc.client_id')
+  expect(sql).toContain('sc.client_id = ms.client_id')
 })
 it('campaign_name_fallback_account_collision_is_ambiguous_before_limit', async () => {
   await readCampaignAnalytics(scope, { ...query, search: 'one-account-name' })

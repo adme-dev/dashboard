@@ -27,6 +27,7 @@ const mockQueryOneFresh = vi.fn()
 const mockQueryRowsFresh = vi.fn()
 const USER_ID = '11111111-1111-4111-8111-111111111111'
 const CLIENT_ID = '22222222-2222-4222-8222-222222222222'
+const context = { cloudflare: { env: { GOD_MODE_DISABLED: 'false', MCP_MARKETING_STAFF_GRANTS: '' } } }
 
 vi.mock('~~/server/utils/auth', () => ({
   requireAuth: (...args: unknown[]) => mockRequireAuth(...args)
@@ -76,6 +77,7 @@ describe('agency analytics lead metrics', () => {
       if (sql.includes('user_role = \'owner\'')) return Promise.resolve(null)
       if (sql.includes('FROM team_members')) return Promise.resolve({ role: 'media_buyer', custom_role_id: null })
       if (sql.includes('FROM custom_roles')) return Promise.resolve({ permission_groups: ['MEDIA_BUYING'], is_read_only: false })
+      if (sql.includes('SELECT c.id FROM agency_clients')) return Promise.resolve(params[0] === CLIENT_ID ? { id: CLIENT_ID } : null)
       if (sql.includes('FROM xero_org_connection')) return Promise.resolve({ tenant_id: 'tenant-1' })
       return mockQueryOne(sql, params)
     })
@@ -207,11 +209,13 @@ describe('agency analytics lead metrics', () => {
         lead_contacted_count: '2',
         lead_qualified_count: '1',
         lead_won_count: '1',
-        lead_lost_count: '1'
+        lead_lost_count: '1',
+        cost_per_lead: '25'
       }
     ])
 
     const csv = await exportHandler({
+      context,
       query: { startDate: '2026-05-01', endDate: '2026-05-27' }
     })
 
@@ -221,5 +225,66 @@ describe('agency analytics lead metrics', () => {
     expect(sql).toContain('FROM leads l')
     expect(sql).toContain('l.is_test = false')
     expect(sql).not.toContain('destination_type = \'portal\'')
+  })
+  it('shares date, filter, scoped media and masking logic between campaign rows and CSV', async () => {
+    const query = {
+      startDate: '2026-12-01', endDate: '2026-12-07', clientId: CLIENT_ID, platform: 'google',
+      search: 'Stock%', showInactive: 'true', sortBy: 'cost_per_lead', sortDir: 'asc'
+    }
+    const ambiguousRow = {
+      campaign_name: 'Fixture', campaign_id: '100', platform: 'google_ads', client_id: CLIENT_ID,
+      client_name: 'Client One', account_ambiguous: true, spend: '80', budget: '140',
+      impressions: '600', clicks: '99', conversions: '4', revenue: '0',
+      lead_count: '17', lead_qualified_count: '5', cost_per_lead: '4.705',
+      export_breakdowns: [{ dimension_type: 'age', dimension_value: '25–34', spend: 15, clicks: 5 }]
+    }
+    mockQueryRows.mockImplementation(async (sql: string) => sql.includes('WITH scoped_media AS') ? [ambiguousRow] : [])
+    const table = await campaignsHandler({ context, query })
+    const csv = await exportHandler({ context, query: { ...query, includeBreakdowns: 'true' } })
+    expect(table.campaigns[0]).toMatchObject({ leadCount: null, leadQualifiedCount: null, costPerLead: null, conversions: 4 })
+    expect(csv.split('\r\n')[1]?.split(',').slice(6, 15)).toEqual(['99', '', '', '', '', '', '', '', '4'])
+    expect(csv).toContain('Google Ads,Fixture,age,25–34,15.00')
+    const [tableQuery, exportQuery] = mockQueryRows.mock.calls.filter(([sql]) => sql.includes('WITH scoped_media AS'))
+    expect(exportQuery[1].slice(0, -2)).toEqual(tableQuery[1].slice(0, -2))
+    expect(exportQuery[1]).toContainEqual(['google_ads'])
+    expect(exportQuery[1]).toContain('%Stock\\%%')
+    expect(exportQuery[1].at(-2)).toBeNull()
+    for (const [sql] of [tableQuery, exportQuery]) {
+      expect(sql).toContain('FROM authorized_media am')
+      expect(sql).toContain('NOT account_scope.account_ambiguous')
+      expect(sql).toContain('l.submitted_at >= $1::date')
+      expect(sql).toContain('l.submitted_at < ($2::date + INTERVAL')
+    }
+    expect(exportQuery[0]).toContain('media_spend_id = ANY(c.breakdown_spend_ids)')
+  })
+
+  it('denies staff without reporting permission and refuses clients outside assignments', async () => {
+    const window = { startDate: '2026-12-01', endDate: '2026-12-07' }
+    const deniedClient = '33333333-3333-4333-8333-333333333333'
+    for (const handler of [campaignsHandler, exportHandler]) {
+      await expect(handler({ context, query: { ...window, clientId: deniedClient } })).rejects.toMatchObject({ statusCode: 404 })
+      await expect(handler({ context, query: { ...window, startDate: '2026-02-30' } })).rejects.toMatchObject({ statusCode: 400 })
+    }
+    mockQueryOneFresh.mockImplementation(async (sql: string) => {
+      if (sql.includes('user_role = \'owner\'')) return null
+      if (sql.includes('FROM team_members')) return { role: 'producer', custom_role_id: null }
+      if (sql.includes('FROM custom_roles')) return { permission_groups: ['CREATIVE'], is_read_only: false }
+      return null
+    })
+    for (const handler of [campaignsHandler, exportHandler]) {
+      await expect(handler({ context, query: window })).rejects.toMatchObject({ statusCode: 403 })
+    }
+    expect(mockQueryRows).not.toHaveBeenCalled()
+  })
+
+  it('returns no campaign details or breakdowns for permitted staff with no assignments', async () => {
+    mockQueryRowsFresh.mockResolvedValue([])
+    const query = { startDate: '2026-12-01', endDate: '2026-12-07', includeBreakdowns: 'true' }
+    expect(await campaignsHandler({ context, query })).toMatchObject({ campaigns: [], total: 0 })
+    const csv = await exportHandler({ context, query })
+    expect(csv.split('\r\n')).toHaveLength(1)
+    expect(csv).not.toContain('Breakdowns')
+    expect(mockQueryRowsFresh.mock.calls.every(([sql]) => sql.includes('client_team_assignments'))).toBe(true)
+    expect(mockQueryRows).not.toHaveBeenCalled()
   })
 })

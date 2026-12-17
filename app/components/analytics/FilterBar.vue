@@ -48,17 +48,6 @@ const selectedPlatforms = computed({
   get: () => filters.value.platforms,
   set: (v: string[]) => updateFilters({ platforms: v })
 })
-
-const exportUrl = computed(() => {
-  const params = new URLSearchParams({
-    startDate: filters.value.startDate,
-    endDate: filters.value.endDate
-  })
-  if (filters.value.platforms.length) params.set('platform', filters.value.platforms.join(','))
-  const clientId = props.lockedClientId || filters.value.clientId
-  if (clientId) params.set('clientId', clientId)
-  return `/api/agency/analytics/export?${params.toString()}`
-})
 </script>
 
 <template>
@@ -118,19 +107,5 @@ const exportUrl = computed(() => {
       value-key="value"
       :disabled="Boolean(lockedClientId)"
     />
-
-    <!-- Export -->
-    <div class="ml-auto">
-      <UButton
-        icon="i-lucide-download"
-        label="Export CSV"
-        size="sm"
-        variant="soft"
-        color="neutral"
-        :to="exportUrl"
-        external
-        target="_blank"
-      />
-    </div>
   </div>
 </template>

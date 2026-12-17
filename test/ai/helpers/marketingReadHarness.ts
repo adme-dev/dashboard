@@ -114,7 +114,7 @@ export function resetHarness() {
       return scopedRows(sql, params, [{ client_id: B, status: 'new', source: 'meta', count: 9000 }, { client_id: A, status: 'new', source: 'meta', count: 1 }], 'l.client_id')
     }
     assertScoped(sql, params)
-    if (sql.includes('FALSE')) return []
+    if (hasDeniedScope(sql)) return []
     if (sql.includes('campaign_search_term_snapshots term')) {
       expect(sql).toContain('JOIN campaign_search_term_syncs sync')
       expect(sql).toContain('JOIN media_spend ms')
@@ -177,8 +177,13 @@ export function resetHarness() {
     throw Error(`Unhandled rows SQL: ${sql.slice(0, 90)}`)
   })
 }
+// Empty client scope emits a standalone FALSE predicate. CASE ... ELSE FALSE is data.
+function hasDeniedScope(sql: string): boolean {
+  return /\b(?:WHERE|AND)\s+FALSE(?=\s+(?:AND|GROUP BY|ORDER BY|LIMIT)\b|\s*(?:\)|$))/.test(sql)
+}
+
 export function scopedRows<T extends Record<string, any>>(sql: string, params: any[], rows: T[], column = 'ms.client_id', field = 'client_id'): T[] {
-  if (sql.includes('FALSE')) return []
+  if (hasDeniedScope(sql)) return []
   const match = sql.match(new RegExp(`${column.replace('.', '\\.')} = ANY\\(\\$(\\d+)::uuid\\[\\]\\)`))
   // Deliberately return all seeded rows when the predicate is absent, so a bad query leaks B.
   const ids = match ? params[Number(match[1]) - 1] : null
@@ -186,7 +191,7 @@ export function scopedRows<T extends Record<string, any>>(sql: string, params: a
   return rows.filter(row => (!ids || ids.includes(row[field])) && (!exact || params[Number(exact[1]) - 1] === row[field]))
 }
 function assertScoped(sql: string, params: any[], column = 'ms.client_id') {
-  if (sql.includes('FALSE')) return
+  if (hasDeniedScope(sql)) return
   expect(sql).toContain(`${column} = ANY(`)
   expect(params).toContainEqual(fixture.context.assistantScope.assignedClientIds)
   expect(sql.indexOf(`${column} = ANY(`)).toBeLessThan(sql.lastIndexOf('LIMIT') < 0 ? sql.length : sql.lastIndexOf('LIMIT'))

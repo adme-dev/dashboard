@@ -120,6 +120,25 @@ describe('portal analytics lead metrics', () => {
     expect(sql).toContain('ORDER BY lead_count DESC')
   })
 
+  it('shares verified bridge matching between the campaign table and CSV while retaining provider totals', async () => {
+    const query = { startDate: '2026-12-01', endDate: '2026-12-07', platform: 'google_ads' }
+    mockQueryRows.mockResolvedValue([{
+      campaign_id: '100', campaign_name: 'Fixture', platform: 'google_ads', spend: '80',
+      clicks: '304', impressions: '400', conversions: '0', google_form_leads: '3',
+      lead_count: '1', native_lead_count: '0'
+    }])
+
+    const result = await campaignsHandler({ query })
+    const csv = await exportHandler({ query })
+    expect(result.campaigns[0]).toMatchObject({ leadCount: 1, nativeLeadCount: 0, platformLeadCount: 3, conversions: 0 })
+    expect(csv).toContain('Google Ads,Fixture,80.00,400,304,1,')
+    const scopes = mockQueryRows.mock.calls.map(([sql]) =>
+      String(sql).match(/l.source = 'driveagent'[\s\S]+?ms.client_id = l.client_id/)?.[0])
+    expect(scopes).toHaveLength(2)
+    expect(scopes[0]).toContain('utm_campaign')
+    expect(scopes[0]).toBe(scopes[1])
+  })
+
   it('adds portal-visible lead totals to analytics overview', async () => {
     mockQueryRows
       .mockResolvedValueOnce([

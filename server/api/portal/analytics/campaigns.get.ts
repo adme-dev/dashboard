@@ -11,7 +11,7 @@ import { dailySpendWindow, computeMetrics, computePlatformLeadMetrics, toNum, to
 import {
   PORTAL_LEAD_STATUS_SELECT,
   PORTAL_VISIBLE_LEADS_EXISTS,
-  leadSourceForPlatformSql
+  leadMatchesCampaignSql
 } from '~~/server/utils/leads/portalAnalytics'
 
 const ALLOWED_SORT = ['spend', 'impressions', 'clicks', 'conversions', 'revenue', 'campaign_name', 'platform', 'lead_count', 'cost_per_lead', 'reach', 'cost_per_result', 'end_date'] as const
@@ -127,6 +127,7 @@ export default defineEventHandler(async (event) => {
           ms.campaign_id,
           (array_agg(ms.campaign_name ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_name,
           ms.platform,
+          ARRAY_AGG(DISTINCT ms.connection_id) AS connection_ids,
           (array_agg(ms.campaign_type ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_type,
           (array_agg(ms.campaign_status ORDER BY ds.spend_date DESC, ms.synced_at DESC NULLS LAST, ms.id))[1] AS campaign_status,
           SUM(ds.spend) as spend,
@@ -158,6 +159,7 @@ export default defineEventHandler(async (event) => {
         pm.google_call_clicks,
         pm.google_directions,
         COALESCE(la.lead_count, 0) AS lead_count,
+        COALESCE(la.native_lead_count, 0) AS native_lead_count,
         COALESCE(la.lead_new_count, 0) AS lead_new_count,
         COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
         COALESCE(la.lead_qualified_count, 0) AS lead_qualified_count,
@@ -176,17 +178,13 @@ export default defineEventHandler(async (event) => {
         WHERE ms2.id = ANY(c.media_spend_ids)
       ) pm ON TRUE
       LEFT JOIN LATERAL (
-        SELECT ${PORTAL_LEAD_STATUS_SELECT}
+        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS native_lead_count
         FROM leads l
         WHERE l.client_id = $3
           AND l.deleted_at IS NULL
           AND l.submitted_at >= ($${leadStartIdx}::timestamp AT TIME ZONE $${timezoneIdx}::text)
           AND l.submitted_at < (($${leadEndIdx}::date + 1)::timestamp AT TIME ZONE $${timezoneIdx}::text)
-          AND l.source = ${leadSourceForPlatformSql('c')}
-          AND (
-            (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
-            OR (c.campaign_id IS NULL AND c.campaign_name IS NOT NULL AND l.campaign_name = c.campaign_name)
-          )
+          AND ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = ANY(c.connection_ids)')}
           AND ${PORTAL_VISIBLE_LEADS_EXISTS}
       ) la ON TRUE
       ORDER BY ${sortBy === 'cost_per_lead' ? 'cost_per_lead' : sortBy} ${sortDir} NULLS LAST
@@ -235,6 +233,7 @@ export default defineEventHandler(async (event) => {
         bidStrategy: r.bid_strategy || null,
         budgetType: r.budget_type || null,
         leadCount: Number(r.lead_count || 0),
+        nativeLeadCount: Number(r.native_lead_count || 0),
         leadNewCount: Number(r.lead_new_count || 0),
         leadContactedCount: Number(r.lead_contacted_count || 0),
         leadQualifiedCount: Number(r.lead_qualified_count || 0),

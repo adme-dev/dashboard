@@ -7,19 +7,51 @@ import { computeMetrics, computePlatformLeadMetrics, toNum, toDateOnly, ANALYTIC
 import { buildCampaignDeepLink } from '~~/server/utils/platformDeepLinks'
 import {
   PORTAL_LEAD_STATUS_SELECT,
-  leadSourceForPlatformSql
+  leadMatchesCampaignSql,
+  leadPlatformForSourceSql
 } from '~~/server/utils/leads/portalAnalytics'
 import { scoreCampaignHealth } from '~~/server/utils/campaignHealth'
-import { buildCampaignBudgetIdentity } from '~~/server/utils/campaignBudgetIdentity'
+import { normalizeBudgetPlatform, buildCampaignBudgetIdentity } from '~~/server/utils/campaignBudgetIdentity'
 
 const ALLOWED_SORT = ['spend', 'budget', 'impressions', 'clicks', 'conversions', 'revenue', 'campaign_name', 'platform', 'lead_count', 'cost_per_lead', 'reach', 'cost_per_result', 'end_date', 'health_score'] as const
 
 export type CampaignReadQuery = { startDate: string, endDate: string, clientId?: string, clientName?: string, platforms?: string[], search?: string, showInactive: boolean, sortBy: string, sortDir: 'ASC' | 'DESC', limit: number, offset: number }
-export async function readCampaignAnalytics(scope: MarketingReadScope, query: CampaignReadQuery) {
+export function parseCampaignBrowserQuery(q: Record<string, unknown>): CampaignReadQuery {
+  if (q.clientId != null && (typeof q.clientId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(q.clientId))) {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid reporting client' })
+  }
+  return {
+    startDate: typeof q.startDate === 'string' ? q.startDate : '',
+    endDate: typeof q.endDate === 'string' ? q.endDate : '',
+    clientId: typeof q.clientId === 'string' ? q.clientId : undefined,
+    platforms: q.platform ? String(q.platform).split(',').map(p => p.trim()).filter(Boolean).map(normalizeBudgetPlatform) : undefined,
+    search: typeof q.search === 'string' ? q.search : undefined,
+    showInactive: q.showInactive === 'true',
+    sortBy: String(q.sortBy || 'spend'),
+    sortDir: q.sortDir === 'asc' ? 'ASC' : 'DESC',
+    limit: Math.min(Math.max(Number(q.limit) || 50, 1), 200),
+    offset: Math.max(Number(q.offset) || 0, 0)
+  }
+}
+
+type CampaignBreakdown = {
+  dimension_type: string
+  dimension_value: string
+  spend: number
+  impressions: number
+  clicks: number
+  conversions: number
+  revenue: number
+}
+
+export async function readCampaignAnalytics(scope: MarketingReadScope, query: CampaignReadQuery, csv?: { includeBreakdowns: boolean }) {
   requireMarketingReadPermission(scope, 'campaigns')
   const { startDate, endDate, clientId, platforms, search, showInactive } = query
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || startDate > endDate) throw createError({ statusCode: 400, statusMessage: 'Invalid reporting range' })
+  if (!isCampaignDate(startDate) || !isCampaignDate(endDate) || startDate > endDate) throw createError({ statusCode: 400, statusMessage: 'Invalid reporting range' })
   if (clientId) await requireScopedClient(scope, clientId)
+  if (scope.clientIds?.length === 0) {
+    return { campaigns: [], total: 0, limit: query.limit, offset: query.offset, coverageDeltaStatus: 'unavailable_for_client_scope' }
+  }
   const tenantId = await resolveStoredReportingTenant(scope, 'campaigns')
   const sortBy = ALLOWED_SORT.includes(query.sortBy as any) ? query.sortBy : 'spend'
   const sortDir = query.sortDir === 'ASC' ? 'ASC' : 'DESC'
@@ -63,7 +95,9 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
 
   try {
     // Count total (only campaigns with spend in the day-accurate window)
-    const countResult = await queryOne(`
+    const countResult = csv
+      ? null
+      : await queryOne(`
       WITH scoped_media AS (${scopedMedia})
       SELECT COUNT(*) as count
       FROM (
@@ -87,10 +121,10 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
     // Fetch campaigns. Lead window reuses $1/$2 (same start/end dates).
     const leadStartIdx = 1
     const leadEndIdx = 2
-    params.push(limit)
+    params.push(csv ? null : limit)
     const limitIdx = idx
     idx++
-    params.push(offset)
+    params.push(csv ? 0 : offset)
     const offsetIdx = idx
 
     const rows = await queryRows(`
@@ -165,7 +199,12 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
           (array_agg(ms.id ORDER BY ms.synced_at DESC NULLS LAST))[1] as media_spend_id,
           (array_agg(ms.connection_id ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_id,
           (array_agg(sc.account_id ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_account_id,
-          (array_agg(sc.metadata::text ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_metadata
+          (array_agg(sc.metadata::text ORDER BY ms.synced_at DESC NULLS LAST))[1] as connection_metadata,
+          ${csv?.includeBreakdowns ? 'ARRAY_AGG(DISTINCT ms.id) AS breakdown_spend_ids,' : ''}
+          row_number() OVER (
+            PARTITION BY ms.client_id, ms.platform, ms.connection_id, ms.campaign_id
+            ORDER BY max(ms.synced_at) DESC NULLS LAST, ms.campaign_name, ms.campaign_type, ms.campaign_status
+          ) = 1 AS bridge_lead_group
         FROM scoped_media ms
         JOIN daily d ON d.media_spend_id = ms.id
         LEFT JOIN lifetime
@@ -186,37 +225,46 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
       )
       SELECT
         c.*,
-        (SELECT COUNT(DISTINCT COALESCE(am.connection_id::text, 'unlinked')) > 1
-           FROM authorized_media am WHERE am.client_id = c.client_id AND am.platform = c.platform
-             AND (am.campaign_id = c.campaign_id OR (c.campaign_id IS NULL AND am.campaign_name = c.campaign_name))) AS account_ambiguous,
-        COALESCE(la.lead_count, 0) AS lead_count,
-        COALESCE(la.lead_new_count, 0) AS lead_new_count,
-        COALESCE(la.lead_contacted_count, 0) AS lead_contacted_count,
-        COALESCE(la.lead_qualified_count, 0) AS lead_qualified_count,
-        COALESCE(la.lead_won_count, 0) AS lead_won_count,
-        COALESCE(la.lead_lost_count, 0) AS lead_lost_count,
-        CASE WHEN COALESCE(la.lead_count, 0) > 0 THEN c.spend / la.lead_count ELSE NULL END AS cost_per_lead
+        ${csv?.includeBreakdowns
+          ? `(
+          SELECT jsonb_agg(to_jsonb(sb) - 'media_spend_id' ORDER BY sb.dimension_type, sb.spend DESC)
+          FROM (
+            SELECT dimension_type, dimension_value, spend, impressions, clicks, conversions, revenue, media_spend_id
+            FROM spend_breakdowns WHERE media_spend_id = ANY(c.breakdown_spend_ids)
+          ) sb
+        ) AS export_breakdowns,`
+          : ''}
+        account_scope.account_ambiguous,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_count, 0) END AS lead_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.native_lead_count, 0) END AS native_lead_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_new_count, 0) END AS lead_new_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_contacted_count, 0) END AS lead_contacted_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_qualified_count, 0) END AS lead_qualified_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_won_count, 0) END AS lead_won_count,
+        CASE WHEN NOT account_scope.account_ambiguous THEN COALESCE(la.lead_lost_count, 0) END AS lead_lost_count,
+        CASE WHEN NOT account_scope.account_ambiguous AND la.lead_count > 0 THEN c.spend / la.lead_count END AS cost_per_lead
       FROM campaigns c
+      CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT COALESCE(am.connection_id::text, 'unlinked')) > 1 AS account_ambiguous
+        FROM authorized_media am WHERE am.client_id = c.client_id AND am.platform = c.platform
+          AND (am.campaign_id = c.campaign_id OR (c.campaign_id IS NULL AND am.campaign_name = c.campaign_name))
+      ) account_scope
       LEFT JOIN LATERAL (
-        SELECT ${PORTAL_LEAD_STATUS_SELECT}
+        SELECT ${PORTAL_LEAD_STATUS_SELECT}, COUNT(*) FILTER (WHERE l.source <> 'driveagent')::int AS native_lead_count
         FROM leads l
         WHERE l.deleted_at IS NULL
           AND l.is_test = false
           AND l.submitted_at >= $${leadStartIdx}::date
           AND l.submitted_at < ($${leadEndIdx}::date + INTERVAL '1 day')
-          AND l.source = ${leadSourceForPlatformSql('c')}
+          AND ${leadMatchesCampaignSql('c', 'l', 'ms.connection_id = c.connection_id', 'c.bridge_lead_group')}
           AND l.client_id = c.client_id
-          AND (
-            (c.campaign_id IS NOT NULL AND l.campaign_id = c.campaign_id)
-            OR (c.campaign_id IS NULL AND c.campaign_name IS NOT NULL AND l.campaign_name = c.campaign_name)
-          )
       ) la ON TRUE
       ORDER BY ${sortBy === 'health_score' ? 'spend' : sortBy} ${sortDir} NULLS LAST
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
     `, params)
 
     const clientIds = [...new Set(rows.map((r: any) => r.client_id).filter(Boolean))]
-    const targetRows = clientIds.length
+    const targetRows = clientIds.length && (!csv || sortBy === 'health_score')
       ? await queryRows<{ client_id: string, result_type: string, target_cost_per_result: string, target_ctr: string | null, max_frequency: string | null }>(
           `SELECT client_id, result_type, target_cost_per_result, target_ctr, max_frequency
              FROM client_kpi_targets WHERE client_id = ANY($1)`, [clientIds])
@@ -319,6 +367,7 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         ...metrics,
         ...platformMetrics,
         leadCount: r.account_ambiguous ? null : Number(r.lead_count || 0),
+        nativeLeadCount: r.account_ambiguous ? 0 : Number(r.native_lead_count || 0),
         leadNewCount: r.account_ambiguous ? null : Number(r.lead_new_count || 0),
         leadContactedCount: r.account_ambiguous ? null : Number(r.lead_contacted_count || 0),
         leadQualifiedCount: r.account_ambiguous ? null : Number(r.lead_qualified_count || 0),
@@ -348,7 +397,8 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
         budgetType: r.budget_type || null,
         health,
         lastSynced: r.last_synced,
-        deepLinkUrl
+        deepLinkUrl,
+        ...(csv?.includeBreakdowns ? { exportBreakdowns: (r.export_breakdowns || []) as CampaignBreakdown[] } : {})
       }
     })
 
@@ -366,11 +416,17 @@ export async function readCampaignAnalytics(scope: MarketingReadScope, query: Ca
       })
     }
 
-    return { campaigns, total, limit, offset, coverageDeltaStatus: scope.ownerVerified && scope.clientIds === null ? 'owner_global_available' : 'unavailable_for_client_scope' }
+    return { campaigns, total: csv ? campaigns.length : total, limit, offset, coverageDeltaStatus: scope.ownerVerified && scope.clientIds === null ? 'owner_global_available' : 'unavailable_for_client_scope' }
   } catch (error) {
     console.error('Analytics campaigns failed:', error)
     throw createError({ statusCode: 500, statusMessage: 'Failed to fetch campaigns' })
   }
+}
+
+function isCampaignDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
+  const date = new Date(value + 'T00:00:00Z')
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 export async function readLeadAttribution(scope: MarketingReadScope, query: {
@@ -389,23 +445,28 @@ export async function readLeadAttribution(scope: MarketingReadScope, query: {
   const ownerName = ownerClientNameSql(scope, query.clientName, 'l.client_id', values)
   if (ownerName) conditions.push(ownerName)
   const mediaScope = clientScopeSql(scope, 'matched.client_id', values)
-  for (const [key, column] of [['clientId', 'l.client_id'], ['platform', 'l.source'], ['campaignId', 'l.campaign_id']] as const) {
+  for (const [key, column] of [['clientId', 'l.client_id'], ['campaignId', 'l.campaign_id']] as const) {
     if (query[key]) {
       values.push(query[key])
       conditions.push(`${column} = $${values.length}`)
     }
   }
+  if (query.platform) {
+    values.push(query.platform === 'google' ? 'google_ads' : query.platform)
+    conditions.push(`${leadPlatformForSourceSql('l')} = $${values.length}`)
+  }
+  const matched = `FROM media_spend matched WHERE ${mediaScope} AND matched.client_id = l.client_id
+    AND ${leadMatchesCampaignSql('matched', 'l', 'ms.connection_id = matched.connection_id')}`
+  const campaignVerified = `(l.source <> 'driveagent' OR EXISTS (SELECT 1 ${matched}))`
+  if (query.campaignId) conditions.push(campaignVerified)
   if (query.campaignName) {
     values.push(`%${escapeLike(query.campaignName)}%`)
-    conditions.push(`EXISTS (SELECT 1 FROM media_spend matched WHERE ${mediaScope} AND matched.client_id = l.client_id
-      AND l.source = ${leadSourceForPlatformSql('matched')} AND (matched.campaign_id = l.campaign_id OR (matched.campaign_id IS NULL AND matched.campaign_name = l.campaign_name)) AND matched.campaign_name ILIKE $${values.length})`)
+    conditions.push(`EXISTS (SELECT 1 ${matched} AND matched.campaign_name ILIKE $${values.length})`)
   }
   const row = await queryOne(`SELECT COUNT(DISTINCT l.id)::int AS total_submissions,
-    COUNT(DISTINCT l.id) FILTER (WHERE l.campaign_id IS NOT NULL)::int AS campaign_attributed,
+    COUNT(DISTINCT l.id) FILTER (WHERE l.campaign_id IS NOT NULL AND ${campaignVerified})::int AS campaign_attributed,
     COUNT(DISTINCT l.id) FILTER (WHERE l.ad_id IS NOT NULL)::int AS ad_attributed,
-    BOOL_OR((SELECT COUNT(DISTINCT COALESCE(matched.connection_id::text, 'unlinked')) > 1 FROM media_spend matched
-      WHERE ${mediaScope} AND matched.client_id = l.client_id AND l.source = ${leadSourceForPlatformSql('matched')}
-      AND (matched.campaign_id = l.campaign_id OR (matched.campaign_id IS NULL AND matched.campaign_name = l.campaign_name)))) AS account_ambiguous
+    BOOL_OR((SELECT COUNT(DISTINCT COALESCE(matched.connection_id::text, 'unlinked')) > 1 ${matched})) AS account_ambiguous
     FROM leads l WHERE ${conditions.join(' AND ')}`, values)
   return { totalSubmissions: Number(row?.total_submissions || 0), campaignAttributed: Number(row?.campaign_attributed || 0), adAttributed: Number(row?.ad_attributed || 0), accountAttributionStatus: row?.account_ambiguous ? 'ambiguous' as const : 'available' as const }
 }

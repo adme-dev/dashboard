@@ -125,8 +125,20 @@ it('forbidden targets precede A in fixtures but never consume the 20-target cap'
   expect(result.targets[0].mediaSpendId).toBe('new-month-0')
   expect(result.truncatedAtSource).toBe(true)
 })
+it('an unassigned reporting user reaches the denied ad target query and receives no rows', async () => {
+  fixture.context = context({ assistantScope: { clientAccessMode: 'assigned', assignedClientIds: [] } })
+  const { selectScopedAdTargets } = await import('../../server/utils/ai/marketing/adReads')
+  const { resolveMarketingReadScope } = await import('../../server/utils/ai/marketing/readScope')
+  const result = await selectScopedAdTargets(await resolveMarketingReadScope(fixture.context), { campaignId: 'same' } as any)
+  expect(fixture.queryRowsFresh).toHaveBeenCalledWith(expect.stringMatching(/WHERE FALSE AND ms\.campaign_id IS NOT NULL/), ['same'])
+  expect(result).toEqual({ targets: [], truncatedAtSource: false })
+  expectNoSideEffects()
+})
 it('campaign lifetime and lead results ignore B with colliding provider and account ids', async () => {
   const result: any = await campaignBreakdownTool.handler(campaignBreakdownTool.parameters.parse({ startDate: '2026-10-01', endDate: '2026-10-27' }), fixture.context)
+  const [sql, params] = fixture.queryRowsFresh.mock.calls.find(([query]) => query.includes('FROM campaigns c'))!
+  expect(sql).toMatch(/ELSE FALSE\s+END/)
+  expect(params).toContainEqual([A])
   expect(result.data.campaigns[0]).toMatchObject({ spend: 7, leadCount: 1, firstServedDate: '2026-10-01', accountLeadAttribution: { status: 'available' } })
   expect(result.data.leadAttribution.totalSubmissions).toBe(1)
   expect(JSON.stringify(result)).not.toMatch(/9000|1999-01-01|Forbidden B/)

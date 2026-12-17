@@ -9,6 +9,7 @@ import type { TrackingEventRow } from '../tracking/event-insert'
 import { appendCanonicalConversionEvent } from '../measurement/outbox'
 import { buildBrowserCanonicalConversion } from '../tracking/browserCanonicalConversion'
 import { bridgeConsent, type BridgeMessage } from './contract'
+import { resolveBridgedCampaign } from './campaign'
 
 type Link = { client_id: string, tracking_site_id: string, consent_mode: string }
 type BridgeAttribution = BridgeMessage['attribution']
@@ -25,93 +26,16 @@ export function normalizeBridgedAttribution(attr: BridgeAttribution): BridgeAttr
   const mediumBlankOrNone = !medium || medium.toLowerCase() === 'none' || medium.toLowerCase() === '(none)'
 
   if (sourceBlankOrDirect && mediumBlankOrNone) {
-    if (attr.gclid || attr.gbraid || attr.wbraid) {
+    const googleClick = Boolean(attr.gclid || attr.gbraid || attr.wbraid)
+    const metaClick = Boolean(attr.fbclid || attr.fbc)
+    if (googleClick && !metaClick) {
       return { ...attr, utm_source: 'google', utm_medium: 'cpc' }
     }
-    if (attr.fbclid || attr.fbc) {
+    if (metaClick && !googleClick) {
       return { ...attr, utm_source: 'facebook', utm_medium: 'paid_social' }
     }
   }
   return attr
-}
-
-/**
- * Resolve `campaign_id` and `campaign_name` for a consented bridged lead:
- * 1. Match explicit `utm_campaign` against `media_spend` (or fall back to `utm_campaign` as name).
- * 2. When only a paid click ID (`gclid`/`gbraid`/`wbraid` or `fbclid`/`fbc`) is present,
- *    attach the campaign ONLY when there is unambiguously 1 active spending campaign on that
- *    platform for the client in the lead's `YYYY-MM` period.
- */
-export async function resolveBridgedCampaign(
-  db: LeadTransactionClient,
-  clientId: string,
-  occurredAt: string,
-  attr: BridgeAttribution
-): Promise<{ campaignId: string | null, campaignName: string | null }> {
-  const utmCampaign = attr.utm_campaign?.trim() || null
-  const periodMatch = /^(\d{4}-\d{2})/.exec(occurredAt)
-  const period = periodMatch?.[1] ?? null
-
-  const hasPaidClick = Boolean(attr.gclid || attr.gbraid || attr.wbraid || attr.fbclid || attr.fbc)
-  if (!utmCampaign && !hasPaidClick) {
-    return { campaignId: null, campaignName: null }
-  }
-
-  const tableCheck = await db.query(`SELECT to_regclass('media_spend') IS NOT NULL AS exists`, [])
-  const hasMediaSpend = Boolean((tableCheck?.rows?.[0] as { exists?: boolean } | undefined)?.exists)
-
-  if (utmCampaign) {
-    if (hasMediaSpend) {
-      const matched = await db.query(
-        `SELECT campaign_id, campaign_name
-           FROM media_spend
-          WHERE client_id = $1
-            AND (campaign_id = $2 OR LOWER(campaign_name) = LOWER($2))
-          ORDER BY (period = $3) DESC, period DESC, actual_spend DESC NULLS LAST
-          LIMIT 1`,
-        [clientId, utmCampaign, period ?? '']
-      )
-      const row = matched?.rows?.[0] as { campaign_id?: string | null, campaign_name?: string | null } | undefined
-      if (row) {
-        return {
-          campaignId: row.campaign_id ?? null,
-          campaignName: row.campaign_name ?? utmCampaign
-        }
-      }
-    }
-    return { campaignId: null, campaignName: utmCampaign }
-  }
-
-  if (!hasMediaSpend || !period) {
-    return { campaignId: null, campaignName: null }
-  }
-
-  const platform = (attr.gclid || attr.gbraid || attr.wbraid)
-    ? 'google_ads'
-    : (attr.fbclid || attr.fbc)
-        ? 'meta'
-        : null
-  if (!platform) return { campaignId: null, campaignName: null }
-
-  const active = await db.query(
-    `SELECT DISTINCT campaign_id, campaign_name
-       FROM media_spend
-      WHERE client_id = $1
-        AND platform = $2
-        AND period = $3
-        AND actual_spend > 0
-        AND (campaign_id IS NOT NULL OR campaign_name IS NOT NULL)
-      LIMIT 2`,
-    [clientId, platform, period]
-  )
-  if (active?.rows?.length === 1) {
-    const row = active.rows[0] as { campaign_id?: string | null, campaign_name?: string | null }
-    return {
-      campaignId: row.campaign_id ?? null,
-      campaignName: row.campaign_name ?? null
-    }
-  }
-  return { campaignId: null, campaignName: null }
 }
 
 export async function ingestBridge(db: LeadTransactionClient, message: BridgeMessage) {
@@ -181,7 +105,7 @@ export async function ingestBridge(db: LeadTransactionClient, message: BridgeMes
         }
       : null
     const campaign = permitted
-      ? await resolveBridgedCampaign(db, link.client_id, message.occurred_at, attr)
+      ? await resolveBridgedCampaign(db, link.client_id, attr)
       : { campaignId: null, campaignName: null }
     const intake = createLeadIntakeService({ transaction: callback => callback(db) })
     await intake.ingest({
