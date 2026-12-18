@@ -300,6 +300,7 @@ binding = "PAGE_STUDIO_CUSTOMER_PREVIEW_CHECKPOINTS"
 bucket_name = "xeroflow-page-studio-checkpoints-native-preview"
 
 [env.production.vars]
+DRIVEAGENT_FRANCHISE_API_ORIGIN = "https://admin.engagr.com.au"
 # Bounded ordinary signup only; close with false, never remove both scope keys.
 PAGE_STUDIO_CUSTOMER_SIGNUP_ENABLED = "true"
 PAGE_STUDIO_CUSTOMER_SIGNUP_EMAIL_HASHES = "[\"4f36db1c1351562c55e99db985892ed17678bde2b89cddad965423398b39d02a\",\"c1964aec4e25e7848a739ecf7085a280c3ccabfbd18fba65d098078f905433af\"]"
@@ -413,6 +414,7 @@ binding = "PAGE_STUDIO_MANAGEMENT"
 service = "xeroflow-page-studio-management-staging"
 
 [env.preview.vars]
+DRIVEAGENT_FRANCHISE_API_ORIGIN = "https://dealer-network-staging.pages.dev"
 PAGE_STUDIO_INVITED_ORIGIN = "https://preview.agency-dashboard-6cm.pages.dev"
 # Temporary two-mailbox staging acceptance; reviewed Forms/editor tests only.
 PAGE_STUDIO_CUSTOMER_SIGNUP_ENABLED = "true"
