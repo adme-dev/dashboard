@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { isSafeBannerImageFilter } from './bannerImageFilters.mjs'
 
 const hex = z.string().regex(/^#(?:[a-f\d]{3}|[a-f\d]{4}|[a-f\d]{6}|[a-f\d]{8})$/i)
-const imageDropShadowSchema = z.object({
+export const bannerDropShadowSchema = z.object({
   x: z.number().int().min(-256).max(256),
   y: z.number().int().min(-256).max(256),
   blur: z.number().int().min(0).max(128),
@@ -10,20 +10,23 @@ const imageDropShadowSchema = z.object({
   opacity: z.number().int().min(0).max(100)
 })
 
-export type BannerImageDropShadow = z.infer<typeof imageDropShadowSchema>
+export type BannerImageDropShadow = z.infer<typeof bannerDropShadowSchema>
 export const DEFAULT_IMAGE_DROP_SHADOW: BannerImageDropShadow = {
   x: 0, y: 6, blur: 8, color: '#000000', opacity: 50
+}
+
+export function bannerDropShadowFilter(value: unknown): string {
+  const shadow = bannerDropShadowSchema.safeParse(value)
+  if (!shadow.success || shadow.data.opacity === 0) return ''
+  const { x, y, blur, color, opacity } = shadow.data
+  const alpha = Math.round(opacity * 255 / 100).toString(16).padStart(2, '0')
+  return `drop-shadow(${x}px ${y}px ${blur}px ${color}${alpha})`
 }
 
 export function bannerImageOuterFilter(layer: { imageOuterFilter?: string, imageDropShadow?: BannerImageDropShadow | null }): string {
   const imported = layer.imageOuterFilter
   const existing = imported && imported !== 'none' && isSafeBannerImageFilter(imported) ? imported : ''
-  const shadow = imageDropShadowSchema.safeParse(layer.imageDropShadow)
-  if (!shadow.success || shadow.data.opacity === 0) return existing
-  const { x, y, blur, color, opacity } = shadow.data
-  const alpha = Math.round(opacity * 255 / 100).toString(16).padStart(2, '0')
-  const authored = `drop-shadow(${x}px ${y}px ${blur}px ${color}${alpha})`
-  return existing ? `${existing} ${authored}` : authored
+  return [existing, bannerDropShadowFilter(layer.imageDropShadow)].filter(Boolean).join(' ')
 }
 
 export const bannerTextDepthSchema = z.object({

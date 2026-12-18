@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import DropShadow from './DropShadow.vue'
 import { shapeOptions } from '~~/shared/bannerShapes'
 import type { Layer } from '~/types/banner-studio'
 
 const { state, selectedLayer, updateLayer } = useBannerStudio()
+const realtime = useBannerRealtime()
+const shadowDisabled = computed(() => !selectedLayer.value || selectedLayer.value.locked || realtime.isLayerLockedByOther(selectedLayer.value.id))
 
 function set<K extends keyof Layer>(key: K, val: Layer[K]) {
   if (!selectedLayer.value) return
@@ -82,6 +85,11 @@ function setBlur(val: string | number) {
         <p v-else class="text-xs text-dimmed">
           Imported filter: {{ selectedLayer.visualFilter }}
         </p>
+        <DropShadow
+          :model-value="selectedLayer.shapeDropShadow"
+          :disabled="shadowDisabled"
+          @update:model-value="shadow => set('shapeDropShadow', shadow)"
+        />
         <BannerSaveShape v-if="state.project?.id" :key="selectedLayer.id" :layer="selectedLayer" :project-id="state.project.id" />
         <p class="text-xs text-dimmed">
           Shape and blur apply to this layout.

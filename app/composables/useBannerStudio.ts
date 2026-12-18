@@ -589,7 +589,7 @@ export function useBannerStudio() {
     const sharedFields: (keyof Layer)[] = [
       'text', 'textRuns', 'fontFamily', 'fontAssetId', 'fontWeight', 'fontStyle', 'color',
       'textTransform', 'letterSpacing', 'lineHeight', 'textAlign',
-      'textShadow', 'textStroke', 'textPaintOrder', 'imageDropShadow', 'src', 'fit', 'mixBlendMode', 'volume', 'muted', 'loopAudio',
+      'textShadow', 'textStroke', 'textPaintOrder', 'imageDropShadow', 'shapeDropShadow', 'src', 'fit', 'mixBlendMode', 'volume', 'muted', 'loopAudio',
       'audioFadeIn', 'audioFadeOut',
       'bgColor', 'fillColor', 'borderColor', 'borderWidth', 'borderRadius',
     ]

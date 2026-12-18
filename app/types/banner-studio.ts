@@ -152,6 +152,7 @@ export interface Layer {
   srcType?: 'image' | 'video' // default 'image'
   fit?: 'cover' | 'contain' | 'fill'
   imageOuterFilter?: string
+  shapeDropShadow?: import('../../shared/bannerEffects').BannerImageDropShadow | null
   imageDropShadow?: import('../../shared/bannerEffects').BannerImageDropShadow | null
   imageBackground?: { size: string, position: string, repeat: 'repeat' | 'no-repeat' }
   imageCrop?: import('../../shared/bannerImageCrop').BannerImageCrop
