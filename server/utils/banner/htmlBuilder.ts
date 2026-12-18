@@ -13,7 +13,7 @@ import { buildBannerGoogleFontLinks } from '~~/shared/banner/googleFonts'
 import { buildBannerAudioManifest } from '~~/shared/bannerAudioRender.mjs'
 import { bannerLayersWithVideoAudio } from '~~/shared/bannerVideoAudio'
 import { bannerVideoMediaTimeScript } from '~~/shared/bannerVideoClock'
-import { bannerEffectCss, bannerImageOuterFilter, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
+import { bannerDropShadowFilter, bannerEffectCss, bannerImageOuterFilter, bannerTextDepthShadow, bannerTextMarkup, safeBannerTextTexture } from '~~/shared/bannerEffects'
 import { bannerImageCropCss } from '~~/shared/bannerImageCrop'
 import { bannerTextRunCss, bannerWordRuns } from '~~/shared/bannerWordPop'
 import { resolveBannerPlayback, bannerPlaybackRepeat } from '~~/app/utils/banner-playback'
@@ -295,14 +295,17 @@ export function buildBannerHTML(
         return visualLayer(`${style}background:${l.bgColor || '#000'};`)
       }
       if (l.type === 'rect') {
+        let shapeStyle = ''
         const clip = shapeClip(l.rectShape)
-        if (clip) style += `clip-path:${clip};`
-        style += `background:${l.fillColor || 'transparent'};`
-        if (l.rectShape === 'ellipse') style += 'border-radius:50%;'
-        else if (bannerCornerRadii(l.cornerRadii)) style += `border-radius:${bannerCornerRadii(l.cornerRadii)};`
-        else if (l.borderRadius) style += `border-radius:${l.borderRadius}px;`
-        style += bannerEffectCss({ visualFilter: l.visualFilter })
-        return visualLayer(style)
+        if (clip) shapeStyle += `clip-path:${clip};`
+        shapeStyle += `background:${l.fillColor || 'transparent'};`
+        if (l.rectShape === 'ellipse') shapeStyle += 'border-radius:50%;'
+        else if (bannerCornerRadii(l.cornerRadii)) shapeStyle += `border-radius:${bannerCornerRadii(l.cornerRadii)};`
+        else if (l.borderRadius) shapeStyle += `border-radius:${l.borderRadius}px;`
+        shapeStyle += bannerEffectCss({ visualFilter: l.visualFilter })
+        const shadow = bannerDropShadowFilter(l.shapeDropShadow)
+        if (!shadow) return visualLayer(style + shapeStyle)
+        return visualLayer(style + `filter:${shadow};`, `<div style="width:100%;height:100%;${shapeStyle}"></div>`)
       }
       if (l.type === 'text') {
         style += 'white-space:pre-wrap;word-break:break-word;'
