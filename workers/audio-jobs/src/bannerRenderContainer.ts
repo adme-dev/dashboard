@@ -3,6 +3,28 @@
 // receive MP4 bytes, upload to R2.
 import { getContainer } from '@cloudflare/containers'
 import { Buffer } from 'node:buffer'
+import { readBounded } from '../../../shared/video-storyboard/mediaProbe'
+
+/** Service-binding only. The JPEG service already authorized and bounded the artwork request. */
+export async function renderBannerJpeg(request: Request, env: { RENDER: Parameters<typeof getContainer>[0] }): Promise<Response> {
+  try {
+    const input = JSON.parse(new TextDecoder().decode(await readBounded(request.body, 3 * 1024 * 1024)))
+    if (typeof input?.html !== 'string' || input.html.length > 2 * 1024 * 1024) return new Response(null, { status: 400 })
+    const html = prepareBannerCaptureHtml(await inlineManagedBannerImages(input.html))
+    const instance = getContainer(env.RENDER, 'banner-slide-jpeg')
+    const response = await instance.fetch('http://render.local/render-banner-jpeg', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, html }),
+      signal: AbortSignal.timeout(25000)
+    })
+    if (response.ok && response.headers.get('content-type') === 'image/jpeg') return response
+    await response.body?.cancel()
+  } catch {
+    // The parent service retries a failed or cancelled capture without storing it.
+  }
+  return new Response(null, { status: 503 })
+}
 
 export async function renderBanner(
   env: { RENDER: unknown; AUDIO_BUCKET: R2Bucket },

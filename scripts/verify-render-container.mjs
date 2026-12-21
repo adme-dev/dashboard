@@ -207,6 +207,13 @@ try {
   const beforeClip = deferredFrame(0), duringClip = deferredFrame(0.25)
   assert.ok(beforeClip[0] > beforeClip[2] + 100, 'the not-yet-loaded video does not block the first frame')
   assert.ok(duringClip[2] > duringClip[0] + 100, 'the first visible video frame is decoded before capture')
+  const jpegInput = { html: deferredHtml, width: 64, height: 64, time: 0.25, quality: 90 }
+  const jpeg = await output(await post('/render-banner-jpeg', jpegInput), 'video-frame.jpg', 'image/jpeg')
+  assert.equal(jpeg.facts.streams[0].width, 64)
+  assert.equal(jpeg.facts.streams[0].height, 64)
+  const jpegPixel = ffmpeg(['-i', jpeg.path, '-frames:v', '1', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
+  assert.ok(jpegPixel[2] > jpegPixel[0] + 100, 'the JPEG shows the chosen decoded video frame')
+  assert.equal((await post('/render-banner-jpeg', { ...jpegInput, quality: 101 })).status, 400)
   // Verify the packaged /render-banner path consumes the new trim/fade contract.
   const editedSourcePath = join(dir, 'edited-source.wav')
   ffmpeg(['-f', 'lavfi', '-i', 'aevalsrc=if(between(t\\,1\\,2)\\,0.5*sin(2*PI*440*t)\\,0):s=48000:d=3', editedSourcePath])

@@ -80,9 +80,9 @@ export function requestLifetime(req, res, timeoutMs) {
   }
 }
 
-export function readCompositeBody(req, signal) {
+export function readCompositeBody(req, signal, byteLimit = BODY_LIMIT) {
   signal.throwIfAborted()
-  if (Number(req.headers['content-length']) > BODY_LIMIT) {
+  if (Number(req.headers['content-length']) > byteLimit) {
     req.resume()
     throw httpError(413, 'Composite request exceeds the input limit')
   }
@@ -102,7 +102,7 @@ export function readCompositeBody(req, signal) {
     }
     function data(chunk) {
       size += chunk.length
-      if (size > BODY_LIMIT) return fail(httpError(413, 'Composite request exceeds the input limit'))
+      if (size > byteLimit) return fail(httpError(413, 'Render request exceeds the input limit'))
       chunks.push(chunk)
     }
     function end() { cleanup(); resolve(Buffer.concat(chunks, size)) }

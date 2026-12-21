@@ -8,6 +8,10 @@ preview_urls = false
 [browser]
 binding = "BROWSER"
 
+[[services]]
+binding = "BANNER_JPEG"
+service = "audio-jobs"
+
 [limits]
 cpu_ms = 120000
 
