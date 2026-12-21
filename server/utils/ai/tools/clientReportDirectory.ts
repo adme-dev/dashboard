@@ -1,5 +1,6 @@
 import { measureReportStage } from '~~/shared/utils/reportTiming'
 import { z } from 'zod'
+import { readReportFranchise } from '~~/server/utils/driveagent/reportFranchise'
 import { queryRowsFresh } from '~~/server/utils/db'
 import { clientScopeSql, requireMarketingReadPermission, resolveMarketingReadScope } from '../marketing/readScope'
 import type { AiTool } from '../toolRegistry'
@@ -8,6 +9,7 @@ import { escapeLike, fail, ok, type ToolContext, type ToolResult } from '../tool
 const params = z.object({
   query: z.string().trim().max(200).default(''),
   clientId: z.string().uuid().optional(),
+  campaignWatchBrands: z.boolean().optional(),
   cursor: z.string().regex(/^\d{1,6}$/).optional(),
   limit: z.number().int().min(1).max(50).default(50)
 })
@@ -44,11 +46,17 @@ export async function listReportClients(
   try {
     const rows = await measureReportStage(ctx.event?.context?.reportTimingId, 'directory', () => deps.listClients(args, ctx))
     const clients = rows.slice(0, args.limit).map(client => ({ clientId: client.id, name: client.name }))
+    const exactClient = args.campaignWatchBrands === true && args.clientId
+      ? clients.find(client => client.clientId === args.clientId)
+      : undefined
+    const franchise = exactClient ? await readReportFranchise(ctx.event, exactClient.clientId) : undefined
     const hasMore = rows.length > args.limit
     const offset = args.cursor ? Number.parseInt(args.cursor, 10) : 0
     return ok({
       ...(args.clientId ? { actorId: ctx.userId } : {}),
-      clients,
+      clients: clients.map(client => client === exactClient
+        ? { ...client, campaignWatchFranchise: franchise }
+        : client),
       page: {
         limit: args.limit,
         hasMore,
@@ -62,7 +70,7 @@ export async function listReportClients(
 
 export const clientReportDirectoryTool: AiTool<Args> = {
   name: 'list_report_clients',
-  description: 'List every authorised XeroFlow client available for reporting, optionally filtered by canonical or alternate name. Returns stable client IDs and names only. Paginate with page.nextCursor until page.hasMore is false; each page contains at most 50 clients.',
+  description: 'List every authorised XeroFlow client available for reporting, optionally filtered by canonical or alternate name. Returns stable client IDs and names. An exact client ID with campaignWatchBrands enabled also returns the verified franchise lookup status and OEM codes. Paginate with page.nextCursor until page.hasMore is false; each page contains at most 50 clients.',
   parameters: params,
   requiredPermission: 'CLIENTS',
   returnsUntrusted: true,
