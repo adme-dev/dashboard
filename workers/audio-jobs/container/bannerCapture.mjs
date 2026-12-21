@@ -44,6 +44,9 @@ export async function captureBannerJpeg(browser, { html, width, height, time, qu
     window.__engagrFrame.seek(target)
   }, time)
   await waitForBannerAssets(page, 12000, { visibleVideosOnly: true })
+  // A buffered replacement can reset currentTime; replay the timeline update
+  // after media is ready so we still capture the requested point in the clip.
+  await page.evaluate(() => window.__engagrFrame.seek(0))
   await seekFrameRuntime(page, mode, time)
   return page.screenshot({ type: 'jpeg', quality })
 }
