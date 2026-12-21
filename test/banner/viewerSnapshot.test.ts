@@ -54,6 +54,16 @@ describe('Saved banner snapshots', () => {
     expect((await readBannerSnapshot(e.event, latest)).name).toBe('Latest')
     await expect(readBannerSnapshot(e.event, bannerViewerSnapshot({ ...project, name: 'Not stored' }))).rejects.toMatchObject({ statusCode: 409 })
   })
+  it.each(['source:thebrief', 'source:reelmotion'])('previews a saved %s import without an editor resave', async (source) => {
+    const { event, bucket } = bucketEvent()
+    m.project = { ...project, tags: [source], clientId: 'dealer', clientName: 'Dealer' }
+    const snapshot = await authorizedBannerSnapshot(event)
+    const preview = await readBannerSnapshot(event, snapshot)
+    expect(m.access).toHaveBeenCalledWith(event, 'dealer')
+    expect(preview).toEqual({ ...snapshot.document, clientId: 'dealer', clientName: 'Dealer', revision: snapshot.revision })
+    expect(bucket.put).not.toHaveBeenCalled()
+    expect(m.fallbackWrite).not.toHaveBeenCalled()
+  })
   it('fails if native bucket is absent or does not persist the bytes', async () => {
     const e = bucketEvent(); e.bucket.head.mockResolvedValueOnce(null)
     await expect(storeBannerSnapshot(e.event, bannerViewerSnapshot(project))).rejects.toMatchObject({ statusCode: 503 })
