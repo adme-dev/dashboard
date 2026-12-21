@@ -21,3 +21,8 @@ export function planSlideDownloads(boards: Record<string, ArtboardState>, keys: 
       : [])
   })
 }
+
+export function nameSingleSlideDownloads(files: ReturnType<typeof planSlideDownloads>, projectName: string) {
+  if (new Set(files.map(file => file.folder)).size !== files.length) return files
+  return files.map(file => ({ ...file, name: `${projectName}-${file.folder}-${file.name}` }))
+}

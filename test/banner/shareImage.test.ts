@@ -230,6 +230,16 @@ it('plans separately named JPEGs for selected slides in all three PMax sizes', a
   expect(planSlideDownloads(boards, sizes.slice(-1), new Set([4]))).toEqual([{ key: sizes[2], index: 4, folder: '1200x1500', name: 'Slide-5.jpg' }])
 })
 
+it('uses the project and dimensions for a single JPEG inside each layout archive', async () => {
+  const { nameSingleSlideDownloads, planSlideDownloads } = await import('../../app/utils/banner-slide-downloads')
+  const sizes = ['custom_1080x1920', 'custom_1200x1200']
+  const boards = Object.fromEntries(sizes.map(size => [size, { layers: [], slides: [{ id: 'a', duration: 2 }, { id: 'b', duration: 3 }] }]))
+  const oneSlide = nameSingleSlideDownloads(planSlideDownloads(boards, sizes, new Set([0])), 'Mornington Nissan')
+  expect(oneSlide.map(file => file.name)).toEqual(['Mornington Nissan-1080x1920-Slide-1.jpg', 'Mornington Nissan-1200x1200-Slide-1.jpg'])
+  const twoSlides = planSlideDownloads(boards, sizes, new Set([0, 1]))
+  expect(nameSingleSlideDownloads(twoSlides, 'Mornington Nissan')).toEqual(twoSlides)
+})
+
 it('exports the chosen JPEG timestamp and caches it separately from the slide midpoint', async () => {
   const project = { id: 'project', canvasData: { custom_1200x1200: {
     layers: [], slides: [{ id: 'opening', duration: 2 }, { id: 'offer', duration: 4 }], playback: { duration: 6 }

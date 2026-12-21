@@ -12,6 +12,12 @@ describe('banner video export request identity', () => {
     expect(enqueue).toContain('headers,')
   })
 
+  it('saves dirty edits before building format HTML or dispatching an MP4 render', () => {
+    const source = readFileSync('app/components/banner/BannerExportModal.client.vue', 'utf8')
+    const videoExport = source.slice(source.indexOf('async function exportVideos()'))
+    expect(videoExport).toMatch(/if \(state\.isDirty \|\| state\.isSaving\) \{[\s\S]*?await saveProject\(\)[\s\S]*?Could not save before exporting[\s\S]*?return[\s\S]*?const formats = keys\.map[\s\S]*?videoExportSession\.attempt/)
+  })
+
   it('retains one key across transport and server failures, then rotates after acceptance', async () => {
     const nextKey = vi.fn()
       .mockReturnValueOnce('banner-render:first')

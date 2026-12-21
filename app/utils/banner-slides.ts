@@ -138,6 +138,7 @@ export function editSlides(source: ArtboardState, edit: SlideEdit, nextId: () =>
       copyLayer.slideId = edit.id
       // Keep cross-layout linkage, while making copied content independent of its source.
       if (copyLayer.linkId) copyLayer.linkId = `${copyLayer.linkId}:${edit.id}`
+      if (copyLayer.timelineGroup) copyLayer.timelineGroup.id = `${copyLayer.timelineGroup.id}:${edit.id}`
       if (copyLayer.maskTargetIds) copyLayer.maskTargetIds = copyLayer.maskTargetIds.map(id => ids.get(id)).filter((id): id is number => id !== undefined)
       return copyLayer
     }))

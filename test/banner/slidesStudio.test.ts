@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, reactive, ref } from 'vue'
 import type { BannerProject, Layer } from '../../app/types/banner-studio'
 import { timelineRows } from '../../app/utils/banner-timeline-rows'
+import { useBannerTimelineGroups } from '../../app/composables/useBannerTimelineGroups'
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('reactive', reactive)
@@ -55,6 +56,29 @@ describe('designer slide workflow', () => {
     studio.loadProject({ id: 'slides', name: 'Reloaded', canvasData: saved[1].body.canvasData } as BannerProject)
     expect(studio.getCanvasData()).toEqual(edited)
     expect(studio.activeSlides.value.map(slide => slide.duration)).toEqual([6, 6, 4])
+  })
+  it('keeps duplicated slide groups editable without moving the originals in any layout', () => {
+    const group = { id: 'offer-group', name: 'Offer' }
+    vi.stubGlobal('useBannerStudio', () => studio)
+    vi.stubGlobal('useBannerRealtime', () => ({ remoteUsers: ref([]), isLayerLockedByOther: () => false }))
+    for (const board of Object.values(studio.state.sets)) {
+      board.layers[0]!.timelineGroup = group
+      board.layers.push({ ...scene(board.layers[0]!.id + 10, 0, 6), timelineGroup: group })
+    }
+    studio.changeSlides({ type: 'duplicate', index: 0, id: 'group-copy' })
+    const groups = useBannerTimelineGroups()
+    for (const key of studio.state.setKeys) {
+      studio.setActiveArtboard(key)
+      const originals = studio.activeLayers.value.filter(layer => layer.slideId === 'slide-1')
+      const copies = studio.activeLayers.value.filter(layer => layer.slideId === 'group-copy')
+      const groupId = copies[0]!.timelineGroup!.id
+      expect(copies.map(layer => layer.timelineGroup)).toEqual([
+        { id: groupId, name: 'Offer' }, { id: groupId, name: 'Offer' }
+      ])
+      expect(groups.translateGroup(groupId, 40, 20)).toBe(true)
+      expect(copies.map(layer => [layer.x, layer.y])).toEqual([[41, 22], [41, 22]])
+      expect(originals.map(layer => [layer.x, layer.y])).toEqual([[1, 2], [1, 2]])
+    }
   })
   it('isolates single-layout edits and rejects incompatible all-layout edits without partial changes', () => {
     studio.setLayoutView('single')
