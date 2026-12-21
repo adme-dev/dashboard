@@ -39,8 +39,13 @@ export default {
       if (/<video\b/i.test(html)) {
         const { captureVideoJpeg } = await import('./jpeg.js')
         const { default: puppeteer } = await import('@cloudflare/puppeteer')
+        const browser = await puppeteer.launch(env.BROWSER as Parameters<typeof puppeteer.launch>[0]).catch(() => {
+          console.warn('Banner JPEG browser launch failed')
+          return null
+        })
+        if (!browser) return new Response(null, { status: 503 })
         try {
-          return await captureVideoJpeg(await puppeteer.launch(env.BROWSER as Parameters<typeof puppeteer.launch>[0]), options)
+          return await captureVideoJpeg(browser, options)
         } catch {
           return new Response(null, { status: 503 })
         }

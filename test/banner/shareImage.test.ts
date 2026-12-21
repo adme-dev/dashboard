@@ -201,7 +201,7 @@ it('keeps the saved timeline but only loads media needed for the exported slide'
 it.each([false, true])('waits for a decoded JPEG frame and closes the browser when decoding fails (%s)', async (mediaError) => {
   const page = {
     setViewport: vi.fn(), setRequestInterception: vi.fn(), on: vi.fn(), setContent: vi.fn(),
-    addScriptTag: vi.fn(), waitForSelector: vi.fn(), $: vi.fn().mockResolvedValue(mediaError ? {} : null),
+    addScriptTag: vi.fn(), waitForSelector: vi.fn(), $: vi.fn().mockResolvedValue(mediaError ? {} : null), evaluate: vi.fn().mockResolvedValue({}),
     screenshot: vi.fn().mockResolvedValue(new Uint8Array([255, 216, 255]))
   }
   const browser = { newPage: vi.fn().mockResolvedValue(page), close: vi.fn() }
