@@ -1,10 +1,11 @@
 import { gsap } from 'gsap'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), limit: vi.fn(), get: vi.fn(), put: vi.fn(), screenshot: vi.fn() }))
+const mocks = vi.hoisted(() => ({ load: vi.fn(), limit: vi.fn(), get: vi.fn(), put: vi.fn(), screenshot: vi.fn(), launch: vi.fn() }))
 vi.mock('h3', async importOriginal => ({ ...await importOriginal<typeof import('h3')>(), getQuery: (event: { query?: object }) => event.query || {} }))
 vi.mock('~~/server/utils/banner/publicShare', () => ({ loadPublicBannerShare: mocks.load }))
 vi.mock('~~/server/utils/rateLimit', () => ({ enforceRateLimit: mocks.limit }))
+vi.mock('@cloudflare/puppeteer', () => ({ default: { launch: mocks.launch } }))
 vi.stubGlobal('createError', (options: object) => Object.assign(new Error(), options))
 const { bannerShareImage } = await import('~~/server/utils/banner/shareImage')
 const { SHARE_IMAGE_REQUESTS } = await import('~~/shared/bannerShareCapture')
@@ -195,6 +196,29 @@ it('keeps the saved timeline but only loads media needed for the exported slide'
   expect(html).not.toMatch(/previous-slide\.jpg|hidden-layer\.jpg|following-slide\.jpg/)
   expect(html).toContain('data-id="4"')
   expect(html).toContain('window.__engagrFrame.seek(3)')
+})
+
+it.each([false, true])('waits for a decoded JPEG frame and closes the browser when decoding fails (%s)', async (mediaError) => {
+  const page = {
+    setViewport: vi.fn(), setRequestInterception: vi.fn(), on: vi.fn(), setContent: vi.fn(),
+    addScriptTag: vi.fn(), waitForSelector: vi.fn(), $: vi.fn().mockResolvedValue(mediaError ? {} : null),
+    screenshot: vi.fn().mockResolvedValue(new Uint8Array([255, 216, 255]))
+  }
+  const browser = { newPage: vi.fn().mockResolvedValue(page), close: vi.fn() }
+  mocks.launch.mockResolvedValueOnce(browser)
+
+  const response = await renderer.fetch(new Request('https://banner-share-images/export-slide', {
+    method: 'POST',
+    body: JSON.stringify({ html: '<video></video>', width: 1080, height: 1920, time: 3.25, quality: 90 })
+  }), { BROWSER: { quickAction: mocks.screenshot } })
+
+  expect(response.status).toBe(mediaError ? 503 : 200)
+  expect(page.addScriptTag.mock.calls[0]?.[0].content).toContain('window.__engagrFrame.seek(3.25)')
+  expect(page.waitForSelector).toHaveBeenCalledWith('[data-share-image-ready], [data-share-image-error]', { timeout: 15000 })
+  expect(mocks.screenshot).not.toHaveBeenCalled()
+  expect(browser.close).toHaveBeenCalledOnce()
+  if (mediaError) expect(page.screenshot).not.toHaveBeenCalled()
+  else expect(page.screenshot).toHaveBeenCalledWith({ type: 'jpeg', quality: 90 })
 })
 
 it('plans separately named JPEGs for selected slides in all three PMax sizes', async () => {
