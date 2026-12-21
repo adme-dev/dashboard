@@ -150,6 +150,32 @@ const server = createServer(async (req, res) => {
     return res.end(JSON.stringify(state ?? null))
   }
 
+  if (req.method === 'POST' && req.url === '/render-banner-jpeg') {
+    const lifetime = requestLifetime(req, res, 23000)
+    try {
+      const input = JSON.parse((await readCompositeBody(req, lifetime.signal, 17 * 1024 * 1024)).toString('utf8'))
+      const { html, width, height, time, quality } = input ?? {}
+      if (typeof html !== 'string'
+        || ![width, height].every(value => Number.isInteger(value) && value >= 1 && value <= 8000)
+        || !Number.isFinite(time) || time < 0 || time > 300
+        || !Number.isInteger(quality) || quality < 1 || quality > 100) {
+        res.writeHead(400); return res.end('Invalid banner JPEG request')
+      }
+      const { captureBannerJpeg } = await import('./bannerCapture.mjs')
+      const puppeteer = (await import('puppeteer-core')).default
+      const jpeg = await captureWithBrowser(puppeteer, lifetime.signal, browser => captureBannerJpeg(browser, input))
+      res.writeHead(200, { 'content-type': 'image/jpeg' })
+      return res.end(jpeg)
+    } catch {
+      if (!res.destroyed) {
+        res.writeHead(503); return res.end('Banner JPEG render failed')
+      }
+    } finally {
+      lifetime.finish()
+    }
+    return
+  }
+
   if (req.method === 'POST' && req.url === '/render-banner') {
     try {
       const { captureBannerMp4 } = await import('./bannerCapture.mjs')

@@ -34,7 +34,11 @@ interface Env {
 
 export default {
   fetch(request: Request, env: Env) {
-    if (request.method === 'POST' && new URL(request.url).pathname === '/measure-copy') return handleCopyMeasurement(request, env)
+    const path = new URL(request.url).pathname
+    if (request.method === 'POST' && path === '/measure-copy') return handleCopyMeasurement(request, env)
+    if (request.method === 'POST' && path === '/render-banner-jpeg') {
+      return import('./bannerRenderContainer').then(({ renderBannerJpeg }) => renderBannerJpeg(request, env))
+    }
     return handleMediaProbe(request, env)
   },
   async queue(

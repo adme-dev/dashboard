@@ -221,6 +221,17 @@ it.each([false, true])('waits for a decoded JPEG frame and closes the browser wh
   else expect(page.screenshot).toHaveBeenCalledWith({ type: 'jpeg', quality: 90 })
 })
 
+it('routes video JPEGs to the private media renderer without changing the requested frame', async () => {
+  const input = { html: '<video></video>', width: 1080, height: 1920, time: 3.25, quality: 90 }
+  const capture = vi.fn().mockResolvedValue(new Response(new Uint8Array([255, 216, 255]), { headers: { 'content-type': 'image/jpeg' } }))
+  const response = await renderer.fetch(new Request('https://banner-share-images/export-slide', {
+    method: 'POST', body: JSON.stringify(input)
+  }), { BROWSER: { quickAction: mocks.screenshot }, BANNER_JPEG: { fetch: capture } as never })
+  expect(response.headers.get('content-type')).toBe('image/jpeg')
+  expect(capture).toHaveBeenCalledWith('https://audio-jobs/render-banner-jpeg', expect.objectContaining({ body: JSON.stringify(input) }))
+  expect(mocks.launch).not.toHaveBeenCalled()
+})
+
 it('plans separately named JPEGs for selected slides in all three PMax sizes', async () => {
   const { planSlideDownloads } = await import('../../app/utils/banner-slide-downloads')
   const sizes = ['custom_1200x628', 'custom_1200x1200', 'custom_1200x1500']
