@@ -36,6 +36,15 @@ export default {
     if (exporting) {
       if (typeof quality !== 'number' || !Number.isInteger(quality) || quality < 1 || quality > 100) return new Response(null, { status: 400 })
       options.screenshotOptions.quality = quality
+      if (/<video\b/i.test(html)) {
+        const { captureVideoJpeg } = await import('./jpeg.js')
+        const { default: puppeteer } = await import('@cloudflare/puppeteer')
+        try {
+          return await captureVideoJpeg(await puppeteer.launch(env.BROWSER as Parameters<typeof puppeteer.launch>[0]), options)
+        } catch {
+          return new Response(null, { status: 503 })
+        }
+      }
     }
     return env.BROWSER.quickAction('screenshot', options)
   }
