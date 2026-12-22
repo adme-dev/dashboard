@@ -172,8 +172,11 @@ const API_INVENTORY = {
   // Campaign evidence adds a portal GET scoped by current analytics access and dealer ownership.
   // Catalog sync adds one POST authenticated by the cron secret. Catalog writes
   // run in the source service, with no inline user-role gate or God mode bypass.
-  totalRouteFiles: 2436,
-  mutationRouteFiles: 1322,
+  // Vehicle search adds one scoped GET and three private POST routes. Signed intake,
+  // local operator grants and fresh scoped reads remain mandatory; no inline role
+  // gate, route transaction or God mode bypass is added.
+  totalRouteFiles: 2440,
+  mutationRouteFiles: 1325,
   // Banner asset metadata now also checks write access and the asset’s client or owner.
   explicitlyGuardedMutationFiles: 441,
   guardedMutationFilesWithTransactionCall: 59
@@ -232,8 +235,9 @@ describe('God mode route isolation inventory', () => {
       // Dealer report phone calls add one dealer-scoped portal GET; no mutation.
       // Visual monthly report adds one dealer-scoped portal GET; no mutation.
       // Catalog sync adds one cron-secret POST with service-owned writes.
-      totalRouteFiles: 2436,
-      mutationRouteFiles: 1322,
+      // Vehicle search adds four routes, three mutations, with no inline guard or transaction.
+      totalRouteFiles: 2440,
+      mutationRouteFiles: 1325,
       explicitlyGuardedMutationFiles: 441,
       guardedMutationFilesWithTransactionCall: 59
     })
