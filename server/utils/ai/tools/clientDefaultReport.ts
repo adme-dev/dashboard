@@ -1,6 +1,9 @@
 import { measureReportStage, reportSourceStage, reportTimingHeader } from '~~/shared/utils/reportTiming'
 import { enquiryKeys } from '~~/server/utils/reporting/enquiryActivity'
 import { z } from 'zod'
+import { readVehicleSearchReport } from '~~/server/utils/reporting/vehicleSearch/access'
+import { inclusiveVehicleSearchWindow, reportingUuid } from '~~/server/utils/reporting/vehicleSearch/contract'
+import { resolveVehicleSearchReadGate } from '~~/server/utils/reporting/vehicleSearch/runtime'
 import { campaignKeys } from '~~/server/utils/reporting/campaignEvidence'
 import { getHeader } from 'h3'
 import { readPaidCampaignGrant } from '~~/server/utils/reporting/paidCampaignGrant'
@@ -17,14 +20,18 @@ const params = campaignKeys.partial().extend({
   clientId: z.string().uuid(),
   startDate: isoDate,
   endDate: isoDate,
-  detail: z.enum(['summary', 'full', 'overview', 'seoEditionEligibility', 'firstFigures', 'campaign', 'enquiries', 'platformSignals', 'microsoft']).default('summary')
+  detail: z.enum(['summary', 'full', 'overview', 'seoEditionEligibility', 'firstFigures', 'campaign', 'enquiries', 'platformSignals', 'microsoft', 'vehicleSearch']).default('summary')
 }).superRefine((value, issue) => {
   if (value.detail === 'campaign' && (!value.accountId || !value.campaignId || !value.platform
     || (value.campaignSection === 'preview' && (!value.adId || !value.creativeId)))) {
     issue.addIssue({ code: 'custom', message: 'Specify exact campaign scope and preview identifiers.' })
   }
   if (value.startDate > value.endDate) issue.addIssue({ code: 'custom', message: 'startDate must be on or before endDate.' })
-  if (Date.parse(value.endDate) - Date.parse(value.startDate) > 366 * 86_400_000) {
+  if (value.detail === 'vehicleSearch') {
+    if (!reportingUuid.safeParse(value.clientId).success || !inclusiveVehicleSearchWindow(value.startDate, value.endDate)) {
+      issue.addIssue({ code: 'custom', message: 'Choose valid dates spanning at most 366 Melbourne days and a valid client.' })
+    }
+  } else if (Date.parse(value.endDate) - Date.parse(value.startDate) > 366 * 86_400_000) {
     issue.addIssue({ code: 'custom', message: 'Choose a date range of up to one year.' })
   }
 })
@@ -242,8 +249,27 @@ export async function getClientDefaultReport(
 ): Promise<ToolResult> {
   try {
     const portal = ctx.mcpClientPortalAuthority
+    if (args.detail === 'vehicleSearch' && (portal || ctx.userRole === 'client_user')) {
+      return fail('Vehicle search report permission required.', 'VEHICLE_SEARCH_PERMISSION_DENIED', { upstreamStatus: 403 })
+    }
     if (portal && (args.clientId !== portal.clientId || ctx.userId !== portal.userId || ctx.clientScope !== portal.clientId || ctx.source !== 'mcp')) {
       return fail('Report scope mismatch.', 'REPORT_SCOPE_MISMATCH')
+    }
+    if (args.detail === 'vehicleSearch') {
+      const { site } = resolveVehicleSearchReadGate(ctx.event)
+      const requestedClient = reportingUuid.safeParse(args.clientId)
+      if (!requestedClient.success || requestedClient.data !== site.clientId) {
+        return fail('Vehicle search report permission required.', 'VEHICLE_SEARCH_PERMISSION_DENIED', { upstreamStatus: 403 })
+      }
+      const window = inclusiveVehicleSearchWindow(args.startDate, args.endDate)
+      if (!window) {
+        return fail('Invalid reporting dates.', 'REPORT_SCOPE_MISMATCH')
+      }
+      const scope = await resolveMarketingReadScope(ctx)
+      const vehicleSearch = await readVehicleSearchReport(ctx.event, scope, {
+        siteId: site.siteId, ...window
+      })
+      return ok({ client: { id: site.clientId, name: site.clientName }, detail: 'vehicleSearch', vehicleSearch })
     }
     const timingId = ['firstFigures', 'full', 'overview'].includes(args.detail) ? ctx.event?.context?.reportTimingId : undefined
     if (['overview', 'firstFigures', 'seoEditionEligibility'].includes(args.detail)) {
@@ -413,14 +439,19 @@ export async function getClientDefaultReport(
       source: 'xeroflow_standard_client_report_print_loader',
       ...projectSources(sources, args.detail)
     })
-  } catch {
+  } catch (error) {
+    if (args.detail === 'vehicleSearch') {
+      const status = (error as { statusCode?: number }).statusCode
+      if (status === 401) return fail('Reconnect to XeroFlow to read the vehicle search report.', 'VEHICLE_SEARCH_AUTH_EXPIRED', { upstreamStatus: 401 })
+      if (status === 403) return fail('Vehicle search report permission required.', 'VEHICLE_SEARCH_PERMISSION_DENIED', { upstreamStatus: 403 })
+    }
     return fail('The default client report could not be loaded. Check client access, the reporting period, and connected data sources.', 'default_report_unavailable')
   }
 }
 
 export const clientDefaultReportTool: AiTool<Args> = {
   name: 'get_client_default_report',
-  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=campaign loads an exact platform, accountId and campaignId for campaignSection overview, audience, creatives, preview or products. Preview requires adId and creativeId. Products returns inventory feed drop-offs and per-product ad performance where available. detail=platformSignals reads first-party receiver aggregates. detail=microsoft reads paid and connection coverage. detail=enquiries reads distinct accepted CRM enquiries for the dealer, including local dates, time, recorded interests, status and response. Optional enquiryWeekday, enquiryHour and enquiryModel filter both periods. detail=seoEditionEligibility checks current access and ownership for a dated six-month SEO edition. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=overview loads the current core, channel reports and GA4 touchpoints for the dashboard. Request full for appendices or print. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, audience demand/attribution, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
+  description: 'Load the complete standard client report for an authorised client and exact date range, using the same portal report-print loader as XeroFlow. detail=campaign loads an exact platform, accountId and campaignId for campaignSection overview, audience, creatives, preview or products. Preview requires adId and creativeId. Products returns inventory feed drop-offs and per-product ad performance where available. detail=vehicleSearch reads the site-scoped internal vehicle-search pilot aggregates when available. detail=platformSignals reads first-party receiver aggregates. detail=microsoft reads paid and connection coverage. detail=enquiries reads distinct accepted CRM enquiries for the dealer, including local dates, time, recorded interests, status and response. Optional enquiryWeekday, enquiryHour and enquiryModel filter both periods. detail=seoEditionEligibility checks current access and ownership for a dated six-month SEO edition. detail=firstFigures checks current directory and portal access and returns only recent stored closed-period spend and coverage or a miss. detail=overview loads the current core, channel reports and GA4 touchpoints for the dashboard. Request full for appendices or print. detail=summary returns the core report and executive context for voice. detail=full returns all standard channel, GA4, first-party, audience demand/attribution, conversion and glossary sources with per-section availability, including every ranked Paid Search page path in ga4PaidSearchPages when that read succeeds. A later page failure leaves ga4PaidSearchPages available with incomplete true and only the verified row prefix. Read-only: creates an audited agency portal session internally but never returns its token. Unavailable values and failed sections remain distinct from zero.',
   parameters: params,
   requiredPermission: 'MEDIA_BUYING',
   returnsUntrusted: true,

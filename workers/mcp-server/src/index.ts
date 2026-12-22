@@ -1,3 +1,4 @@
+import { vehicleSearchMcpAccessError } from '../../../shared/reporting/vehicleSearch'
 import { measureReportStage, reportTimingHeader, reportTimingId } from '../../../shared/utils/reportTiming'
 import { parseMcpPageStudioLogin, type McpPageStudioLoginProof } from '../../../shared/utils/mcpPageStudioLogin'
 import { parseMcpPrincipalType, type McpPrincipalType } from '../../../shared/utils/mcpPrincipal'
@@ -221,7 +222,19 @@ export class XeroFlowMcpAgent extends McpAgent<Env, unknown, Props> {
         error?: string
         code?: string
         details?: Record<string, unknown>
+        reason?: string
       } | null
+      const directory = req.params.name === 'list_report_clients'
+      if (directory || (req.params.name === 'get_client_default_report' && args.detail === 'vehicleSearch')) {
+        const error = vehicleSearchMcpAccessError(callRes.status, outcome?.reason ?? outcome?.code)
+        if (error) {
+          const directoryError = error.upstreamStatus === 401
+            ? { error: 'REPORT_DIRECTORY_AUTH_EXPIRED', message: 'Reconnect to XeroFlow to read the report directory.' }
+            : { error: 'REPORT_DIRECTORY_PERMISSION_DENIED', message: 'Report directory permission required.' }
+          const failure = directory ? { ...error, ...directoryError } : error
+          return { content: [{ type: 'text' as const, text: JSON.stringify(failure) }], isError: true }
+        }
+      }
       if (!callRes.ok) {
         const retryable = callRes.status >= 500 || callRes.status === 429
         const error = {

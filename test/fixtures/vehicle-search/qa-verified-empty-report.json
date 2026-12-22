@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "siteId": "00000000-0000-4000-8000-000000000581",
+  "environment": "qa",
+  "timeZone": "Australia/Melbourne",
+  "from": "2026-12-21",
+  "to": "2026-12-22",
+  "sources": {
+    "search": {
+      "status": "available",
+      "asOf": "2026-12-29T03:00:00.000Z",
+      "reason": "no_events",
+      "metrics": {
+        "completedSearches": 0,
+        "failedSearches": 0,
+        "zeroResultSearches": 0,
+        "vehicleOpens": 0,
+        "comparisons": 0,
+        "searchesWithVehicleOpens": 0,
+        "vehicleOpenRate": null,
+        "zeroResultRate": null,
+        "durationSampleCount": 0,
+        "p50DurationMs": null,
+        "p95DurationMs": null
+      },
+      "freshness": "current",
+      "coverage": "authoritative"
+    },
+    "referrals": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "coverage_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "products": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "account_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "ads": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "account_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "outcomes": {
+      "status": "available",
+      "asOf": "2026-12-29T03:00:00.000Z",
+      "reason": "no_events",
+      "metrics": {
+        "acceptedEnquiries": 0,
+        "qualifiedEnquiries": null
+      },
+      "freshness": "current",
+      "coverage": "authoritative"
+    },
+    "apiUsage": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "project_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    }
+  },
+  "locations": {
+    "verifiedViewingSite": null,
+    "paidAudienceGeography": null,
+    "localEnquiryGeography": null
+  }
+}
