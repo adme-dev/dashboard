@@ -263,7 +263,7 @@ export async function getClientDefaultReport(
       }
       const window = inclusiveVehicleSearchWindow(args.startDate, args.endDate)
       if (!window) {
-        return fail('Invalid reporting dates.', 'REPORT_SCOPE_MISMATCH')
+        return fail('Invalid reporting dates.', 'INVALID_DATE_RANGE', { upstreamStatus: 400 })
       }
       const scope = await resolveMarketingReadScope(ctx)
       const vehicleSearch = await readVehicleSearchReport(ctx.event, scope, {

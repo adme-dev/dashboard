@@ -102,6 +102,26 @@ describe('internal vehicle search report', () => {
     expect(clientDefaultReportTool.parameters.safeParse({ ...args, startDate, endDate: '2025-01-01' }).success).toBe(false)
   })
 
+  it('keeps defensive invalid-window failures distinct from access denial', async () => {
+    const result = await getClientDefaultReport({ ...args, startDate: '2024-01-01', endDate: '2025-01-01' }, ctx)
+    expect(result).toMatchObject({
+      ok: false, code: 'INVALID_DATE_RANGE', details: { upstreamStatus: 400 }
+    })
+    expect(vehicleSearchMcpAccessError(200, result.code)).toBeNull()
+    expect(edges.scope).not.toHaveBeenCalled()
+    expect(edges.readReport).not.toHaveBeenCalled()
+  })
+
+  it('returns actor identity for a client-scoped directory lookup', async () => {
+    const result = await listReportClients({ clientId: site.clientId, query: '', limit: 1 }, ctx, {
+      listClients: async () => [{ id: site.clientId, name: site.clientName }]
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      data: { actorId: actor, clients: [{ clientId: site.clientId, name: site.clientName }] }
+    })
+  })
+
   it.each([401, 403])('preserves directory authorization status %i through the internal tool', async (status) => {
     const result = await listReportClients({ clientId: site.clientId, query: '', limit: 1 }, ctx, {
       listClients: async () => { throw createError({ statusCode: status, statusMessage: 'Private fixture detail' }) }
