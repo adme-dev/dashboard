@@ -435,3 +435,40 @@ export const db = {
     })
   }
 }
+
+/** Dedicated local fixture database for the vehicle-search pilot. */
+export async function withVehicleSearchQaDatabase<T>(work: (db: pg.Client) => Promise<T>, write = false): Promise<T> {
+  const raw = process.env.VEHICLE_SEARCH_QA_DATABASE_URL
+  const url = raw ? new URL(raw) : null
+  if (!url || url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1'
+    || url.pathname !== '/vehicle_search_qa' || !url.port || url.search || url.hash) {
+    throw new Error('Local QA database unavailable')
+  }
+  const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 2_000, statement_timeout: 5_000 })
+  try {
+    await client.connect()
+    if (!write) return await work(client)
+    await client.query('BEGIN')
+    try {
+      const result = await work(client)
+      await client.query('COMMIT')
+      return result
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw error
+    }
+  } finally {
+    await client.end().catch(() => {})
+  }
+}
+
+/** The vehicle-search pilot uses a dedicated hosted TCP binding with no app-DB fallback. */
+export async function withVehicleSearchHostedDatabase<T>(connectionString: string, work: (db: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 2_000, statement_timeout: 5_000 })
+  try {
+    await client.connect()
+    return await runStartedTransaction(client, db => work(db as unknown as pg.Client))
+  } finally {
+    await client.end().catch(() => {})
+  }
+}

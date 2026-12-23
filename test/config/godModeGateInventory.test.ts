@@ -602,18 +602,30 @@ describe('God mode gate inventory', () => {
     // Portal reads use a separate client-bound scope with zero staff permission groups.
     const portalReadScopeRow = 'server/utils/ai/marketing/readScope.ts\tpermissionGroups: [],\tordinary_user_behavior'
     expect(inventory.rows).toContain(portalReadScopeRow)
+    // Vehicle search adds seven runtime-configuration reads. Reader grants, client scope,
+    // signatures and consent remain independent; none registers a God mode bypass.
+    const vehicleSearchGates = [
+      'server/api/internal/reports/openai-ads-export.post.ts\trequireVehicleSearchGrant(process.env.VEHICLE_SEARCH_QA_READER_IDS, actor.actorUserId)\tunrelated_configuration',
+      'server/api/internal/reports/vehicle-search-events.post.ts\tconst secret = process.env.VEHICLE_SEARCH_HMAC_SECRET\tprovider_infrastructure_availability',
+      'server/utils/db.ts\tconst raw = process.env.VEHICLE_SEARCH_QA_DATABASE_URL\tprovider_infrastructure_availability',
+      'server/utils/reporting/vehicleSearch/runtime.ts\tif (event.context.cloudflare || process.env.NODE_ENV !== \'development\'\tunrelated_configuration',
+      'server/utils/reporting/vehicleSearch/runtime.ts\t|| process.env.VEHICLE_SEARCH_QA !== \'1\') {\tunrelated_configuration',
+      'server/utils/reporting/vehicleSearch/runtime.ts\treturn readBinding(process.env.VEHICLE_SEARCH_QA_BINDING)\tprovider_infrastructure_availability',
+      'server/utils/reporting/vehicleSearch/runtime.ts\treaders: process.env.VEHICLE_SEARCH_QA_READER_IDS,\tunrelated_configuration'
+    ]
+    for (const row of vehicleSearchGates) expect(inventory.rows).toContain(row)
     const historicalRows = inventory.rows.filter(row => row !== portalReadScopeRow).map(row => historicalGates.get(row) ?? row)
-    const previousRows = historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate)
+    const previousRows = historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== importWriteGate && row !== ownerFeedGate && row !== ownerDealerFeedAdminGate && row !== previewFrameGate && !bannerReview.additions.includes(row) && !layerImportGates.includes(row) && row !== bannerAudioGate && row !== bannerAssetEditGate && !vehicleSearchGates.includes(row))
     expect(previousRows).toHaveLength(1870)
-    expect(inventory.rows).toHaveLength(1890)
+    expect(inventory.rows).toHaveLength(1897)
     expect(inventory.counts).toEqual({
       spend_authorization_hard_boundary: 4,
       fresh_role_grant_hard_boundary: 99,
       identity_tenant_hard_boundary: 155,
-      provider_infrastructure_availability: 235,
+      provider_infrastructure_availability: 238,
       application_governance_bypass: 1634,
       ordinary_user_behavior: 330,
-      unrelated_configuration: 432
+      unrelated_configuration: 436
     })
     // Removing the session KV shortcut removes four auth middleware rows:
     // cached identity read, cached role branch, cached auth assignment and cache
@@ -648,7 +660,7 @@ describe('God mode gate inventory', () => {
     expect(createHash('sha256').update(previousRows.filter(row => row !== campaignReadGate && row !== canonicalMcpGate && row !== changeHistoryGate && !editableCopyGates.has(row)).join('\n')).digest('hex')).toBe('6823174c9c4c345945510df91cb41f4d8dd7cf37656471221c2926ad9da6a939')
     // Pins the complete reviewed inventory, including the video funding boundaries.
     expect(createHash('sha256').update(previousRows.join('\n')).digest('hex')).toBe('57024038c87fcbe6d775987181303b04f5070f8477774e097e10f0def3c2bab2')
-    expect(createHash('sha256').update(historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== ownerDealerFeedAdminGate && row !== bannerAudioGate && row !== bannerAssetEditGate).join('\n')).digest('hex')).toBe('981704e6bfc86e8b868de1159c2ddf091cbd0fc375b92d742b4d62b58dd7f522')
+    expect(createHash('sha256').update(historicalRows.filter(row => !folderAndBinGates.includes(row) && row !== ownerDealerFeedAdminGate && row !== bannerAudioGate && row !== bannerAssetEditGate && !vehicleSearchGates.includes(row)).join('\n')).digest('hex')).toBe('981704e6bfc86e8b868de1159c2ddf091cbd0fc375b92d742b4d62b58dd7f522')
     expect(inventory.rows).toContain(
       'app/composables/usePageStudioLauncher.ts\tconst config = useRuntimeConfig()\tunrelated_configuration'
     )

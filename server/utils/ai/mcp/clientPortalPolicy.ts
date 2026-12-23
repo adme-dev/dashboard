@@ -29,6 +29,10 @@ export function projectMcpClientPortalTools() {
     const manifest = toMcpToolManifest(tool)
     const properties = { ...manifest.inputSchema.properties as Record<string, unknown> }
     delete properties.refresh
+    if (tool.name === 'get_client_default_report') {
+      const detail = properties.detail as { enum?: string[] } | undefined
+      if (detail?.enum) properties.detail = { ...detail, enum: detail.enum.filter(value => value !== 'vehicleSearch') }
+    }
     properties.clientId ??= { type: 'string', format: 'uuid' }
     const required = Array.isArray(manifest.inputSchema.required)
       ? manifest.inputSchema.required.filter(key => key !== 'clientId' && key !== 'refresh')
@@ -68,6 +72,9 @@ export async function executeMcpClientPortalTool(
   const read = async () => {
     if (!tool) return fail('This tool is unavailable with Client Portal access.', 'forbidden')
     if (!args) return fail('Invalid arguments.', 'bad_args')
+    if (toolName === 'get_client_default_report' && args.detail === 'vehicleSearch') {
+      return fail('Vehicle search report permission required.', 'VEHICLE_SEARCH_PERMISSION_DENIED', { upstreamStatus: 403 })
+    }
     if ((args.clientId !== undefined && args.clientId !== authority.clientId)
       || (args.clientName !== undefined && (typeof args.clientName !== 'string'
         || args.clientName.toLowerCase() !== authority.clientName.toLowerCase()))) {

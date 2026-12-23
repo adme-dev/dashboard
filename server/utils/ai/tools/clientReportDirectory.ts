@@ -55,7 +55,10 @@ export async function listReportClients(
         nextCursor: hasMore ? String(offset + clients.length) : null
       }
     })
-  } catch {
+  } catch (error) {
+    const status = (error as { statusCode?: number })?.statusCode
+    if (status === 401) return fail('Reconnect to XeroFlow to read the report directory.', 'REPORT_DIRECTORY_AUTH_EXPIRED', { upstreamStatus: 401 })
+    if (status === 403) return fail('Report directory permission required.', 'REPORT_DIRECTORY_PERMISSION_DENIED', { upstreamStatus: 403 })
     return fail('The authorised client directory could not be loaded.', 'client_directory_unavailable')
   }
 }

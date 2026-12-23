@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "siteId": "00000000-0000-4000-8000-000000000581",
+  "environment": "qa",
+  "timeZone": "Australia/Melbourne",
+  "from": "2026-12-18",
+  "to": "2026-12-19",
+  "sources": {
+    "search": {
+      "status": "partial",
+      "asOf": "2026-12-18T03:00:00.000Z",
+      "reason": "observed_events_only",
+      "metrics": {
+        "completedSearches": 1,
+        "failedSearches": null,
+        "zeroResultSearches": null,
+        "vehicleOpens": 2,
+        "comparisons": 1,
+        "searchesWithVehicleOpens": 1,
+        "vehicleOpenRate": null,
+        "zeroResultRate": null,
+        "durationSampleCount": 1,
+        "p50DurationMs": null,
+        "p95DurationMs": null
+      },
+      "freshness": "unknown",
+      "coverage": "observed"
+    },
+    "referrals": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "coverage_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "products": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "account_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "ads": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "account_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    },
+    "outcomes": {
+      "status": "partial",
+      "asOf": "2026-12-18T03:00:00.000Z",
+      "reason": "observed_receipts_only",
+      "metrics": {
+        "acceptedEnquiries": 1,
+        "qualifiedEnquiries": null
+      },
+      "freshness": "unknown",
+      "coverage": "observed"
+    },
+    "apiUsage": {
+      "status": "unavailable",
+      "asOf": null,
+      "reason": "project_unverified",
+      "metrics": null,
+      "freshness": "unknown",
+      "coverage": "unverified"
+    }
+  },
+  "locations": {
+    "verifiedViewingSite": null,
+    "paidAudienceGeography": null,
+    "localEnquiryGeography": null
+  }
+}
