@@ -884,12 +884,13 @@ export function useBannerStudio() {
     if (state.setKeys.length <= 1) return
     const idx = state.setKeys.indexOf(key)
     if (idx < 0) return
-    state.setKeys.splice(idx, 1)
-    delete state.sets[key]
-    if (state.activeKey === key) {
-      state.activeKey = state.setKeys[Math.max(0, idx - 1)]
-    }
-    state.isDirty = true
+    withCanvasUndo(() => {
+      state.setKeys.splice(idx, 1)
+      delete state.sets[key]
+      if (state.activeKey === key) {
+        setActiveArtboard(state.setKeys[Math.max(0, idx - 1)]!)
+      }
+    })
   }
 
   function syncAllFromActive() {

@@ -70,3 +70,35 @@ it('adds a custom size and an independent same-size variant, then restores both 
     vi.unstubAllGlobals()
   }
 })
+
+it('undoes and redoes removing a size without losing its artwork or position', async () => {
+  for (const [key, value] of Object.entries(Vue)) vi.stubGlobal(key, value)
+  try {
+    const studio = (await import('~/composables/useBannerStudio')).useBannerStudio()
+    const source = { type: 'text', id: 9, text: 'Size-specific offer', x: 12, y: 30, w: 400, h: 120 }
+    const project = {
+      id: 'undo-delete',
+      canvasData: { mrec: { layers: [] }, custom_2400x800: { layers: [source] }, leaderboard: { layers: [] } },
+    } as BannerProject
+    studio.loadProject(project)
+    studio.setActiveArtboard('custom_2400x800')
+    const original = studio.getCanvasData()
+
+    studio.removeSizeFromSet('custom_2400x800')
+    expect(studio.state.setKeys).toEqual(['mrec', 'leaderboard'])
+    expect(studio.state.activeKey).toBe('mrec')
+
+    studio.undo()
+    expect(studio.state.setKeys).toEqual(['mrec', 'custom_2400x800', 'leaderboard'])
+    expect(studio.state.activeKey).toBe('custom_2400x800')
+    expect(studio.getCanvasData()).toEqual(original)
+    expect(studio.activeFormat.value).toMatchObject({ w: 2400, h: 800 })
+
+    studio.redo()
+    expect(studio.state.setKeys).toEqual(['mrec', 'leaderboard'])
+    expect(studio.getCanvasData()).not.toHaveProperty('custom_2400x800')
+    expect(studio.state.activeKey).toBe('mrec')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
