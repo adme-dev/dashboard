@@ -5,7 +5,7 @@ import Picker from '~/components/banner/BannerSizePicker.vue'
 import { FORMATS } from '~/utils/banner-constants'
 import type { BannerProject } from '~/types/banner-studio'
 
-it('adds 2400 × 800 to one project, rejects duplicates and restores it from saved data', async () => {
+it('adds a custom size and an independent same-size variant, then restores both from saved data', async () => {
   for (const [key, value] of Object.entries(Vue)) vi.stubGlobal(key, value)
   const studio = (await import('~/composables/useBannerStudio')).useBannerStudio()
   const source = { type: 'bg', id: 1, x: 0, y: 0, w: 300, h: 250, name: 'Background', opacity: 1, bgColor: '#eee' }
@@ -47,13 +47,24 @@ it('adds 2400 × 800 to one project, rejects duplicates and restores it from sav
     open.value = true
     await enter(width!, '2400')
     await enter(height!, '800')
-    expect(add().disabled).toBe(true)
-    expect(host.textContent).toContain('already has a layout')
+    expect(add().disabled).toBe(false)
+    expect(host.textContent).toContain('Creates Variant 2')
+    add().click()
+    await vi.waitFor(() => expect(open.value).toBe(false))
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(studio.state.activeKey).toBe('custom_2400x800__v2')
+    expect(studio.activeFormat.value).toMatchObject({ w: 2400, h: 800, name: 'Variant 2' })
+    const variantLayer = studio.state.sets.custom_2400x800__v2!.layers[0]!
+    expect(variantLayer.id).not.toBe(saved.custom_2400x800!.layers[0]!.id)
+    studio.updateLayer(variantLayer.id, { bgColor: '#123456' })
+    expect(studio.state.sets.custom_2400x800!.layers[0]!.bgColor).toBe('#eee')
+    const withVariant = studio.getCanvasData()
     studio.loadProject({ ...project, id: 'two' })
     expect(FORMATS.custom_2400x800).toBeUndefined()
     expect(studio.state.setKeys).toEqual(['mrec'])
-    studio.loadProject({ ...project, canvasData: saved })
+    studio.loadProject({ ...project, canvasData: withVariant })
     expect(studio.state.sets.custom_2400x800!.layers[0]).toMatchObject({ w: 2400, h: 800 })
+    expect(studio.state.sets.custom_2400x800__v2!.layers[0]!.bgColor).toBe('#123456')
   } finally {
     app.unmount()
     vi.unstubAllGlobals()

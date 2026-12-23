@@ -801,23 +801,30 @@ export function useBannerStudio() {
     state.layoutView = view
   }
 
-  function addSizeToSet(key: string) {
+  function addSizeToSet(key: string, duplicateFrom?: string) {
     if (state.sets[key]) {
       setActiveArtboard(key)
       return
     }
     // Proportionally scale from active artboard
-    const srcFmt = FORMATS[state.activeKey]
+    const sourceKey = duplicateFrom ?? state.activeKey
+    const source = state.sets[sourceKey]
+    const srcFmt = FORMATS[sourceKey]
     const tgtFmt = resolveBannerFormat(key)
-    if (!srcFmt || !tgtFmt) return
+    if (!source || !srcFmt || !tgtFmt) return
     FORMATS[key] = tgtFmt
 
-    const srcLayers = state.sets[state.activeKey]?.layers ?? []
+    const srcLayers = source.layers
     const idMap = new Map<number, number>()
     const scaled = srcLayers.map(l => {
       const newId = nextId()
       idMap.set(l.id, newId)
       const n: Layer = { ...JSON.parse(JSON.stringify(l)), id: newId }
+      if (duplicateFrom) {
+        delete n.linkId
+        if (n.timelineGroup) n.timelineGroup.id += `:${key}`
+        return n
+      }
       const sx = tgtFmt.w / srcFmt.w
       const sy = tgtFmt.h / srcFmt.h
       n.x = Math.round(l.x * sx)
@@ -844,9 +851,13 @@ export function useBannerStudio() {
       if (n.isMask && n.maskTargetIds?.length) {
         n.maskTargetIds = n.maskTargetIds.map(oldId => idMap.get(oldId) ?? oldId)
       }
+      if (duplicateFrom && n.effectOrigin) {
+        const sourceLayerId = idMap.get(n.effectOrigin.sourceLayerId)
+        if (sourceLayerId === undefined) delete n.effectOrigin
+        else n.effectOrigin.sourceLayerId = sourceLayerId
+      }
     })
 
-    const source = state.sets[state.activeKey]
     state.sets[key] = { ...JSON.parse(JSON.stringify(source)), layers: scaled }
     state.setKeys.push(key)
     setActiveArtboard(key)

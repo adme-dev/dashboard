@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import JSZip from 'jszip'
-import { nameSingleSlideDownloads, planSlideDownloads } from '~/utils/banner-slide-downloads'
+import { bannerExportSizeName, nameSingleSlideDownloads, planSlideDownloads } from '~/utils/banner-slide-downloads'
 import { resolveSlides, slideAtTime, slidePoster } from '~/utils/banner-slides'
 import { apiErrorDescription, apiErrorStatus } from '~/utils/apiError'
 import { FORMATS, PLATFORM_META, resolveBannerFormat } from '~/utils/banner-constants'
@@ -188,7 +188,7 @@ function exportCurrent() {
   }
   const html = buildExportHTML(state.activeKey, activeLayers.value)
   const fmt = FORMATS[state.activeKey]
-  downloadHTML(html, `${state.project?.name || 'banner'}_${fmt.w}x${fmt.h}.html`)
+  downloadHTML(html, `${state.project?.name || 'banner'}_${bannerExportSizeName(state.activeKey)}.html`)
   toast.add({ title: 'Exported', description: `${fmt.w}x${fmt.h} exported as HTML`, color: 'success' })
 }
 
@@ -209,7 +209,7 @@ async function exportZip() {
       if (!fmt) continue
       const layers = getScaledLayers(key)
       const html = buildExportHTML(key, layers)
-      zip.file(`${projectName}_${fmt.w}x${fmt.h}.html`, html)
+      zip.file(`${projectName}_${bannerExportSizeName(key)}.html`, html)
       exportProgress.value = Math.round(((i + 1) / keys.length) * 100)
     }
 
@@ -323,8 +323,7 @@ async function exportImages() {
       const ext = 'png'
 
       for (const result of results) {
-        const fmt = FORMATS[result.formatKey]
-        const filename = `${projectName}_${fmt?.w || 0}x${fmt?.h || 0}.${ext}`
+        const filename = `${projectName}_${bannerExportSizeName(result.formatKey)}.${ext}`
         // Fetch the image blob
         const response = await fetch(result.url)
         const blob = await response.blob()
@@ -380,7 +379,7 @@ async function exportGifs() {
         method: 'POST', body: { projectId, formats: [{ key }], fps }, responseType: 'blob', retry: 0
       })
       if (blob.type !== 'image/gif' || await blob.slice(0, 6).text() !== 'GIF89a') throw new Error('The renderer returned an invalid GIF.')
-      const filename = `${name}_${fmt.w}x${fmt.h}`
+      const filename = `${name}_${bannerExportSizeName(key)}`
       if (keys.length === 1) downloadBlob(blob, filename + '.gif')
       else archive.file((archive.file(filename + '.gif') ? filename + '_' + key : filename) + '.gif', await blob.arrayBuffer())
       exportProgress.value = Math.round(95 * (index + 1) / keys.length)

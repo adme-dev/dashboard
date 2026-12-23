@@ -251,6 +251,34 @@ it('uses the project and dimensions for a single JPEG inside each layout archive
   expect(nameSingleSlideDownloads(twoSlides, 'Mornington Nissan')).toEqual(twoSlides)
 })
 
+it('exports each 600 × 600 layout with its own artwork, cache key and download name', async () => {
+  const { nameSingleSlideDownloads, planSlideDownloads } = await import('../../app/utils/banner-slide-downloads')
+  const keys = ['custom_600x600', 'custom_600x600__v2']
+  const canvasData = Object.fromEntries(keys.map((key, index) => [key, {
+    layers: [{ id: index + 1, type: 'text', text: index ? 'Second offer only' : 'First offer only', x: 10, y: 10, w: 300, h: 60, fontSize: 36 }],
+    slides: [{ id: 'slide', name: 'Slide', duration: 2 }]
+  }]))
+  mocks.load.mockResolvedValue({ project: { id: 'project', canvasData }, fonts: [] })
+
+  const names = []
+  for (const key of keys) {
+    const [file] = nameSingleSlideDownloads(planSlideDownloads(canvasData as never, [key], new Set([0])), 'Offers')
+    names.push(file!.name)
+    const response = await bannerShareImage({ ...event, query: { formatKey: file!.key } } as never, mocks.load, false, { index: 0, quality: 90, scale: 1 })
+    expect(response.headers.get('content-type')).toBe('image/jpeg')
+  }
+  expect(names).toEqual(['Offers-600x600-Slide-1.jpg', 'Offers-600x600-Variant-2-Slide-1.jpg'])
+  for (const [, options] of mocks.screenshot.mock.calls) {
+    expect(options.viewport).toMatchObject({ width: 600, height: 600 })
+  }
+  const [first, second] = mocks.screenshot.mock.calls.map(([, options]) => options.html)
+  expect(first).toContain('First offer only')
+  expect(first).not.toContain('Second offer only')
+  expect(second).toContain('Second offer only')
+  expect(second).not.toContain('First offer only')
+  expect(new Set(mocks.put.mock.calls.map(([key]) => key)).size).toBe(2)
+})
+
 it('exports the chosen JPEG timestamp and caches it separately from the slide midpoint', async () => {
   const project = { id: 'project', canvasData: { custom_1200x1200: {
     layers: [], slides: [{ id: 'opening', duration: 2 }, { id: 'offer', duration: 4 }], playback: { duration: 6 }

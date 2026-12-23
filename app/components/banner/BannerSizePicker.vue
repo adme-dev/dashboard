@@ -14,20 +14,31 @@ const selected = ref<Set<string>>(new Set())
 const customWidth = ref<string | number>('')
 const customHeight = ref<string | number>('')
 const hasCustomInput = computed(() => customWidth.value !== '' || customHeight.value !== '')
+const matchingCustomLayout = computed(() => [state.activeKey, ...state.setKeys].find(key => {
+  const format = FORMATS[key]
+  return state.sets[key] && format?.w === Number(customWidth.value) && format.h === Number(customHeight.value)
+}))
 const customKey = computed(() => {
   const width = Number(customWidth.value)
   const height = Number(customHeight.value)
   if (![width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 9999)) return ''
-  // Reuse an existing layout or selected preset with exactly these dimensions.
-  return [...state.setKeys, ...selected.value, ...presetBannerFormatKeys].find(key => {
+  if (matchingCustomLayout.value) {
+    for (let variant = 2; variant <= 20; variant++) {
+      const key = `custom_${width}x${height}__v${variant}`
+      if (!state.sets[key]) return key
+    }
+    return ''
+  }
+  return [...selected.value, ...presetBannerFormatKeys].find(key => {
     const format = FORMATS[key]
     return format?.w === width && format.h === height
   }) ?? `custom_${width}x${height}`
 })
 const customError = computed(() => {
   if (!hasCustomInput.value) return undefined
-  if (!customKey.value) return 'Enter a whole number from 1 to 9999 for each dimension.'
-  if (state.sets[customKey.value]) return 'This project already has a layout at this size.'
+  if (!customKey.value) return matchingCustomLayout.value
+    ? 'This size already has the maximum number of variants.'
+    : 'Enter a whole number from 1 to 9999 for each dimension.'
   return undefined
 })
 watch(() => props.open, open => {
@@ -76,16 +87,20 @@ async function apply() {
     return
   }
 
-  if (useSmartResize.value && !hasSlides.value && state.sets[state.activeKey]?.layers?.length) {
-    await applySmartResize()
+  const variantKey = matchingCustomLayout.value ? customKey.value : ''
+  const sourceKey = matchingCustomLayout.value
+  const otherSizes = newSizes.value.filter(key => key !== variantKey)
+  if (useSmartResize.value && !hasSlides.value && state.sets[state.activeKey]?.layers?.length && otherSizes.length) {
+    await applySmartResize(otherSizes, variantKey, sourceKey)
   } else {
-    newSizes.value.forEach(key => addSizeToSet(key))
+    otherSizes.forEach(key => addSizeToSet(key))
+    if (variantKey && sourceKey) addSizeToSet(variantKey, sourceKey)
     emit('update:open', false)
     selected.value.clear()
   }
 }
 
-async function applySmartResize() {
+async function applySmartResize(sizesToResize: string[], variantKey: string, sourceKey?: string) {
   const srcFmt = FORMATS[state.activeKey]
   if (!srcFmt) return
 
@@ -95,7 +110,6 @@ async function applySmartResize() {
   isResizing.value = true
   resizeProgress.value = 0
   const project = state.project
-  const sizesToResize = newSizes.value
   let completed = 0
 
   for (const key of sizesToResize) {
@@ -133,6 +147,7 @@ async function applySmartResize() {
   isResizing.value = false
   resizeProgress.value = 0
   if (state.project !== project) return
+  if (variantKey && sourceKey) addSizeToSet(variantKey, sourceKey)
 
   toast.add({
     title: 'Smart Resize Complete',
@@ -170,6 +185,9 @@ function cancel() {
             </UFormField>
           </div>
           <p v-if="customError" role="status" class="text-xs text-muted">{{ customError }}</p>
+          <p v-else-if="matchingCustomLayout && customKey" class="text-xs text-muted">
+            Creates {{ resolveBannerFormat(customKey)?.name }} as a separate copy of the existing layout.
+          </p>
         </div>
 
         <!-- Quick select sets -->
